@@ -204,6 +204,24 @@ async def test_pages_of_25(client, db, no_osrm):
     assert [x["short"] for x in d["rows"]] == ["Driver25 P.", "Driver26 P."]
 
 
+
+@pytest.mark.asyncio
+async def test_any_state_not_only_alabama_and_florida(client, db, no_osrm):
+    """2026-11-30 (owner: "quiero ver todos los de new york que estén en
+    espera"): the filter took only AL/FL; any other state showed everyone."""
+    await _driver(db, "ny1@test.com", "Nadia", verification_status="waitlist", drive_state="NY")
+    await _driver(db, "ny2@test.com", "Noel", verification_status="pending", drive_state="NY")
+    await _driver(db, "al1@test.com", "Abel", verification_status="waitlist", drive_state="AL")
+    r = await client.get(PATH, headers=_panel(), params={"state": "NY", "stage": "lista_espera"})
+    d = r.json()
+    assert d["filters"]["state"] == "NY"
+    assert {x["short"] for x in d["rows"]} == {"Nadia P."}, d["rows"]
+    states = {x["code"]: x["n"] for x in d["states"]}
+    assert states.get("NY") == 2 and states.get("AL") == 1
+    r = await client.get(PATH, headers=_panel(), params={"state": "zz9"})
+    assert r.json()["filters"]["state"] == "all", "junk is no state at all"
+
+
 def test_chunk_contract():
     src = CHUNK.read_text(encoding="utf-8")
     assert "guard-pin panel_drivers_list" in src

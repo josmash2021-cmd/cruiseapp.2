@@ -439,12 +439,18 @@ function FaceReview({fc,narrow,onBack,onDecided,onModal}){
 const VQ_TABS=[["pending","Por revisar"],["selfies","Selfies diarias"],["waitlist","Lista de espera"],["approved","Aprobados"],["rejected","Rechazados"],["all","Todos"]];
 const VQ_ROLES=[["","Todos"],["rider","Pasajeros"],["driver","Conductores"]];
 const VQ_PAGE=50;
+// Filtro por estado (dueño 2026-11-30, "quiero ver todos los de new york"): el estado donde se registró para manejar (driveState).
+const VQ_STATES={AL:"Alabama",AK:"Alaska",AZ:"Arizona",AR:"Arkansas",CA:"California",CO:"Colorado",CT:"Connecticut",DE:"Delaware",DC:"Washington D. C.",FL:"Florida",GA:"Georgia",HI:"Hawái",ID:"Idaho",IL:"Illinois",IN:"Indiana",IA:"Iowa",KS:"Kansas",KY:"Kentucky",LA:"Luisiana",ME:"Maine",MD:"Maryland",MA:"Massachusetts",MI:"Míchigan",MN:"Minnesota",MS:"Misisipi",MO:"Misuri",MT:"Montana",NE:"Nebraska",NV:"Nevada",NH:"Nuevo Hampshire",NJ:"Nueva Jersey",NM:"Nuevo México",NY:"Nueva York",NC:"Carolina del Norte",ND:"Dakota del Norte",OH:"Ohio",OK:"Oklahoma",OR:"Oregón",PA:"Pensilvania",PR:"Puerto Rico",RI:"Rhode Island",SC:"Carolina del Sur",SD:"Dakota del Sur",TN:"Tennessee",TX:"Texas",UT:"Utah",VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"Virginia Occidental",WI:"Wisconsin",WY:"Wyoming"};
+const VQ_STATE_EN={"alabama":"AL","alaska":"AK","arizona":"AZ","arkansas":"AR","california":"CA","colorado":"CO","connecticut":"CT","delaware":"DE","district of columbia":"DC","florida":"FL","georgia":"GA","hawaii":"HI","idaho":"ID","illinois":"IL","indiana":"IN","iowa":"IA","kansas":"KS","kentucky":"KY","louisiana":"LA","maine":"ME","maryland":"MD","massachusetts":"MA","michigan":"MI","minnesota":"MN","mississippi":"MS","missouri":"MO","montana":"MT","nebraska":"NE","nevada":"NV","new hampshire":"NH","new jersey":"NJ","new mexico":"NM","new york":"NY","north carolina":"NC","north dakota":"ND","ohio":"OH","oklahoma":"OK","oregon":"OR","pennsylvania":"PA","puerto rico":"PR","rhode island":"RI","south carolina":"SC","south dakota":"SD","tennessee":"TN","texas":"TX","utah":"UT","vermont":"VT","virginia":"VA","washington":"WA","west virginia":"WV","wisconsin":"WI","wyoming":"WY"};
+function vqState(r){const v=String(r&&r.driveState||"").trim();if(!v)return"";const u=v.toUpperCase();if(u.length===2&&VQ_STATES[u])return u;return VQ_STATE_EN[v.toLowerCase()]||""}
+const vqSelCss=".vq-chip select{appearance:none;-webkit-appearance:none;background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;outline:0;padding-right:2px}.vq-chip option{background:#1C1C24;color:#F4F4F5}";
+function vqSelCssOnce(){if(typeof document==="undefined"||document.getElementById("vq-sel-css"))return;const t=document.createElement("style");t.id="vq-sel-css";t.textContent=vqSelCss;document.head.appendChild(t)}
 
 function Page({onRetry}){
- vqCss();ensureProfileCss();
+ vqCss();ensureProfileCss();vqSelCssOnce();
  const nav=useNavigate();
  const{rows,loading,error,rosterWarning}=qe();
- const[role,setRole]=React.useState(""),[tab,setTab]=React.useState("pending"),[search,setSearch]=React.useState(""),[limit,setLimit]=React.useState(VQ_PAGE);
+ const[role,setRole]=React.useState(""),[tab,setTab]=React.useState("pending"),[search,setSearch]=React.useState(""),[limit,setLimit]=React.useState(VQ_PAGE),[st,setSt]=React.useState("");
  const[sel,setSel]=React.useState(null),[fcSel,setFcSel]=React.useState(null),[open,setOpen]=React.useState(!1);
  const[narrow,setNarrow]=React.useState(!1);const wrapRef=React.useRef(null);
  const[modal,setModal]=React.useState(null);
@@ -457,14 +463,16 @@ function Page({onRetry}){
  const loadFc=React.useCallback(async()=>{try{const d=await Ze("/admin/face-checks/pending",{retry:{maxAttempts:1}});setFcs(d!==null&&typeof d=="object"&&Array.isArray(d.face_checks)?d.face_checks:[]);setFcErr(null)}catch(x){setFcErr(vqMsg(x))}},[]);
  React.useEffect(()=>{loadFc();const t=setInterval(()=>{if(document.visibilityState==="visible")loadFc()},6e4);return()=>clearInterval(t)},[loadFc]);
 
- const b=React.useMemo(()=>wa(rows,role),[rows,role]);
+ const bAll=React.useMemo(()=>wa(rows,role),[rows,role]);
+ const stList=React.useMemo(()=>{const c={};for(const r of bAll){const k=vqState(r);if(k)c[k]=(c[k]||0)+1}return Object.entries(c).sort((x,z)=>z[1]-x[1]||(VQ_STATES[x[0]]||x[0]).localeCompare(VQ_STATES[z[0]]||z[0]))},[bAll]);
+ const b=React.useMemo(()=>st?bAll.filter(r=>vqState(r)===st):bAll,[bAll,st]);
  const cnt=React.useMemo(()=>Sa(b),[b]);
  const rc=React.useMemo(()=>({"":rows.length,rider:rows.filter(d=>d.role==="rider").length,driver:rows.filter(d=>d.role==="driver").length}),[rows]);
  const oldestFirst=tab==="pending"||tab==="waitlist";
  const list=React.useMemo(()=>{if(tab==="selfies")return[];const l=ka(b,tab,search);if(oldestFirst)l.sort((x,z)=>vqTs(x.submittedAt,Infinity)-vqTs(z.submittedAt,Infinity));return l},[b,tab,search,oldestFirst]);
  const fcList=React.useMemo(()=>{const q=search.trim().toLowerCase();const l=(fcs||[]).filter(f=>q===""||String(f.driver_name||"").toLowerCase().includes(q)||String(f.user_id).includes(q));return[...l].sort((x,z)=>vqTs(x.created_at,Infinity)-vqTs(z.created_at,Infinity))},[fcs,search]);
  const oldest=React.useMemo(()=>{let m=null;for(const r of b)if(r.status==="pending"){const t=vqTs(r.submittedAt,null);t!==null&&(m===null||t<m)&&(m=t)}return m},[b]);
- React.useEffect(()=>{setLimit(VQ_PAGE)},[tab,role,search]);
+ React.useEffect(()=>{setLimit(VQ_PAGE)},[tab,role,search,st]);
  React.useEffect(()=>{setOpen(!1)},[tab]);
  // Keep a selection: on a wide page the first of the queue opens by itself.
  React.useEffect(()=>{if(tab==="selfies")return;if(sel!==null&&list.some(r=>r.docId===sel))return;if(narrow){if(sel!==null){setSel(null);setOpen(!1)}return}setSel(list.length>0?list[0].docId:null)},[list,sel,narrow,tab]);
@@ -509,7 +517,9 @@ function Page({onRetry}){
   rosterWarning!==null&&rosterWarning!==void 0?el("div",{className:"vq-note warn"},rosterWarning):null,
   el("div",{className:"vq-tabs-row"},
    el("div",{className:"vq-tabs"},VQ_TABS.map(([k,l])=>el("button",{key:k,type:"button",className:"vq-tab"+(tab===k?" on":"")+(k==="pending"||k==="selfies"?" hot":""),onClick:()=>setTab(k)},l,el("b",null,String(tabCount(k)))))),
-   selfiesTab?null:el("div",{className:"vq-tabs"},VQ_ROLES.map(([k,l])=>el("button",{key:"r"+k,type:"button",className:"vq-chip"+(role===k?" on":""),onClick:()=>setRole(k)},l,el("b",null,String(rc[k])))))),
+   selfiesTab?null:el("div",{className:"vq-tabs"},VQ_ROLES.map(([k,l])=>el("button",{key:"r"+k,type:"button",className:"vq-chip"+(role===k?" on":""),onClick:()=>setRole(k)},l,el("b",null,String(rc[k])))),
+    /*! guard-pin verification_state_filter: "Estado" = driveState de cada solicitud (dueño 2026-11-30) */
+    el("label",{key:"st",className:"vq-chip"+(st?" on":"")},el("select",{"aria-label":"Estado",value:st,onChange:e=>setSt(e.target.value)},el("option",{value:""},"Todos los estados"),(st&&!stList.some(x=>x[0]===st)?[[st,0],...stList]:stList).map(([k,n])=>el("option",{key:k,value:k},`${VQ_STATES[k]||k} · ${n}`))),"▾"))),
   el("div",{className:"vq-cols"},
    el("div",{className:"vq-box vq-queue"+(hideQueue?" vq-hide":"")},
     el("div",{className:"vq-qhead"},el("span",{className:"vq-cap",style:{flex:"1 1 auto"}},oldestFirst||selfiesTab?"MÁS VIEJOS PRIMERO":"MÁS RECIENTES PRIMERO"),el("span",{className:"vq-mut",style:{fontSize:12}},qRows.length===0?"":pos>=0?`${pos+1} de ${qRows.length}`:`${qRows.length}`)),

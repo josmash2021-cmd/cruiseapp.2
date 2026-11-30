@@ -134,7 +134,21 @@ def _state_of(u) -> str:
     st = (u.drive_state or "").strip().upper()
     if st:
         return st
-    return market_of(u.lat, u.lng) or "" if _ok(u.lat, u.lng) else ""
+    if not _ok(u.lat, u.lng):
+        return ""
+    # Any state, not only AL/FL (2026-11-30, owner: "quiero ver todos los de
+    # new york"): the market contours first, then the closest city's state.
+    m = market_of(u.lat, u.lng)
+    if m:
+        return m
+    place = nearest_city(u.lat, u.lng)
+    return place[0] if place else ""
+
+
+def _state_filter(raw: Optional[str]) -> str:
+    """A two-letter state code, or "ALL"."""
+    st = (raw or "all").strip().upper()
+    return st if len(st) == 2 and st.isalpha() else "ALL"
 
 
 def _zone(u) -> str:
@@ -182,7 +196,7 @@ async def admin_people_drivers(
     if tier is not None and tier not in ("", *TIERS):
         raise HTTPException(400, "tier")
     tier = tier or None
-    want_state = (state or "all").strip().upper()
+    want_state = _state_filter(state)
     term = (q or "").strip().lower()
     now = datetime.now(timezone.utc)
 
@@ -257,13 +271,16 @@ async def admin_people_drivers(
 
     # Everyone once, cheap: who they are for the filters and the counts.
     base = []
+    state_counts: Counter = Counter()
     for u in users:
         account = (u.status or "active").lower()
         verification = _verification(u)
         car = cars.get(u.id)
         car_tier = vehicle_tiers.normalize_tier(car.vehicle_type) if car is not None else None
         st = _state_of(u)
-        if want_state in ("AL", "FL") and st != want_state:
+        if account not in _DELETED:
+            state_counts[st or "?"] += 1
+        if want_state != "ALL" and st != want_state:
             continue
         if tier is not None and (car_tier or "none") != tier:
             continue
@@ -403,7 +420,9 @@ async def admin_people_drivers(
     return {
         "now": _iso(now),
         "week_from": week_from.isoformat(),
-        "filters": {"stage": stage, "list": view_list, "state": want_state if want_state in ("AL", "FL") else "all",
+        # Every state with drivers, most first (the panel's "Más estados").
+        "states": [{"code": c, "n": n} for c, n in state_counts.most_common() if c != "?"],
+        "filters": {"stage": stage, "list": view_list, "state": want_state if want_state != "ALL" else "all",
                     "tier": tier, "sort": sort, "q": q or ""},
         "strip": strip,
         "stages": stages,

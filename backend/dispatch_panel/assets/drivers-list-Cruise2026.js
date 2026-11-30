@@ -120,6 +120,8 @@ const STAGE_NAME={faltan_docs:"con documentos por subir",en_revision:"esperando 
 const LISTS=[["todos","Todos"],["en_linea","En línea"],["bloqueados","Bloqueados"],["desactivados","Desactivados"],["eliminados","Eliminados"]];
 const LIST_NAME={todos:"conductores",en_linea:"en línea",bloqueados:"bloqueados",desactivados:"desactivados",eliminados:"eliminados"};
 const MARKETS=[["all","Todos los estados"],["AL","Alabama"],["FL","Florida"]];
+// Every other state with drivers (2026-11-30, dueño: "quiero ver todos los de new york"): GET /admin/people/drivers manda `states` con cuántos hay en cada uno.
+const US_STATES={AL:"Alabama",AK:"Alaska",AZ:"Arizona",AR:"Arkansas",CA:"California",CO:"Colorado",CT:"Connecticut",DE:"Delaware",DC:"Washington D. C.",FL:"Florida",GA:"Georgia",HI:"Hawái",ID:"Idaho",IL:"Illinois",IN:"Indiana",IA:"Iowa",KS:"Kansas",KY:"Kentucky",LA:"Luisiana",ME:"Maine",MD:"Maryland",MA:"Massachusetts",MI:"Míchigan",MN:"Minnesota",MS:"Misisipi",MO:"Misuri",MT:"Montana",NE:"Nebraska",NV:"Nevada",NH:"Nuevo Hampshire",NJ:"Nueva Jersey",NM:"Nuevo México",NY:"Nueva York",NC:"Carolina del Norte",ND:"Dakota del Norte",OH:"Ohio",OK:"Oklahoma",OR:"Oregón",PA:"Pensilvania",PR:"Puerto Rico",RI:"Rhode Island",SC:"Carolina del Sur",SD:"Dakota del Sur",TN:"Tennessee",TX:"Texas",UT:"Utah",VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"Virginia Occidental",WI:"Wisconsin",WY:"Wyoming"};
 const TIERS=[["","Categoría: todas"],["standard","Standard"],["compact","Compact"],["electric_pro","Electric Pro"],["premium","Premium"],["vip","VIP"],["none","Sin vehículo"]];
 const SORTS=[["en_linea","Orden: en línea primero"],["nombre","Orden: nombre"],["recientes","Orden: más recientes"],["ganancias","Orden: más ganancias"]];
 const AV_BG=["#FCD34D","#FDBA74","#A5F3FC","#C4B5FD","#86EFAC","#F9A8D4","#FCA5A5","#FDE68A","#BEF264","#93C5FD"];
@@ -132,7 +134,7 @@ function readView(){
  try{const v=JSON.parse(sessionStorage.getItem(VIEW_KEY)||"null");if(v&&typeof v==="object"){
   if(v.stage===null||STAGES.some(s=>s[0]===v.stage))d.stage=v.stage;
   if(LISTS.some(s=>s[0]===v.list))d.list=v.list;
-  if(MARKETS.some(s=>s[0]===v.state))d.state=v.state;
+  if(MARKETS.some(s=>s[0]===v.state)||(typeof v.state==="string"&&/^[A-Z]{2}$/.test(v.state)))d.state=v.state;
   if(TIERS.some(s=>s[0]===v.tier))d.tier=v.tier;
   if(SORTS.some(s=>s[0]===v.sort))d.sort=v.sort;
   if(typeof v.q==="string")d.q=v.q.slice(0,80);
@@ -358,6 +360,8 @@ function DriversList(){
    LISTS.map(([id,label])=>{const on=!view.stage&&view.list===id;return el("button",{type:"button",key:id,className:"dl-chip"+(on?" on":""),"aria-pressed":on,onClick:()=>setView({list:id,stage:null})},label," ",el("b",null,d?String(lists[id]||0):"·"))}),
    el("span",{className:"dl-vsep"}),
    MARKETS.map(([id,label])=>el("button",{type:"button",key:id,className:"dl-chip"+(view.state===id?" on":""),"aria-pressed":view.state===id,onClick:()=>setView({state:id})},label)),
+   /*! guard-pin drivers_more_states: "Más estados" = cualquier estado con conductores (states del servidor), dueño 2026-11-30 */
+   (()=>{const other=view.state!=="all"&&view.state!=="AL"&&view.state!=="FL";const list=(d&&d.states||[]).filter(x=>x.code!=="AL"&&x.code!=="FL");if(other&&!list.some(x=>x.code===view.state))list.unshift({code:view.state,n:0});return list.length?el("label",{key:"more",className:"dl-chip"+(other?" on":"")},el("select",{"aria-label":"Más estados",value:other?view.state:"",onChange:e=>setView({state:e.target.value||"all"})},el("option",{value:""},"Más estados"),list.map(x=>el("option",{key:x.code,value:x.code},`${US_STATES[x.code]||x.code} · ${x.n}`))),"▾"):null})(),
    el("label",{className:"dl-chip"+(view.tier?" on":"")},el("select",{"aria-label":"Categoría",value:view.tier,onChange:e=>setView({tier:e.target.value})},TIERS.map(([v,l])=>el("option",{key:v,value:v},v&&d&&d.tiers?`${l} · ${d.tiers[v]||0}`:l))),"▾"),
    el("span",{className:"dl-grow"}),
    el("label",{className:"dl-chip"},el("select",{"aria-label":"Orden",value:view.sort,onChange:e=>setView({sort:e.target.value})},SORTS.map(([v,l])=>el("option",{key:v,value:v},l))),"▾")),

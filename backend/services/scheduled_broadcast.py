@@ -16,10 +16,11 @@ means no notification, so a geocoder outage can never cause cross-state spam.
 import asyncio
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from models.database import DispatchOffer, SessionLocal, Trip, User, Vehicle
 from services.fcm_service import _send_fcm_push_async
+from services.market_area import market_of
 from utils.helpers import ACTIVE_ACCOUNT_STATUSES, _haversine, user_lang
 
 # Spanish is the default (old phones report no locale); English rides in
@@ -171,14 +172,31 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
             skipped_nopos = 0
             skipped_tier = 0
             skipped_unapproved = 0
+            # Drivers of THIS state by name, so "why didn't X get it" has an
+            # answer in the log: told without a position, and too far.
+            no_pos_home: list[int] = []
+            far_home: list[int] = []
             for d in drivers:
                 if d.id in skip_ids:
                     continue
-                if d.lat is None or d.lng is None:
-                    skipped_nopos += 1
-                    continue
-                if _haversine(d.lat, d.lng, trip.pickup_lat, trip.pickup_lng) > NOTIFY_RADIUS_KM:
+                home = (getattr(d, "drive_state", None) or "").strip().upper()
+                located = d.lat is not None and d.lng is not None
+                if not located:
+                    # Never went online, so no position — but registered to
+                    # drive in this state (2026-11-30, owner: "hay 9
+                    # conductores aprobados en alabama"; the panel counts
+                    # drivers by drive_state, the push used to skip them all).
+                    # Their board measures the 50 km from the phone's GPS when
+                    # they open it, so a driver who is really far still does
+                    # not see a ride they cannot reach.
+                    if home != pickup_state:
+                        skipped_nopos += 1
+                        continue
+                    no_pos_home.append(d.id)
+                elif _haversine(d.lat, d.lng, trip.pickup_lat, trip.pickup_lng) > NOTIFY_RADIUS_KM:
                     skipped_far += 1
+                    if home == pickup_state or market_of(d.lat, d.lng) == pickup_state:
+                        far_home.append(d.id)
                     continue
                 approved = (
                     d.is_verified is True
@@ -199,12 +217,13 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
                 elif not own_tier:
                     skipped_tier += 1
                     continue
-                d_state = (
-                    await _state_for(d.lat, d.lng) if d.lat and d.lng else None
-                )
-                if d_state != pickup_state:
-                    skipped_state += 1
-                    continue
+                if located:
+                    d_state = (
+                        await _state_for(d.lat, d.lng) if d.lat and d.lng else None
+                    )
+                    if d_state != pickup_state:
+                        skipped_state += 1
+                        continue
                 token = (d.fcm_token or "").strip()
                 if not token:
                     continue
@@ -229,6 +248,25 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
                 # settled, so a hung FCM call cannot leak tasks beyond the
                 # create path's own lifetime.
                 await asyncio.gather(*tasks, return_exceptions=True)
+            # The state's approved drivers no push can reach at all (no token:
+            # they never opened the app since signing up, or the token died).
+            silent = (await db.execute(
+                select(User.id).where(
+                    User.role == "driver",
+                    User.fcm_token.is_(None),
+                    User.status.in_(ACTIVE_ACCOUNT_STATUSES),
+                    User.drive_state == pickup_state,
+                    or_(User.is_verified == True,  # noqa: E712
+                        User.verification_status == "approved"),
+                )
+            )).scalars().all() if not target_id else []
+            if no_pos_home or far_home or silent:
+                logging.info(
+                    "[ScheduledPush] trip %d %s drivers — told with no position: %s; "
+                    "beyond %.0f km: %s; no push token: %s",
+                    trip.id, pickup_state, no_pos_home or "-", NOTIFY_RADIUS_KM,
+                    far_home or "-", list(silent) or "-",
+                )
             logging.info(
                 "[ScheduledPush] trip %d (%s%s%s) — notified %d driver(s) in %s, "
                 "skipped %d unresolved/out-of-state, %d beyond %.0f km, "

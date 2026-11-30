@@ -284,3 +284,22 @@ async def test_opened_to_every_category_reaches_the_other_cars_once(db, fcm_spy,
     fcm_spy.clear()
     await sb.notify_new_scheduled_ride(t.id)
     assert _tokens(fcm_spy) == {"tok-std", "tok-prem"}, "a later release tells every car"
+
+
+async def test_a_driver_who_never_went_online_counts_by_the_state_he_registered_in(
+        db, fcm_spy, state_fake):
+    """2026-11-30 (owner: "hay 9 conductores aprobados en alabama"): the
+    panel counts drivers by drive_state; the push skipped every driver with
+    no position — the ones who never went online — so most of them never
+    heard of any reservation."""
+    al = await _driver(db, email="nopos-al@test.com", token="tok-nopos-al")
+    fl = await _driver(db, email="nopos-fl@test.com", token="tok-nopos-fl")
+    for u, st in ((al, "AL"), (fl, "FL")):
+        u.lat = None
+        u.lng = None
+        u.drive_state = st
+    await db.commit()
+    trip = await _scheduled_trip(db, rider_id=999)  # pickup in AL
+
+    await sb.notify_new_scheduled_ride(trip.id)
+    assert _tokens(fcm_spy) == {"tok-nopos-al"}

@@ -238,3 +238,30 @@ async def test_a_ride_back_on_the_board_this_close_says_when(db, fcm_spy, state_
     await db.commit()
     await sb.notify_new_scheduled_ride(trip.id)
     assert fcm_spy[0]["title"] == "Reserva disponible en 20 min"
+
+
+async def test_log_says_why_each_driver_was_skipped(db, fcm_spy, state_fake, caplog):
+    """2026-11-30, reserva #840: the line said "notified 0" and nobody could
+    tell the one driver in reach had the wrong car."""
+    import logging
+    await _driver(db, email="why-sedan@test.com", tier="standard", token="tok-sedan")
+    t = await _scheduled_trip(db, rider_id=999, vtype="premium")
+    with caplog.at_level(logging.INFO):
+        await sb.notify_new_scheduled_ride(t.id)
+    assert fcm_spy == []
+    line = next(r.getMessage() for r in caplog.records if "[ScheduledPush]" in r.getMessage())
+    assert "(premium)" in line and "1 wrong car tier" in line, line
+
+
+def test_dead_iphone_token_is_recognised():
+    """FCM answers "NotRegistered" for an iPhone whose app is gone; the
+    cleanup only knew the other two spellings, so the dead token stayed and
+    every push to it "succeeded" in the count."""
+    from services.fcm_service import _is_dead_token_error
+    assert _is_dead_token_error(Exception("NotRegistered"), "NotRegistered")
+    assert _is_dead_token_error(Exception("x"), "Requested entity was not found.")
+    assert not _is_dead_token_error(Exception("x"), "Internal error")
+
+    class UnregisteredError(Exception):
+        pass
+    assert _is_dead_token_error(UnregisteredError("whatever"), "whatever")

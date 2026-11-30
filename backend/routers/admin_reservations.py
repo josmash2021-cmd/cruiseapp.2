@@ -495,6 +495,11 @@ async def reservation_drivers(trip_id: int, q: str = Query("", max_length=60),
         busy = {did for (did,) in (await db.execute(select(Trip.driver_id).where(
             Trip.driver_id.in_([d.id for d in drivers]), Trip.status.in_(_ON_THE_WAY),
             Trip.updated_at >= datetime.now(timezone.utc) - timedelta(hours=12)))).all()}
+    # Whose car can take it — the same rule the reassign and the claim use
+    # (an aim at anyone else is refused; reserva #840, 2026-11-30).
+    from routers.dispatch import _filter_drivers_by_vehicle_tier  # lazy: import cycle
+    can_take = await _filter_drivers_by_vehicle_tier(
+        db, [d.id for d in drivers], trip.vehicle_type or "standard")
     market = market_of(trip.pickup_lat, trip.pickup_lng)
     has_pickup = _ok(trip.pickup_lat, trip.pickup_lng)
     out = []
@@ -510,8 +515,9 @@ async def reservation_drivers(trip_id: int, q: str = Query("", max_length=60),
             "car": " ".join(str(x) for x in (v.make, v.model) if x) if v is not None else None,
             "tier": _tier(v.vehicle_type) if v is not None else None,
             "busy": d.id in busy,
+            "can_take": d.id in can_take,
         })
-    out.sort(key=lambda x: (not x["online"], not x["same_state"],
+    out.sort(key=lambda x: (not x["can_take"], not x["online"], not x["same_state"],
                             x["miles"] if x["miles"] is not None else 1e9, x["name"]))
     return {"trip_id": trip.id, "tier": _tier(trip.vehicle_type),
             "current_driver_id": trip.driver_id, "drivers": out[:40]}

@@ -158,11 +158,19 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
             tasks = []
             skipped_state = 0
             skipped_far = 0
+            # Every skip is counted (2026-11-30, reserva #840): the line used
+            # to say only "notified 0" and nobody could tell that the one
+            # driver in reach had the wrong car.
+            skipped_nopos = 0
+            skipped_tier = 0
+            skipped_unapproved = 0
             for d in drivers:
                 if d.id in skip_ids:
                     continue
-                if d.lat is None or d.lng is None or _haversine(
-                        d.lat, d.lng, trip.pickup_lat, trip.pickup_lng) > NOTIFY_RADIUS_KM:
+                if d.lat is None or d.lng is None:
+                    skipped_nopos += 1
+                    continue
+                if _haversine(d.lat, d.lng, trip.pickup_lat, trip.pickup_lng) > NOTIFY_RADIUS_KM:
                     skipped_far += 1
                     continue
                 approved = (
@@ -170,9 +178,11 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
                     or (d.verification_status or "").strip().lower() == "approved"
                 )
                 if not approved:
+                    skipped_unapproved += 1
                     continue
                 vtier = driver_vtypes.get(d.id, "standard")
                 if vtier not in eligible_tiers(request_tier):
+                    skipped_tier += 1
                     continue
                 d_state = (
                     await _state_for(d.lat, d.lng) if d.lat and d.lng else None
@@ -205,14 +215,21 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
                 # create path's own lifetime.
                 await asyncio.gather(*tasks, return_exceptions=True)
             logging.info(
-                "[ScheduledPush] trip %d — notified %d driver(s) in %s, "
-                "skipped %d unresolved/out-of-state, %d beyond %.0f km",
+                "[ScheduledPush] trip %d (%s%s) — notified %d driver(s) in %s, "
+                "skipped %d unresolved/out-of-state, %d beyond %.0f km, "
+                "%d no position, %d wrong car tier, %d not approved, %d excluded",
                 trip.id,
+                request_tier,
+                f", aimed at {target_id}" if target_id else "",
                 len(tasks),
                 pickup_state or "unknown-state",
                 skipped_state,
                 skipped_far,
                 NOTIFY_RADIUS_KM,
+                skipped_nopos,
+                skipped_tier,
+                skipped_unapproved,
+                len(skip_ids),
             )
     except Exception as e:
         logging.warning("[ScheduledPush] fan-out failed for trip %s: %s", trip_id, e)

@@ -189,6 +189,22 @@ def fcm_enabled() -> bool:
     return _has_firebase()
 
 
+def _is_dead_token_error(exc: Exception, err_msg: str) -> bool:
+    """The token belongs to no installed app any more: stop sending to it.
+
+    FCM says so three ways. The SDK's UnregisteredError, its text "Requested
+    entity was not found", and — for an iPhone whose app is gone — the bare
+    word "NotRegistered" (2026-11-30: six of those since 11-19, never cleared,
+    so every reservation push kept "notifying" the same dead phone).
+    """
+    if type(exc).__name__ == "UnregisteredError":
+        return True
+    low = err_msg.lower()
+    return ("requested entity was not found" in low
+            or "registration-token-not-registered" in low
+            or "notregistered" in low)
+
+
 def _reset_if_app_gone(err_msg: str) -> None:
     """Drop the cached positive when the default app was torn down under us.
 
@@ -393,7 +409,7 @@ def _send_fcm_push(token: str, title: str, body: str, data: dict = None, is_offe
         )
     except Exception as _e:
         _msg = str(_e)
-        if "Requested entity was not found" in _msg or "registration-token-not-registered" in _msg.lower():
+        if _is_dead_token_error(_e, _msg):
             # Stale token — clean it from any User row so we stop trying it.
             # Clearing it also makes that user unreachable by push until the
             # app registers a new one, and nothing here can force that, so the

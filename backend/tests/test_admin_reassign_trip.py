@@ -364,6 +364,14 @@ async def test_old_panel_body_with_radius_miles_still_works(
 
 # ── Reservations (owner report 2026-10-30: "no me deja cambiar de conductor") ──
 
+async def _car(db, driver, vehicle_type: str):
+    from models.database import Vehicle
+    db.add(Vehicle(user_id=driver.id, make="Toyota", model="Camry", year=2021,
+                   color="Gris", plate=f"CAR-{driver.id}", vehicle_type=vehicle_type,
+                   is_active=True))
+    await db.commit()
+
+
 async def _reservation(db, test_trip, driver, status="scheduled_accepted"):
     from datetime import timedelta as _td
     trip = test_trip
@@ -386,6 +394,7 @@ async def test_reservation_change_driver_aims_it_at_the_new_one(
     old = await _driver(db, "old-res@test.com", "+13055551201", *NEAR)
     new = await _driver(db, "new-res@test.com", "+13055551202", *FAR,
                         online=False, first="Yoan", last="Paz")
+    await _car(db, new, "standard")
     trip = await _reservation(db, test_trip, old)
 
     resp = await client.post(f"/admin/trips/{trip.id}/reassign",
@@ -445,3 +454,46 @@ async def test_reservation_rejects_unapproved_target(
     assert resp.status_code == 400
     await db.refresh(trip)
     assert trip.driver_id == old.id, "nothing changes on a rejected target"
+
+
+async def test_reservation_refuses_a_driver_whose_car_cannot_take_it(
+        client, db, test_trip, quiet_dispatch):
+    """2026-11-30, reserva #840: the panel aimed a reservation at a driver
+    whose car was another category. The aim hid it from everyone else, the
+    tier hid it from him (no card, no push): nobody saw it. Refused now,
+    with the reason, and the reservation stays as it was."""
+    sedan = await _driver(db, "sedan-res@test.com", "+13055551206", *NEAR,
+                          first="Jhon", last="Martinez")
+    await _car(db, sedan, "standard")
+    trip = await _reservation(db, test_trip, None, status="scheduled")
+    trip.vehicle_type = "premium"
+    await db.commit()
+
+    resp = await client.post(f"/admin/trips/{trip.id}/reassign",
+                             json={"mode": "driver", "driver_id": sedan.id}, headers=_dh())
+    assert resp.status_code == 400, resp.text
+    assert "Premium" in resp.json()["detail"]
+    await db.refresh(trip)
+    assert trip.scheduled_target_driver_id is None, "still open to every driver"
+
+
+async def test_reservation_driver_picker_lists_who_can_take_it_first(
+        client, db, test_trip, quiet_dispatch):
+    sedan = await _driver(db, "pick-sedan@test.com", "+13055551207", *NEAR,
+                          first="Ana", last="Sedan")
+    await _car(db, sedan, "standard")
+    vip = await _driver(db, "pick-vip@test.com", "+13055551208", *FAR,
+                        online=False, first="Zoe", last="Vip")
+    await _car(db, vip, "vip")
+    trip = await _reservation(db, test_trip, None, status="scheduled")
+    trip.vehicle_type = "premium"
+    await db.commit()
+
+    resp = await client.get(f"/admin/reservations/{trip.id}/drivers", headers=_dh())
+    assert resp.status_code == 200, resp.text
+    rows = {r["id"]: r for r in resp.json()["drivers"]}
+    assert rows[vip.id]["can_take"] is True
+    assert rows[sedan.id]["can_take"] is False
+    ids = [r["id"] for r in resp.json()["drivers"]]
+    assert ids.index(vip.id) < ids.index(sedan.id), (
+        "the car that can take it comes first, even offline and farther")

@@ -3214,6 +3214,9 @@ _RESERVATION_REASSIGNABLE = ("scheduled", "scheduled_accepted", "scheduled_activ
 # The drivers' reservations page lists a ride until 30 min before pickup
 # (routers/scheduled.py MIN_ADVANCE_MINUTES); closer than that it is a live offer.
 _BOARD_LEAD_MIN = 30
+# The category names the apps show, for the panel's error text.
+_TIER_WORD = {"standard": "Standard", "compact": "Compact", "electric_pro": "Electric Pro",
+              "premium": "Premium", "vip": "VIP"}
 
 
 async def _reassign_reservation(db, trip, mode: str, body) -> dict:
@@ -3242,6 +3245,17 @@ async def _reassign_reservation(db, trip, mode: str, body) -> dict:
         if (target.status not in ACTIVE_ACCOUNT_STATUSES
                 or target.verification_status != "approved"):
             raise HTTPException(400, "Ese conductor no está aprobado para recibir viajes")
+        # Same car rule as the claim (2026-11-30, reserva #840): aimed at a
+        # driver whose car cannot serve its category, the reservation was
+        # hidden from everyone else (the aim) AND from him (wrong tier on his
+        # board, no push) — nobody could see it and nothing said why.
+        if target.id not in await _filter_drivers_by_vehicle_tier(
+                db, [target.id], trip.vehicle_type or "standard"):
+            raise HTTPException(400, (
+                f"{_driver_display_name(target)} no puede tomar esta reserva: "
+                f"es {_TIER_WORD.get(vehicle_tiers.normalize_tier(trip.vehicle_type), 'Standard')} "
+                "y su carro no es de esa categoría. Elige un conductor con un carro de esa categoría."
+            ))
     previous_driver_id = trip.driver_id
     trip.driver_id = None
     trip.rider_approach_notified_at = None

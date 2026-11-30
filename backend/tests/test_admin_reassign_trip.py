@@ -497,3 +497,99 @@ async def test_reservation_driver_picker_lists_who_can_take_it_first(
     ids = [r["id"] for r in resp.json()["drivers"]]
     assert ids.index(vip.id) < ids.index(sedan.id), (
         "the car that can take it comes first, even offline and farther")
+
+
+# ── "Todas las categorías" (owner 2026-11-30, reserva #840) ──────────────────
+
+async def test_open_to_every_category_lets_any_car_take_it(
+        client, db, test_trip, quiet_dispatch, monkeypatch):
+    """The owner wants a Premium reservation to reach everyone, whatever
+    their car: once opened, the panel can offer it to a Standard car and the
+    drivers of the other categories hear about it (only them — the Premium
+    ones already did)."""
+    from services import scheduled_broadcast
+    told = []
+
+    async def _broadcast(trip_id, exclude_driver_id=None, only_other_tiers=False):
+        told.append((trip_id, only_other_tiers))
+    monkeypatch.setattr(scheduled_broadcast, "notify_new_scheduled_ride", _broadcast)
+    from routers import admin_reservations
+    monkeypatch.setattr(admin_reservations, "_tier", lambda v: (v or "").title(), raising=False)
+
+    sedan = await _driver(db, "all-sedan@test.com", "+13055551209", *NEAR,
+                          first="Jhon", last="Martinez")
+    await _car(db, sedan, "standard")
+    trip = await _reservation(db, test_trip, None, status="scheduled")
+    trip.vehicle_type = "premium"
+    await db.commit()
+
+    import utils.helpers as helpers
+    ran = []
+    monkeypatch.setattr(helpers, "_safe_create_task",
+                        lambda coro, name=None: ran.append(name) or coro.close())
+    resp = await client.post(f"/admin/trips/{trip.id}/all-tiers", json={"on": True}, headers=_dh())
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["all_tiers"] is True and resp.json()["notified"] is True
+    assert ran == [f"reservation_all_tiers_{trip.id}"]
+
+    resp = await client.get(f"/admin/reservations/{trip.id}/drivers", headers=_dh())
+    assert resp.json()["all_tiers"] is True
+    assert {r["id"]: r for r in resp.json()["drivers"]}[sedan.id]["can_take"] is True
+
+    resp = await client.post(f"/admin/trips/{trip.id}/reassign",
+                             json={"mode": "driver", "driver_id": sedan.id}, headers=_dh())
+    assert resp.status_code == 200, resp.text
+    await db.refresh(trip)
+    assert trip.scheduled_target_driver_id == sedan.id
+    assert trip.vehicle_type == "premium", "the booked category and fare stay"
+
+    resp = await client.post(f"/admin/trips/{trip.id}/all-tiers", json={"on": False}, headers=_dh())
+    assert resp.status_code == 200 and resp.json()["all_tiers"] is False
+
+
+async def test_reassign_can_open_every_category_in_the_same_call(
+        client, db, test_trip, quiet_dispatch):
+    sedan = await _driver(db, "all-sedan2@test.com", "+13055551210", *NEAR)
+    await _car(db, sedan, "standard")
+    trip = await _reservation(db, test_trip, None, status="scheduled")
+    trip.vehicle_type = "vip"
+    await db.commit()
+    resp = await client.post(f"/admin/trips/{trip.id}/reassign",
+                             json={"mode": "driver", "driver_id": sedan.id, "all_tiers": True},
+                             headers=_dh())
+    assert resp.status_code == 200, resp.text
+    from services.reservation_all_tiers import is_open
+    assert await is_open(db, trip.id)
+
+
+async def test_a_driver_sees_and_claims_a_reservation_opened_to_every_category(
+        client, db, test_trip, test_driver, quiet_dispatch):
+    from services.reservation_all_tiers import set_open
+    sedan, token = test_driver
+    sedan.is_verified = True
+    sedan.verification_status = "approved"
+    await db.commit()
+    await _car(db, sedan, "standard")
+    trip = await _reservation(db, test_trip, None, status="scheduled")
+    trip.vehicle_type = "premium"
+    trip.pickup_lat, trip.pickup_lng = PICKUP
+    await db.commit()
+
+    def headers():
+        return {**_make_auth_headers(), "Authorization": f"Bearer {token}"}
+
+    def ids(resp):
+        return [c.get("trip_id", c.get("id")) for c in resp.json()]
+
+    resp = await client.get("/scheduled-trips/available",
+                            params={"lat": PICKUP[0], "lng": PICKUP[1]}, headers=headers())
+    assert resp.status_code == 200, resp.text
+    assert trip.id not in ids(resp), "a Premium reservation stays off a Standard board"
+
+    await set_open(db, trip.id, True)
+    await db.commit()
+    resp = await client.get("/scheduled-trips/available",
+                            params={"lat": PICKUP[0], "lng": PICKUP[1]}, headers=headers())
+    assert trip.id in ids(resp), resp.text
+    resp = await client.post(f"/scheduled-trips/{trip.id}/claim", headers=headers())
+    assert resp.status_code == 200, resp.text

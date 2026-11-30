@@ -95,5 +95,20 @@
     "**/build": true,
     "**/.flutter-plugins*": true,
     "**/.packages": true
-  }
+  },
+
+  // ── Pylance: only our own Python code ─────────────────────────────────
+  // backend/.venv holds ~11,000 library files and build/ ~700 more; Pylance
+  // indexed them all ("found a large number of source files"). Imports from
+  // the venv still resolve — this only skips scanning them as project files.
+  "python.analysis.exclude": [
+    "**/.venv",
+    "**/venv",
+    "**/build",
+    "**/.dart_tool",
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.git",
+    "ios/Pods"
+  ]
 }

@@ -35,7 +35,10 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -294,9 +297,13 @@ async def reservations_board(tab: str = Query("proximas"), state: str = Query("a
                 .group_by(DispatchOffer.trip_id, DispatchOffer.driver_id))).all():
             taken[(tid, did)] = _aware(first)
 
+    from services.reservation_all_tiers import open_ids as _all_tier_ids
+    all_tiers = await _all_tier_ids(db, trip_ids) if trip_ids else set()
+
     groups: list[dict] = []
     for t, kind in rows_src:
         row = _row(t, kind, now, zones, users, done_trips, cards, taken, history)
+        row["all_tiers"] = t.id in all_tiers
         if not groups or groups[-1]["key"] != row["day_key"]:
             groups.append({"key": row["day_key"], "day": row["day_label"], "rows": []})
         groups[-1]["rows"].append(row)
@@ -496,10 +503,12 @@ async def reservation_drivers(trip_id: int, q: str = Query("", max_length=60),
             Trip.driver_id.in_([d.id for d in drivers]), Trip.status.in_(_ON_THE_WAY),
             Trip.updated_at >= datetime.now(timezone.utc) - timedelta(hours=12)))).all()}
     # Whose car can take it — the same rule the reassign and the claim use
-    # (an aim at anyone else is refused; reserva #840, 2026-11-30).
-    from routers.dispatch import _filter_drivers_by_vehicle_tier  # lazy: import cycle
-    can_take = await _filter_drivers_by_vehicle_tier(
-        db, [d.id for d in drivers], trip.vehicle_type or "standard")
+    # (an aim at anyone else is refused; reserva #840, 2026-11-30). Opened
+    # to every category, any active car.
+    from services import reservation_all_tiers
+    can_take = await reservation_all_tiers.drivers_who_can_take(
+        db, [d.id for d in drivers], trip)
+    all_tiers = await reservation_all_tiers.is_open(db, trip.id)
     market = market_of(trip.pickup_lat, trip.pickup_lng)
     has_pickup = _ok(trip.pickup_lat, trip.pickup_lng)
     out = []
@@ -519,5 +528,51 @@ async def reservation_drivers(trip_id: int, q: str = Query("", max_length=60),
         })
     out.sort(key=lambda x: (not x["can_take"], not x["online"], not x["same_state"],
                             x["miles"] if x["miles"] is not None else 1e9, x["name"]))
-    return {"trip_id": trip.id, "tier": _tier(trip.vehicle_type),
+    return {"trip_id": trip.id, "tier": _tier(trip.vehicle_type), "all_tiers": all_tiers,
             "current_driver_id": trip.driver_id, "drivers": out[:40]}
+
+
+# ── "Todas las categorías" (owner 2026-11-30, reserva #840) ─────────────────
+_ALL_TIERS_STATUSES = ("scheduled", "scheduled_accepted", "scheduled_active")
+
+
+class AllTiersIn(BaseModel):
+    on: bool
+
+
+@router.post("/admin/trips/{trip_id}/all-tiers", dependencies=[Depends(_require_dispatch_auth)])
+async def set_reservation_all_tiers(trip_id: int, body: AllTiersIn,
+                                    db: AsyncSession = Depends(get_db)):
+    """Open a reservation to every car category, or put its own back.
+
+    On: any approved driver with an active car can see it on the board, take
+    it and get the 1-hour offer. If it is still waiting for a driver, the
+    drivers whose car could NOT take it before hear about it now (the ones
+    of its category already did) — the same state + 50 km rule as always,
+    never the whole app. The fare and the booked category do not change.
+    """
+    trip = (await db.execute(select(Trip).where(Trip.id == trip_id))).scalar_one_or_none()
+    if trip is None:
+        raise HTTPException(404, "Trip not found")
+    if trip.status not in _ALL_TIERS_STATUSES or trip.scheduled_at is None:
+        raise HTTPException(400, "Solo una reserva que todavía no empezó")
+    from services import reservation_all_tiers
+    was = await reservation_all_tiers.is_open(db, trip.id)
+    await reservation_all_tiers.set_open(db, trip.id, body.on)
+    await db.commit()
+    logging.warning("[AllTiers] trip=%d all_tiers=%s (was %s)", trip.id, body.on, was)
+    told = False
+    if body.on and not was and trip.status == "scheduled" and trip.driver_id is None:
+        from services.scheduled_broadcast import notify_new_scheduled_ride
+        from utils.helpers import _safe_create_task
+        _safe_create_task(notify_new_scheduled_ride(trip.id, only_other_tiers=True),
+                          name=f"reservation_all_tiers_{trip.id}")
+        told = True
+    tier = _tier(trip.vehicle_type) or "su categoría"
+    if body.on:
+        message = ("Listo: cualquier carro puede tomar esta reserva. "
+                   + ("Les avisamos a los conductores de otras categorías de la zona." if told
+                      else "Ya se le puede ofrecer a cualquier conductor."))
+    else:
+        message = f"Listo: solo carros {tier} pueden tomar esta reserva."
+    return {"trip_id": trip.id, "all_tiers": body.on, "notified": told, "message": message}

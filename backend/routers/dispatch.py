@@ -3245,16 +3245,21 @@ async def _reassign_reservation(db, trip, mode: str, body) -> dict:
         if (target.status not in ACTIVE_ACCOUNT_STATUSES
                 or target.verification_status != "approved"):
             raise HTTPException(400, "Ese conductor no está aprobado para recibir viajes")
+    from services import reservation_all_tiers
+    if getattr(body, "all_tiers", None) is not None:
+        await reservation_all_tiers.set_open(db, trip.id, bool(body.all_tiers))
+    if target is not None:
         # Same car rule as the claim (2026-11-30, reserva #840): aimed at a
         # driver whose car cannot serve its category, the reservation was
         # hidden from everyone else (the aim) AND from him (wrong tier on his
         # board, no push) — nobody could see it and nothing said why.
-        if target.id not in await _filter_drivers_by_vehicle_tier(
-                db, [target.id], trip.vehicle_type or "standard"):
+        # Opened to every category (all_tiers), any active car may take it.
+        if target.id not in await reservation_all_tiers.drivers_who_can_take(
+                db, [target.id], trip):
             raise HTTPException(400, (
                 f"{_driver_display_name(target)} no puede tomar esta reserva: "
                 f"es {_TIER_WORD.get(vehicle_tiers.normalize_tier(trip.vehicle_type), 'Standard')} "
-                "y su carro no es de esa categoría. Elige un conductor con un carro de esa categoría."
+                "y su carro no es de esa categoría. Para dársela igual, ábrela a todas las categorías."
             ))
     previous_driver_id = trip.driver_id
     trip.driver_id = None
@@ -3366,6 +3371,9 @@ class AdminReassignIn(BaseModel):
     # radius); still accepted so a panel tab opened before the deploy works.
     radius_miles: Optional[float] = None
     reason: Optional[str] = None
+    # Reservations only (2026-11-30): True opens it to every car category,
+    # False puts the booked category back, None leaves it as it is.
+    all_tiers: Optional[bool] = None
 
 
 def _driver_display_name(driver: User) -> str:

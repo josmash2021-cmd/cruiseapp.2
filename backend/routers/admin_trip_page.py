@@ -202,11 +202,14 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
         )).scalar_one_or_none()
         card = _card_label(pm.display_name) if pm is not None else None
 
+    from services.reservation_all_tiers import is_open as _all_tiers_open
     return {
         "id": trip.id,
         "status": trip.status,
         "reservation": reservation,
         "vehicle_type": trip.vehicle_type,
+        # Dispatch opened this reservation to every car category (2026-11-30).
+        "all_tiers": await _all_tiers_open(db, trip.id),
         "is_airport": bool(trip.is_airport),
         "airport_code": trip.airport_code,
         "airport": _airport_block(trip),

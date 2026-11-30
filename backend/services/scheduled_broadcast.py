@@ -68,13 +68,18 @@ def _copy(trip, now):
             f"Pickup at {clock}. Go online and take it in the app.")
 
 
-async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None = None) -> None:
+async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None = None,
+                                    only_other_tiers: bool = False) -> None:
     """Push the marketplace card to the drivers who can actually claim it.
 
     Also when a reservation comes BACK to the board (a driver let it go,
     dispatch took it away): ``exclude_driver_id`` is that driver — he is not
     told about the ride he just left — and drivers marked released_offline
     on it never hear about it (the board hides it from them too).
+
+    ``only_other_tiers``: dispatch just opened the reservation to every
+    category (services/reservation_all_tiers.py) — tell only the drivers
+    whose car could NOT take it before; the others already heard.
 
     Fire-and-forget from the trip-create paths; never raises — a push
     failure must not fail the booking that triggered it.
@@ -105,6 +110,8 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
                 )
                 return
             request_tier = normalize_tier(trip.vehicle_type or "standard")
+            from services.reservation_all_tiers import is_open as _all_open
+            all_tiers = await _all_open(db, trip.id)
 
             # Dispatch-aimed reservation (2026-10-26): while
             # scheduled_target_driver_id stands, only that driver gets the
@@ -181,7 +188,15 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
                     skipped_unapproved += 1
                     continue
                 vtier = driver_vtypes.get(d.id, "standard")
-                if vtier not in eligible_tiers(request_tier):
+                own_tier = vtier in eligible_tiers(request_tier)
+                if all_tiers:
+                    # Any active car — but one with no car cannot drive it,
+                    # and on the "opened just now" pass the drivers of the
+                    # ride's own category already got their push.
+                    if d.id not in driver_vtypes or (only_other_tiers and own_tier):
+                        skipped_tier += 1
+                        continue
+                elif not own_tier:
                     skipped_tier += 1
                     continue
                 d_state = (
@@ -215,11 +230,12 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
                 # create path's own lifetime.
                 await asyncio.gather(*tasks, return_exceptions=True)
             logging.info(
-                "[ScheduledPush] trip %d (%s%s) — notified %d driver(s) in %s, "
+                "[ScheduledPush] trip %d (%s%s%s) — notified %d driver(s) in %s, "
                 "skipped %d unresolved/out-of-state, %d beyond %.0f km, "
                 "%d no position, %d wrong car tier, %d not approved, %d excluded",
                 trip.id,
                 request_tier,
+                ", all categories" if all_tiers else "",
                 f", aimed at {target_id}" if target_id else "",
                 len(tasks),
                 pickup_state or "unknown-state",

@@ -210,7 +210,7 @@ function Detail({r,onClose,onAction,sheet}){
   el("div",{className:"rv-rail"},
    el("div",null,el("span",{className:"rv-ring g"}),el("div",{style:{minWidth:0}},el("b",null,r.from||"—"),el("small",null,r.pickup_address||r.from_city||""))),
    el("div",null,el("span",{className:"rv-ring"}),el("div",{style:{minWidth:0}},el("b",null,r.to||"—"),el("small",null,facts||r.dropoff_address||r.to_city||"")))),
-  el("div",{className:"rv-tags"},r.tier?el("span",{className:"rv-tag"},r.tier):null,el("span",{className:"rv-tag"},money(r.price)),rd.card?el("span",{className:"rv-tag"},rd.card):null),
+  el("div",{className:"rv-tags"},r.tier?el("span",{className:"rv-tag"},r.tier):null,r.all_tiers?el("span",{className:"rv-tag air"},"✓ Todas las categorías"):null,el("span",{className:"rv-tag"},money(r.price)),rd.card?el("span",{className:"rv-tag"},rd.card):null),
   el("div",{className:"rv-steps"},el("h3",null,"QUÉ PASA CON ESTA RESERVA"),
    (r.steps||[]).map((s,i)=>el("div",{key:i,className:`rv-step ${s.state}`},el("i",null,el("b"),el("em")),el("div",null,el("b",null,s.t),el("small",null,[s.w?`${s.w.day} · ${s.w.time}`:null,s.sub].filter(Boolean).join(" · ")))))),
   el("div",{className:"rv-person"},el("span",{className:"rv-av",style:{background:avBg(rd.id||r.id)}},initials(rd.name)),
@@ -223,6 +223,8 @@ function Detail({r,onClose,onAction,sheet}){
    el("button",{type:"button",className:"rv-btn sm",onClick:()=>onAction("write",{id:d.id,name:d.name})},"Escribir")):null,
   r.can_offer?el("button",{type:"button",className:"rv-btn gold big",onClick:()=>onAction("offer",r)},d?"Ofrecer a otro conductor":"Ofrecer a un conductor"):null,
   r.can_offer?el("button",{type:"button",className:"rv-btn big",onClick:()=>onAction("notify",r)},d?"Avisar a los demás conductores":"Avisar a los conductores cercanos"):null,
+  /*! guard-pin reservation_all_tiers: "Abrir a todas las categorías" = POST /admin/trips/{id}/all-tiers (dueño 2026-11-30, reserva #840, dibujo ThNVVtaq567C1NF3ZCPQX9); cualquier carro del estado a 50 km la ve y la toma, nunca toda la app; el precio no cambia */
+  r.can_offer?el("button",{type:"button",className:"rv-btn big",onClick:()=>onAction("alltiers",r)},r.all_tiers?`Volver a solo ${r.tier||"su categoría"}`:"Abrir a todas las categorías"):null,
   el("div",{className:"rv-two"},
    el("button",{type:"button",className:"rv-btn",onClick:()=>onAction("open",r)},"Abrir viaje"),
    r.can_cancel?el("button",{type:"button",className:"rv-btn red",onClick:()=>onAction("cancel",r)},"Cancelar reserva"):null));
@@ -318,7 +320,9 @@ function ReservationsBoard(){
  const states=data&&data.states||{};
  const upcoming=tab!=="completadas"&&tab!=="canceladas";
  const done=closeSel=>{if(closeSel)setSel(null);setReload(x=>x+1)};
- const onAction=(k,x)=>{if(k==="open"){navigate(`/viajes/viaje/sql_${x.id}`);return}setModal({k,x})};
+ const onAction=(k,x)=>{if(k==="open"){navigate(`/viajes/viaje/sql_${x.id}`);return}
+  if(k==="alltiers"){apiPost(`/admin/trips/${x.id}/all-tiers`,{on:!x.all_tiers},{retry:{maxAttempts:1}}).then(y=>{toast(y&&y.message||"Listo");done(false)}).catch(e=>toast(errText(e)));return}
+  setModal({k,x})};
  const nowClock=new Date().toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});
  // Sheet, dialogs and the toast sit OUTSIDE the container: container-type
  // makes .rv-page the containing block of position:fixed children.

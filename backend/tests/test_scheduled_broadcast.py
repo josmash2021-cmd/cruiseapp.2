@@ -265,3 +265,22 @@ def test_dead_iphone_token_is_recognised():
     class UnregisteredError(Exception):
         pass
     assert _is_dead_token_error(UnregisteredError("whatever"), "whatever")
+
+
+async def test_opened_to_every_category_reaches_the_other_cars_once(db, fcm_spy, state_fake):
+    """Dispatch opened a Premium reservation to every category: the Standard
+    car hears about it now, the Premium one (who already did) does not hear
+    it twice, and a driver with no car at all never does."""
+    from services.reservation_all_tiers import set_open
+    await _driver(db, email="open-std@test.com", tier="standard", token="tok-std")
+    await _driver(db, email="open-prem@test.com", tier="premium", token="tok-prem")
+    t = await _scheduled_trip(db, rider_id=999, vtype="premium")
+    await set_open(db, t.id, True)
+    await db.commit()
+
+    await sb.notify_new_scheduled_ride(t.id, only_other_tiers=True)
+    assert _tokens(fcm_spy) == {"tok-std"}
+
+    fcm_spy.clear()
+    await sb.notify_new_scheduled_ride(t.id)
+    assert _tokens(fcm_spy) == {"tok-std", "tok-prem"}, "a later release tells every car"

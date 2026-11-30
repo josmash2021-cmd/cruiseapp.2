@@ -425,6 +425,27 @@ function AirportStop({info,address}){
   el("span",{className:"tp-small",key:"a"},"El conductor ve: ",address)];
 }
 
+// "Quién la puede tomar" (dueño 2026-11-30, reserva #840, dibujo
+// https://claude.ai/artifact/ThNVVtaq567C1NF3ZCPQX9): a reservation that has
+// not started can be opened to EVERY car category — any approved driver of
+// the state within 50 km sees it, gets the push and can take it; never the
+// whole app. POST /admin/trips/{id}/all-tiers. The fare does not change.
+const SERVES={standard:"Standard o Compact",compact:"Compact",premium:"Premium o VIP",vip:"VIP",electric_pro:"Electric Pro"};
+function AllTiersCard({page}){
+ const[on,setOn]=React.useState(null),[busy,setBusy]=React.useState(false),[msg,setMsg]=React.useState(null),[error,setError]=React.useState(null);
+ const val=on===null?!!page.all_tiers:on;
+ const key=String(page.vehicle_type||"standard").toLowerCase();
+ const tier=TIER[key]||"su categoría";
+ const set=async next=>{setBusy(true);setError(null);setMsg(null);try{const r=await apiPost(`/admin/trips/${page.id}/all-tiers`,{on:next},{retry:{maxAttempts:1}});setOn(!!(r&&r.all_tiers));setMsg(r&&r.message||null)}catch(e){setError((e&&e.message)||"No se pudo cambiar. Reintenta.")}finally{setBusy(false)}};
+ return el(Card,{title:"Quién la puede tomar"},
+  el("div",null,val?el("span",{className:"tp-chip gold"},"✓ Todas las categorías"):el("span",{className:"tp-chip plain"},`Solo carros ${tier}`)),
+  el("div",{className:"tp-muted"},val?"Cualquier conductor aprobado del estado, a 50 km o menos, la ve en Reservas y la puede tomar. Nunca toda la app.":`Les sale a los conductores con carro ${SERVES[key]||tier} del estado, a 50 km o menos de la recogida.`),
+  val?el("div",{className:"tp-note"},`El pasajero pidió ${tier}: el precio sigue igual.`):null,
+  msg?el("div",{className:"tp-note",style:{color:"#7BE0A6"}},msg):null,
+  error?el("div",{className:"tp-note",style:{color:"#FF9A7A"}},error):null,
+  el("div",null,el("button",{type:"button",className:val?"tp-btn":"tp-btn gold",disabled:busy,onClick:()=>set(!val)},busy?"Guardando…":val?`Volver a solo ${tier}`:"Abrir a todas las categorías")));
+}
+
 function RouteCard({page,summary,tripId}){
  const[over,setOver]=React.useState(null),[dlg,setDlg]=React.useState(null);
  const p=over?{...page,pickup:{...page.pickup,address:over.pickup_address},dropoff:{...page.dropoff,address:over.dropoff_address},airport:over.airport}:page;
@@ -525,6 +546,7 @@ function TripPageShell(props){
    el("div",{className:"tp-col"},
     el(PersonCard,{title:"Pasajero",p:rider,line:riderLine,onCall:()=>setCall({name:rider.name,phone:rider.phone}),onChat:()=>navigate("/soporte",{state:{tripId:t.tripId}}),onProfile:rider&&rider.id?()=>navigate(`/personas/rider/sql_${rider.id}`):null,empty:"Sin datos del pasajero"}),
     el(PersonCard,{title:"Conductor",p:driver,line:driverLine,live:driverLive,onCall:()=>setCall({name:driver.name,phone:driver.phone}),onChat:driver?()=>navigate("/soporte",{state:{tripId:t.tripId,driverId:t.driverId}}):null,onProfile:driver?()=>navigate(`/personas/driver/sql_${driver.id}`):null,empty:"Sin conductor todavía"}),
+    page.reservation&&["scheduled","scheduled_accepted","scheduled_active"].includes(page.status)?el(AllTiersCard,{page}):null,
     el(MoneyCard,{page}),
     page.notes?el(Card,{title:"Nota del viaje"},el("div",{className:"tp-note"},page.notes)):null)),
   call?el(CallDialog,{name:call.name,phone:call.phone,onClose:()=>setCall(null)}):null,

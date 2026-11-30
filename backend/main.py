@@ -3224,10 +3224,10 @@ async def _scheduled_ride_dispatcher():
                     # sees Compact/Premium/Black work, Compact only serves
                     # Standard+Compact, Premium only Premium, Black serves
                     # Premium+Black. This path used to skip it entirely.
-                    from routers.dispatch import _filter_drivers_by_vehicle_tier  # lazy: import cycle
-                    tier_ok = await _filter_drivers_by_vehicle_tier(
-                        db, [d.id for d in drivers],
-                        trip.vehicle_type or "standard",
+                    # Unless dispatch opened it to every category (2026-11-30).
+                    from services.reservation_all_tiers import drivers_who_can_take
+                    tier_ok = await drivers_who_can_take(
+                        db, [d.id for d in drivers], trip,
                     )
                     drivers = [d for d in drivers if d.id in tier_ok]
                     if not drivers:

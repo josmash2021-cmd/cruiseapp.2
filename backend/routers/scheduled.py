@@ -273,6 +273,11 @@ async def get_available_scheduled_trips(
         if driver_vtype.strip().lower() in eligible_tiers(req)
     }
 
+    # Reservations dispatch opened to every category skip the tier rule
+    # (services/reservation_all_tiers.py, 2026-11-30).
+    from services.reservation_all_tiers import open_ids as _all_tier_ids
+    all_tiers = await _all_tier_ids(db, [t.id for t in trips])
+
     # Rider display (name + photo) for the cards, one batch query.
     rider_ids = {t.rider_id for t in trips if t.rider_id}
     riders: dict = {}
@@ -296,7 +301,7 @@ async def get_available_scheduled_trips(
         if t.scheduled_target_driver_id and t.scheduled_target_driver_id != user.id:
             dropped += 1
             continue
-        if normalize_tier(t.vehicle_type) not in eligible_request_tiers:
+        if t.id not in all_tiers and normalize_tier(t.vehicle_type) not in eligible_request_tiers:
             tier_dropped += 1
             continue
         if bbox is not None:
@@ -381,10 +386,9 @@ async def claim_scheduled_trip(
     # dispatched offer (vehicle_tiers.eligible_tiers): a Standard car
     # cannot take a VIP reservation just because the marketplace showed
     # the card.
-    from routers.dispatch import _filter_drivers_by_vehicle_tier  # lazy: import cycle
-    tier_ok = await _filter_drivers_by_vehicle_tier(
-        db, [user.id], trip.vehicle_type or "standard",
-    )
+    # Unless dispatch opened this one to every category (2026-11-30).
+    from services.reservation_all_tiers import drivers_who_can_take
+    tier_ok = await drivers_who_can_take(db, [user.id], trip)
     if user.id not in tier_ok:
         raise HTTPException(
             403,

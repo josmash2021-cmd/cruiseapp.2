@@ -130,7 +130,7 @@ const VIEW_KEY="cruise-drivers-view";
 const memo={view:null,data:new Map()};
 function readView(){
  if(memo.view)return memo.view;
- const d={stage:"aprobados",list:"todos",state:"all",tier:"",sort:"en_linea",q:"",page:1};
+ const d={stage:"aprobados",list:"todos",state:"all",tier:"",sort:"en_linea",q:"",page:1,mode:"lista"};
  try{const v=JSON.parse(sessionStorage.getItem(VIEW_KEY)||"null");if(v&&typeof v==="object"){
   if(v.stage===null||STAGES.some(s=>s[0]===v.stage))d.stage=v.stage;
   if(LISTS.some(s=>s[0]===v.list))d.list=v.list;
@@ -138,6 +138,7 @@ function readView(){
   if(TIERS.some(s=>s[0]===v.tier))d.tier=v.tier;
   if(SORTS.some(s=>s[0]===v.sort))d.sort=v.sort;
   if(typeof v.q==="string")d.q=v.q.slice(0,80);
+  if(v.mode==="mapa")d.mode="mapa";
  }}catch{}
  return d;
 }
@@ -265,6 +266,9 @@ function Row({r,open,onMenu,onOpen}){
   el("div",{className:"c-more",role:"cell",style:{justifySelf:"end"}},el("button",{type:"button",className:"dl-dots"+(open?" on":""),"aria-label":`Más acciones para ${r.name}`,"aria-haspopup":"menu","aria-expanded":open,onClick:e=>{e.stopPropagation();onMenu(e.currentTarget.getBoundingClientRect())}},"⋯")));
 }
 
+/*! guard-pin drivers_map_tab: pestaña «Mapa» = drivers-map-Cruise2026.js (dueño 2026-11-30, dibujo RerccJxhSrUgWU8Bmdvwws) */
+const DriversMapLazy=React.lazy(()=>import("./drivers-map-Cruise2026.js").then(x=>({default:x.DriversMap})));
+const segBtn=(on)=>({height:38,padding:"0 18px",borderRadius:999,border:0,background:on?"#E8C547":"transparent",color:on?"#14141A":"rgba(244,244,245,.75)",fontFamily:"inherit",fontSize:14,fontWeight:on?700:600,cursor:"pointer"});
 function DriversList(){
  ensureCss();ensureProfileCss();
  const navigate=useNavigate();
@@ -332,10 +336,14 @@ function DriversList(){
   el("div",{className:"dl-top"},
    el("div",{style:{flex:"1 1 260px",minWidth:0}},el("h1",null,"Conductores"),
     el("p",null,d?`${lists.todos||0} ${lists.todos===1?"cuenta":"cuentas"} · ${(stages.aprobados||{}).n||0} aprobados para manejar`:"Cargando…")),
-   el("label",{className:"dl-search"},el("svg",{width:16,height:16,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:2,strokeLinecap:"round","aria-hidden":"true"},el("circle",{cx:11,cy:11,r:7}),el("path",{d:"m20 20-4-4"})),
+   el("div",{role:"tablist","aria-label":"Vista",style:{display:"flex",gap:4,padding:4,borderRadius:999,background:"#1C1C24",border:"1px solid rgba(255,255,255,.06)"}},
+    el("button",{type:"button",role:"tab","aria-selected":view.mode!=="mapa",style:segBtn(view.mode!=="mapa"),onClick:()=>setView({mode:"lista",page:view.page})},"Lista"),
+    el("button",{type:"button",role:"tab","aria-selected":view.mode==="mapa",style:segBtn(view.mode==="mapa"),onClick:()=>setView({mode:"mapa",page:view.page})},"Mapa")),
+   view.mode==="mapa"?null:el("label",{className:"dl-search"},el("svg",{width:16,height:16,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:2,strokeLinecap:"round","aria-hidden":"true"},el("circle",{cx:11,cy:11,r:7}),el("path",{d:"m20 20-4-4"})),
     el("input",{type:"search",value:qText,placeholder:"Nombre, teléfono, placa o #id","aria-label":"Buscar conductores",onChange:e=>setQText(e.target.value)})),
    el("button",{type:"button",className:"dl-new",onClick:()=>setModal({kind:"add"})},"+ Agregar conductor")),
 
+  view.mode==="mapa"?el(React.Suspense,{fallback:el("div",{className:"dl-box",style:{padding:24}},"Cargando el mapa…")},el(DriversMapLazy,{navigate})):el(React.Fragment,null,
   el("section",{className:"dl-box dl-now","aria-label":"Ahora"},
    el("div",{style:{display:"flex",alignItems:"baseline",gap:8}},el("span",{className:"lab"},"AHORA"),el("span",{className:"big"},String(strip.online)),el("span",{className:"dl-mut",style:{fontSize:13}},"en línea")),
    el("span",{className:"sep"}),
@@ -377,7 +385,7 @@ function DriversList(){
     err?el("span",{className:"dl-mut",style:{fontSize:12}},"· sin conexión, reintentando"):null,
     el("span",{className:"dl-grow"}),
     el("button",{type:"button",className:"dl-pg","aria-label":"Página anterior",disabled:page<=1,onClick:()=>setView({page:page-1})},"‹"),
-    el("button",{type:"button",className:"dl-pg","aria-label":"Página siguiente",disabled:page>=pages,onClick:()=>setView({page:page+1})},"›")):null),
+    el("button",{type:"button",className:"dl-pg","aria-label":"Página siguiente",disabled:page>=pages,onClick:()=>setView({page:page+1})},"›")):null)),
 
   menu?el(RowMenu,{r:menu.r,at:menu.at,onClose:()=>setMenu(null),act}):null,
   modal&&modal.kind==="call"?el(CallModal,{name:m.short,phone:m.phone,onClose:()=>setModal(null),toast}):null,

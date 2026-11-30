@@ -1782,6 +1782,7 @@ def _is_read_poll_path(path: str) -> bool:
         or path == "/admin/reservations/board"
         or path == "/admin/people/riders"
         or path == "/admin/people/drivers"
+        or path == "/admin/people/drivers/map"
         or (path.startswith("/trips/") and (path.endswith("/poll") or path.endswith("/chat")))
         or (path.startswith("/support/chats/") and (path.endswith("/messages") or path.endswith("/typing")))
     )

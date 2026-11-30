@@ -435,3 +435,121 @@ async def admin_people_drivers(
         "rows": out,
     }
 
+
+
+# ── Mapa de conductores (owner 2026-11-30, drawing
+#    https://claude.ai/artifact/RerccJxhSrUgWU8Bmdvwws: "quiero ver un mapa
+#    para ver dónde están los conductores de cada estado… me deja ver dónde
+#    está cada uno") ─────────────────────────────────────────────────────────
+#
+#   GET /admin/people/drivers/map
+#       → every driver who is on the road to driving or already drives
+#         (blocked, deactivated and deleted accounts left out), each with
+#         the stage, the state and city he registered in, and ONE point:
+#           gps   his last reported position (users.lat/lng) + when
+#           city  he never reported one: the center of the city he
+#                 registered in (backend/geo/us_city_centers.json, offline)
+#         The page groups them by state and city itself (a few hundred
+#         rows) and asks again every 60 s while it is open.
+
+_city_index: dict[str, list[float]] | None = None
+
+
+def _city_point(state: str, city: str) -> Optional[list[float]]:
+    """The registered city's center, case-insensitive ("ST|City")."""
+    global _city_index
+    if not state or not city:
+        return None
+    if _city_index is None:
+        from services.nearest_city import city_centers
+        _city_index = {k.lower(): v for k, v in city_centers().items()}
+    key = f"{state}|{city}".lower()
+    hit = _city_index.get(key) or _city_index.get(_CITY_ALIAS.get(key, ""))
+    return [float(hit[0]), float(hit[1])] if hit else None
+
+
+# How people write a city the GeoNames table names differently.
+_CITY_ALIAS = {"ny|new york": "ny|new york city", "ny|nyc": "ny|new york city",
+               "ny|manhattan": "ny|new york city"}
+_state_mid: dict[str, list[float]] | None = None
+
+
+def _state_point(state: str) -> Optional[list[float]]:
+    """A city the table does not know: the middle of the state's cities, so
+    the driver still shows in his state instead of vanishing from the map."""
+    global _state_mid
+    if not state:
+        return None
+    if _state_mid is None:
+        from services.nearest_city import city_centers
+        acc: dict[str, list[float]] = {}
+        for k, v in city_centers().items():
+            st, _, _city = k.partition("|")
+            try:
+                a = acc.setdefault(st.upper(), [0.0, 0.0, 0])
+                a[0] += float(v[0]); a[1] += float(v[1]); a[2] += 1
+            except (TypeError, ValueError, IndexError):
+                continue
+        _state_mid = {st: [round(a[0] / a[2], 5), round(a[1] / a[2], 5)] for st, a in acc.items() if a[2]}
+    return _state_mid.get(state.upper())
+
+
+@router.get("/admin/people/drivers/map", dependencies=[Depends(_require_dispatch_auth)])
+async def drivers_map(db: AsyncSession = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    users = (await db.execute(select(User).where(User.role == "driver"))).scalars().all()
+    cars: dict[int, Vehicle] = {}
+    for v in (await db.execute(
+        select(Vehicle).where(Vehicle.is_active.is_(True), Vehicle.archived_at.is_(None))
+        .order_by(Vehicle.created_at.asc(), Vehicle.id.asc())
+    )).scalars().all():
+        cars.setdefault(v.user_id, v)
+    have: dict[int, set] = {}
+    for uid, doc_type in (await db.execute(
+        select(Document.user_id, Document.doc_type).where(Document.doc_type.in_(_DOC_TYPES))
+        .group_by(Document.user_id, Document.doc_type)
+    )).all():
+        have.setdefault(uid, set()).add(doc_type)
+
+    out, no_place = [], 0
+    for u in users:
+        account = (u.status or "active").lower()
+        stage = _stage(account, _verification(u), _docs_ok(u, have.get(u.id, set())))
+        if stage is None:
+            continue
+        full = f"{u.first_name or ''} {u.last_name or ''}".strip()
+        st = _state_of(u)
+        city = (u.drive_city or "").strip()
+        if not city and _ok(u.lat, u.lng):
+            near = nearest_city(u.lat, u.lng)
+            city = near[1] if near else ""
+        last = _aware(u.last_active_at)
+        if _ok(u.lat, u.lng):
+            point = {"lat": round(float(u.lat), 5), "lng": round(float(u.lng), 5), "kind": "gps",
+                     "at": _iso(last)}
+        else:
+            c = _city_point(st, city)
+            if c:
+                point = {"lat": c[0], "lng": c[1], "kind": "city", "at": None}
+            else:
+                c = _state_point(st)
+                point = {"lat": c[0], "lng": c[1], "kind": "state", "at": None} if c else None
+        if point is None:
+            no_place += 1
+        car = cars.get(u.id)
+        online = (bool(u.is_online) and (u.status or "active") in ACTIVE_ACCOUNT_STATUSES
+                  and last is not None and (now - last).total_seconds() <= _STALE_S)
+        out.append({
+            "id": u.id,
+            "name": full or f"#{u.id}",
+            "short": _short_name(full) or f"#{u.id}",
+            "photo": _abs_photo_url(u.photo_url) if getattr(u, "photo_url", None) else None,
+            "stage": stage,
+            "state": st or None,
+            "city": city or None,
+            "point": point,
+            "online": online,
+            "car": " ".join(str(x) for x in (car.make, car.model, car.year) if x) if car is not None else None,
+            "tier": _TIER_LABEL.get(vehicle_tiers.normalize_tier(car.vehicle_type)) if car is not None else None,
+        })
+    return {"now": _iso(now), "drivers": out, "no_place": no_place}

@@ -222,6 +222,31 @@ async def test_any_state_not_only_alabama_and_florida(client, db, no_osrm):
     assert r.json()["filters"]["state"] == "all", "junk is no state at all"
 
 
+
+@pytest.mark.asyncio
+async def test_drivers_map_places_every_driver(client, db, no_osrm):
+    """2026-11-30 (owner: "un mapa para ver dónde están los conductores de
+    cada estado… me deja ver dónde está cada uno"): one point per driver —
+    his last GPS, else the city he registered in, else the middle of his
+    state; blocked accounts are not part of the supply."""
+    gps = await _driver(db, "map1@test.com", "Gina", verification_status="approved", is_verified=True,
+                        drive_state="FL", drive_city="Miami", lat=25.78, lng=-80.2, last_active_at=NOW)
+    city = await _driver(db, "map2@test.com", "Nico", verification_status="waitlist",
+                         drive_state="NY", drive_city="New York")
+    odd = await _driver(db, "map3@test.com", "Otto", verification_status="waitlist",
+                        drive_state="AL", drive_city="Nowhereville")
+    await _driver(db, "map4@test.com", "Bea", status="blocked", drive_state="FL")
+    r = await client.get(PATH + "/map", headers=_panel())
+    assert r.status_code == 200, r.text
+    rows = {x["id"]: x for x in r.json()["drivers"]}
+    assert set(rows) == {gps.id, city.id, odd.id}
+    assert rows[gps.id]["point"]["kind"] == "gps" and rows[gps.id]["stage"] == "aprobados"
+    assert rows[city.id]["point"]["kind"] == "city" and abs(rows[city.id]["point"]["lat"] - 40.71) < 0.05
+    assert rows[city.id]["stage"] == "lista_espera" and rows[city.id]["state"] == "NY"
+    assert rows[odd.id]["point"]["kind"] == "state"
+    assert rows[gps.id]["short"] == "Gina P."
+
+
 def test_chunk_contract():
     src = CHUNK.read_text(encoding="utf-8")
     assert "guard-pin panel_drivers_list" in src
@@ -237,3 +262,18 @@ def test_chunk_contract():
     shown = re.findall(r'"[^"\n]*"|`[^`\n]*`', src)
     for word in ("Driver", "Rider", "Dispatch", "despacho", "dispatch"):
         assert not [s for s in shown if re.search(rf"\b{word}\b", s)], word
+
+
+def test_map_chunk_contract():
+    """The «Mapa» tab (2026-11-30): its own chunk, lazy from the list page,
+    preloaded with the other new pages, and the layer expressions Mapbox
+    accepts — a bare ["get"] inside "case" is rejected and nothing draws."""
+    src = (ASSETS / "drivers-map-Cruise2026.js").read_text(encoding="utf-8")
+    assert "guard-pin panel_drivers_map" in src and "export{DriversMap}" in src
+    assert '"/admin/people/drivers/map"' in src
+    assert '["case",["get",' not in src
+    assert "cooperativeGestures:true" in src
+    lst = CHUNK.read_text(encoding="utf-8")
+    assert 'import("./drivers-map-Cruise2026.js")' in lst and "guard-pin drivers_map_tab" in lst
+    idx = (ASSETS / "index-CuQT_62K.js").read_text(encoding="utf-8")
+    assert '()=>import("./drivers-map-Cruise2026.js")' in idx

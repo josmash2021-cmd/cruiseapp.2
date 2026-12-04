@@ -173,6 +173,18 @@ async def route_metrics(request: dict) -> dict:
     stop = None
     if request.get("stop_lat") is not None and request.get("stop_lng") is not None:
         stop = (request["stop_lat"], request["stop_lng"])
+    # Mapbox (live traffic), then OSRM (2026-12-04): Google Directions has
+    # answered REQUEST_DENIED since 2026-11-19 and every price was a
+    # straight line. Google stays as a later try if the key is fixed.
+    from services.road_route import road_route
+    road = await road_route([pickup, stop, dropoff] if stop else [pickup, dropoff])
+    if road is not None:
+        return {
+            "distance_miles": road["meters"] / 1609.344,
+            "duration_minutes": max(1, int(road["seconds"] / 60)),
+            "polyline": road["polyline"],
+            "routing_source": road["source"],
+        }
     if GOOGLE_MAPS_API_KEY:
         params = {
             "origin": f"{pickup[0]},{pickup[1]}",

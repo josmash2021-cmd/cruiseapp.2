@@ -95,6 +95,13 @@ def road_routing_offline(monkeypatch):
         return None
 
     monkeypatch.setattr(pickup_eta, "_get_json", _offline)
+    # The price's road route too (services/road_route.py, 2026-12-04).
+    from services import road_route
+
+    def _no_network(url):
+        raise OSError("tests are offline")
+
+    monkeypatch.setattr(road_route, "_get", _no_network)
     monkeypatch.setattr(pickup_eta, "_mapbox_down_until", 0.0)
     monkeypatch.setattr(pickup_eta, "_factors", {})
     pickup_eta._mapbox_calls.clear()

@@ -307,9 +307,19 @@ async def routing_preview(
     duration_min = 0
     polyline = ""
     routing_source = "haversine"  # Default fallback
-    
-    # Try Google Directions API first
-    if GOOGLE_MAPS_API_KEY:
+
+    # Mapbox (live traffic), then OSRM (2026-12-04): Google Directions has
+    # answered REQUEST_DENIED since 2026-11-19.
+    from services.road_route import road_route
+    road = await road_route([(pickup_lat, pickup_lng), (dropoff_lat, dropoff_lng)])
+    if road is not None:
+        dist_mi = round(road["meters"] / 1609.344, 2)
+        duration_min = max(1, int(road["seconds"] / 60))
+        polyline = road["polyline"]
+        routing_source = road["source"]
+
+    # Google Directions only if nobody else answered
+    if routing_source == "haversine" and GOOGLE_MAPS_API_KEY:
         try:
             base_url = "https://maps.googleapis.com/maps/api/directions/json"
             params = {

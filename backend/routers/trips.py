@@ -492,6 +492,11 @@ async def create_trip(body: CreateTripIn, user: User = Depends(_get_current_user
             "for approval before requesting rides.",
         )
 
+    # Reservations only (2026-12-04): no ride-for-now from a rider.
+    if user.role == "rider":
+        from services.instant_rides import guard_rider_booking
+        await guard_rider_booking(db, user, body.scheduled_at)
+
     data = body.model_dump()
     data["rider_id"] = user.id
     selection = None

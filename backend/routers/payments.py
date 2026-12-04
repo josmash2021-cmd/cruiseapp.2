@@ -2027,6 +2027,10 @@ async def web_create_booking(request: Request, db: AsyncSession = Depends(get_db
         else:
             scheduled_at = parsed
 
+    # Reservations only (2026-12-04): the website books ahead too.
+    from services.instant_rides import guard_rider_booking
+    await guard_rider_booking(db, None, scheduled_at)
+
     # A future scheduled booking must enter the scheduled-ride marketplace
     # rather than the live dispatch path — otherwise the driver offer card
     # fires right now for a trip that is not actually ready to pick up.
@@ -2390,6 +2394,9 @@ async def web_nearby_driver(request: Request, db: AsyncSession = Depends(get_db)
     except (TypeError, ValueError):
         raise HTTPException(400, "lat and lng are required")
 
+    from services.instant_rides import instant_rides_paused
+    if await instant_rides_paused(db):
+        return {"eta_minutes": None, "online_drivers": 0}
     r = await db.execute(
         select(User).where(
             User.role == "driver",

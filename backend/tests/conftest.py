@@ -102,6 +102,11 @@ def road_routing_offline(monkeypatch):
         raise OSError("tests are offline")
 
     monkeypatch.setattr(road_route, "_get", _no_network)
+    # Reservations only (services/instant_rides.py) reads ON in production
+    # with no row; tests that pose as production still book rides for now
+    # unless they write the switch themselves.
+    from services import instant_rides
+    monkeypatch.setattr(instant_rides, "default_on", lambda: False)
     monkeypatch.setattr(pickup_eta, "_mapbox_down_until", 0.0)
     monkeypatch.setattr(pickup_eta, "_factors", {})
     pickup_eta._mapbox_calls.clear()

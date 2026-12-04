@@ -1783,6 +1783,11 @@ async def dispatch_request(body: DispatchRequestIn, user: User = Depends(_get_cu
         except ValueError:
             data["scheduled_at"] = None
 
+    # Reservations only (2026-12-04): no ride-for-now from a rider.
+    if user.role == "rider":
+        from services.instant_rides import guard_rider_booking
+        await guard_rider_booking(db, user, data.get("scheduled_at"))
+
     # ── Validate PaymentIntent hold (production only) ──────────
     # A valid hold is required before dispatching drivers to ensure
     # the rider's card has funds. Skip for test/sandbox modes and for

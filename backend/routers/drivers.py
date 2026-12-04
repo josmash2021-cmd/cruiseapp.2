@@ -621,6 +621,13 @@ async def get_nearby_drivers(
     the offer. Eligibility (VIP also serves Premium) is the dispatch
     rule in vehicle_tiers.eligible_tiers, so the count matches the offer.
     """
+    # Reservations only (2026-12-04): a rider is told nobody is near, so the
+    # installed apps send "Seleccionar" to the reservation page (rule #60).
+    if (user.role or "") == "rider":
+        from services.instant_rides import instant_rides_paused, is_exempt
+        if not is_exempt(user) and await instant_rides_paused(db):
+            return {"count": 0, "drivers": []}
+
     # Cache key: round coordinates to ~100m grid for cache hits from same area
     _cache_key = (round(lat, 3), round(lng, 3), radius_km, tier)
     _now = time.monotonic()

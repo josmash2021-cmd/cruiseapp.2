@@ -767,7 +767,11 @@ async def set_app_update_switch(req: AppUpdateSwitch, request: Request,
 
 _FLAG_KEYS = {
     "zones_map_enabled": "Municipal zone shading + highlight on the driver map",
+    # Reservations only for riders (2026-12-04, services/instant_rides.py).
+    # A row never written reads ON there; here too, so the panel shows it.
+    "instant_rides_paused": "Riders can only book ahead (no ride-for-now)",
 }
+_FLAG_DEFAULT_ON = {"instant_rides_paused"}
 
 
 @router.get("/feature-flags", dependencies=[Depends(_verify_api_key)])
@@ -780,7 +784,9 @@ async def feature_flags(db=Depends(get_db)):
         select(AppConfig.key, AppConfig.value)
         .where(AppConfig.key.in_(list(_FLAG_KEYS))))
     rows = {k: v for k, v in r.all()}
-    return {k: (rows.get(k) or "").strip() == "1" for k in _FLAG_KEYS}
+    from services.instant_rides import default_on
+    return {k: ((rows.get(k) or "").strip() == "1") if k in rows or k not in _FLAG_DEFAULT_ON else default_on()
+            for k in _FLAG_KEYS}
 
 
 class FeatureFlagIn(BaseModel):

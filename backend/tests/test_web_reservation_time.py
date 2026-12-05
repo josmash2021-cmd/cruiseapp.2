@@ -23,7 +23,10 @@ def _web(monkeypatch, cancelled):
     monkeypatch.setattr(payments, "_web_key_check", lambda request: None)
     monkeypatch.setattr(payments, "_check_web_rate_limit", lambda ip: False)
     monkeypatch.setattr(payments, "_HAS_STRIPE", True)
+    import time as _t
     monkeypatch.setattr(payments, "_stripe_mod", SimpleNamespace(PaymentIntent=SimpleNamespace(
+        retrieve=lambda pi: SimpleNamespace(id=pi, status="requires_capture", created=int(_t.time()),
+                                            amount=2550),
         cancel=lambda pi: cancelled.append(pi))))
 
 
@@ -75,3 +78,30 @@ def test_website_accounts_get_their_panel_record(monkeypatch):
     src = (__import__("pathlib").Path(__file__).resolve().parents[1] / "routers" / "payments.py").read_text(encoding="utf-8")
     social = src[src.index('logging.info("[WebAuth] Social %s register'):][:10]
     assert "mirror_account(user)" in src[:src.index('logging.info("[WebAuth] Social %s register')][-900:]
+
+
+
+async def test_a_hold_with_another_amount_is_not_released(client, db, monkeypatch):
+    """The id comes from the request: a code read off someone's screen must
+    not release that rider's hold — the amount has to match the page's."""
+    cancelled = []
+    _web(monkeypatch, cancelled)
+    await _paused(db)
+    now_local = datetime.now(ZoneInfo("America/Chicago"))
+    r = await client.post("/bookings/web/create",
+                          json={**BHM, **_wall(now_local), "amount_cents": 999,
+                                "payment_intent_id": "pi_someone_else"})
+    assert r.status_code in (400, 409), r.text
+    assert cancelled == []
+
+
+async def test_any_failure_after_the_hold_releases_it(client, db, monkeypatch):
+    """Not only the reservations-only refusal: a missing address too."""
+    cancelled = []
+    _web(monkeypatch, cancelled)
+    later_local = datetime.now(ZoneInfo("America/Chicago")) + timedelta(hours=2)
+    body = {**BHM, **_wall(later_local), "payment_intent_id": "pi_test_hold2"}
+    body["pickup"] = {**BHM["pickup"], "address": ""}
+    r = await client.post("/bookings/web/create", json=body)
+    assert r.status_code == 400, r.text
+    assert cancelled == ["pi_test_hold2"]

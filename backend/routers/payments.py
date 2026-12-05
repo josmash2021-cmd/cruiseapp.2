@@ -1836,9 +1836,66 @@ def _web_key_check(request: Request):
         raise HTTPException(401, "Invalid web checkout key")
 
 
+async def _release_web_hold_safely(db, payment_intent_id, amount_cents) -> None:
+    """A booking that failed after the page placed its hold gives the money
+    back (2026-12-05, Evelin). The id comes from the request, so it is only
+    released when it is still a hold, recent, the exact amount the page sent,
+    and no trip points at it — a code read off someone's screen cannot
+    release another rider's hold."""
+    if not payment_intent_id or not _HAS_STRIPE or not str(payment_intent_id).startswith("pi_"):
+        return
+    try:
+        used = (await db.execute(
+            select(Trip.id).where(Trip.stripe_payment_intent_id == payment_intent_id).limit(1)
+        )).scalar_one_or_none()
+        if used is not None:
+            return
+        from services.payment_security import stripe_call
+        intent = await stripe_call(_stripe_mod.PaymentIntent.retrieve, payment_intent_id)
+        status = getattr(intent, "status", "")
+        created = int(getattr(intent, "created", 0) or 0)
+        amount = int(getattr(intent, "amount", 0) or 0)
+        if status != "requires_capture" or time.time() - created > 2 * 3600:
+            return
+        if not amount_cents or amount != int(amount_cents):
+            logging.warning("[WebBooking] hold %s not released: amount %s != page %s",
+                            payment_intent_id, amount, amount_cents)
+            return
+        await stripe_call(_stripe_mod.PaymentIntent.cancel, payment_intent_id)
+        logging.warning("[WebBooking] booking failed — hold %s released ($%.2f)",
+                        payment_intent_id, amount / 100)
+    except Exception as e:
+        logging.error("[WebBooking] hold %s NOT released: %s", payment_intent_id, type(e).__name__)
+
+
 @router.post("/bookings/web/create")
 async def web_create_booking(request: Request, db: AsyncSession = Depends(get_db)):
-    """Create a trip from the Shopify booking widget and dispatch to nearby drivers."""
+    """Create a trip from the Shopify booking widget and dispatch to nearby drivers.
+
+    The page places its hold BEFORE this call: any refusal or error gives
+    that hold back (_release_web_hold_safely)."""
+    try:
+        return await _web_create_booking_impl(request, db)
+    except Exception:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if isinstance(body, dict) and body.get("payment_intent_id"):
+            try:
+                await db.rollback()
+            except Exception:
+                pass
+            try:
+                cents = int(body.get("amount_cents") or 0)
+            except (TypeError, ValueError):
+                cents = 0
+            await _release_web_hold_safely(db, body.get("payment_intent_id"), cents)
+        raise
+
+
+async def _web_create_booking_impl(request: Request, db: AsyncSession):
+    """The booking itself (see web_create_booking)."""
     _verify_web_origin(request)
     _web_key_check(request)
 
@@ -2040,18 +2097,9 @@ async def web_create_booking(request: Request, db: AsyncSession = Depends(get_db
     # Reservations only (2026-12-04): the website books ahead too. The page
     # placed its hold BEFORE this call — release it on a refusal, or the
     # rider's money sits pinned for days (2026-12-05: Evelin, three holds).
+    # The refusal's hold goes back in web_create_booking.
     from services.instant_rides import guard_rider_booking
-    try:
-        await guard_rider_booking(db, None, scheduled_at)
-    except HTTPException:
-        if payment_intent_id and _HAS_STRIPE:
-            try:
-                _stripe_mod.PaymentIntent.cancel(payment_intent_id)
-                logging.warning("[WebBooking] reservations only — hold %s released", payment_intent_id)
-            except Exception as _rel_err:
-                logging.error("[WebBooking] reservations only — hold %s NOT released: %s",
-                              payment_intent_id, _rel_err)
-        raise
+    await guard_rider_booking(db, None, scheduled_at)
 
     # A future scheduled booking must enter the scheduled-ride marketplace
     # rather than the live dispatch path — otherwise the driver offer card

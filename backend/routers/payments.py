@@ -2063,7 +2063,13 @@ async def _web_create_booking_impl(request: Request, db: AsyncSession):
             parsed = datetime.fromisoformat(raw_iso.replace("Z", "+00:00"))
         except Exception:
             parsed = None
-    if parsed is None and scheduled_date and scheduled_time:
+    # The page of today (cruisewebsite book.html) ALWAYS sends the
+    # `scheduled_at` key: an ISO time for a reservation, null for a ride now —
+    # and for a ride now it still fills scheduled_date/time 30-44 min ahead.
+    # Reading those would turn a ride now into a silent reservation while the
+    # page shows "searching for a driver" (2026-12-05). They only count for
+    # an old widget that never sends the key.
+    if parsed is None and "scheduled_at" not in body and scheduled_date and scheduled_time:
         raw = f"{scheduled_date}T{scheduled_time}"
         for candidate in (raw, f"{raw}:00", f"{raw}:00+00:00"):
             try:

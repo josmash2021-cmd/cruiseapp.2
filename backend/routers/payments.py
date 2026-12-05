@@ -2014,6 +2014,16 @@ async def web_create_booking(request: Request, db: AsyncSession = Depends(get_db
                 break
             except Exception:
                 continue
+        # The widget's date + time is the PICKUP's wall clock (2026-12-05,
+        # Evelin: 9:15 AM in Alabama read as 9:15 UTC = 3:15 AM, already
+        # past, so her reservation became a ride for now). Same zone rule as
+        # every reservation (CLAUDE.md #68, services/local_zone.py).
+        if parsed is not None and parsed.tzinfo is None:
+            try:
+                from services.local_zone import zone_for
+                parsed = parsed.replace(tzinfo=zone_for(pickup_lat, pickup_lng))
+            except Exception as _tz_err:
+                logging.warning("[WebBooking] pickup zone failed, keeping UTC: %s", _tz_err)
     if parsed is not None:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
@@ -2027,9 +2037,21 @@ async def web_create_booking(request: Request, db: AsyncSession = Depends(get_db
         else:
             scheduled_at = parsed
 
-    # Reservations only (2026-12-04): the website books ahead too.
+    # Reservations only (2026-12-04): the website books ahead too. The page
+    # placed its hold BEFORE this call — release it on a refusal, or the
+    # rider's money sits pinned for days (2026-12-05: Evelin, three holds).
     from services.instant_rides import guard_rider_booking
-    await guard_rider_booking(db, None, scheduled_at)
+    try:
+        await guard_rider_booking(db, None, scheduled_at)
+    except HTTPException:
+        if payment_intent_id and _HAS_STRIPE:
+            try:
+                _stripe_mod.PaymentIntent.cancel(payment_intent_id)
+                logging.warning("[WebBooking] reservations only — hold %s released", payment_intent_id)
+            except Exception as _rel_err:
+                logging.error("[WebBooking] reservations only — hold %s NOT released: %s",
+                              payment_intent_id, _rel_err)
+        raise
 
     # A future scheduled booking must enter the scheduled-ride marketplace
     # rather than the live dispatch path — otherwise the driver offer card
@@ -4672,6 +4694,13 @@ async def web_social_auth(request: Request, db: AsyncSession = Depends(get_db)):
         logging.error("[WebAuth] Social registration aborted — welcome promotion failed: %s", _signup_err)
         raise HTTPException(500, "Could not complete registration")
 
+    # The panel's record (2026-12-05, Evelin): the e-mail sign-up and the app
+    # always wrote it; this one never did — "solo existe en el servidor".
+    try:
+        from services.web_account_mirror import mirror_account
+        mirror_account(user)
+    except Exception as _fs_err:
+        logging.warning("[WebAuth] Firestore sync failed: %s", _fs_err)
     token = _create_token(user.id, role=user.role, status="active")
     refresh = _create_refresh_token(user.id)
     logging.info("[WebAuth] Social %s register: %s (id=%d)", provider, email, user.id)

@@ -1,0 +1,77 @@
+"""The website's reservation time (2026-12-05, Evelin): the widget sends the
+pickup's wall clock without a zone; it was read as UTC, 9:15 AM in Alabama
+became 3:15 AM (already past), the reservation counted as a ride for now and
+the reservations-only lock refused it after the page had placed its hold."""
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from models.database import AppConfig
+
+pytestmark = pytest.mark.asyncio
+
+BHM = {"pickup": {"address": "2000 Goldwire Trace, Birmingham, AL", "lat": 33.5047, "lng": -86.8869},
+       "dropoff": {"address": "521 85th St S, Birmingham, AL", "lat": 33.5631, "lng": -86.7425},
+       "vehicle_type": "comfort", "amount_cents": 2550}
+
+
+def _web(monkeypatch, cancelled):
+    from routers import payments
+    monkeypatch.setattr(payments, "_verify_web_origin", lambda request: None)
+    monkeypatch.setattr(payments, "_web_key_check", lambda request: None)
+    monkeypatch.setattr(payments, "_check_web_rate_limit", lambda ip: False)
+    monkeypatch.setattr(payments, "_HAS_STRIPE", True)
+    monkeypatch.setattr(payments, "_stripe_mod", SimpleNamespace(PaymentIntent=SimpleNamespace(
+        cancel=lambda pi: cancelled.append(pi))))
+
+
+async def _paused(db):
+    db.add(AppConfig(key="instant_rides_paused", value="1"))
+    await db.commit()
+
+
+def _wall(dt):
+    return {"scheduled_date": dt.strftime("%Y-%m-%d"), "scheduled_time": dt.strftime("%H:%M")}
+
+
+async def test_a_ride_for_now_is_refused_and_its_hold_released(client, db, monkeypatch):
+    cancelled = []
+    _web(monkeypatch, cancelled)
+    await _paused(db)
+    now_local = datetime.now(ZoneInfo("America/Chicago"))
+    r = await client.post("/bookings/web/create",
+                          json={**BHM, **_wall(now_local), "payment_intent_id": "pi_test_hold"})
+    assert r.status_code == 409, r.text
+    assert cancelled == ["pi_test_hold"], "the page's hold goes back to the rider"
+
+
+async def test_the_widget_time_is_the_pickups_clock_not_utc(client, db, monkeypatch):
+    cancelled = []
+    _web(monkeypatch, cancelled)
+    await _paused(db)
+    later_local = datetime.now(ZoneInfo("America/Chicago")) + timedelta(hours=2)
+    r = await client.post("/bookings/web/create", json={**BHM, **_wall(later_local)})
+    assert r.status_code != 409, "2 hours ahead in Birmingham is a reservation, not a ride for now"
+    assert cancelled == []
+
+
+def test_website_accounts_get_their_panel_record(monkeypatch):
+    """Google/Apple sign-up on the website never wrote the panel record
+    (Firestore clients/sql_N): "solo existe en el servidor", no approve."""
+    import config
+    from services import web_account_mirror
+    calls = []
+    fake = SimpleNamespace(sync_client=lambda **kw: calls.append(kw), sync_driver=lambda **kw: None)
+    monkeypatch.setattr(config, "_HAS_FIRESTORE", True, raising=False)
+    monkeypatch.setattr(config, "firestore_sync", fake, raising=False)
+    user = SimpleNamespace(id=619, role="rider", first_name="Evelin", last_name="X", phone=None,
+                           email="e@x.com", photo_url=None, created_at=None, password_hash="h",
+                           is_verified=False, status="active", verification_status="pending")
+    web_account_mirror.mirror_account(user)
+    assert calls and calls[0]["user_id"] == 619
+    assert calls[0]["verification_status"] == "pending", "the real status, never a blind 'none'"
+    src = (__import__("pathlib").Path(__file__).resolve().parents[1] / "routers" / "payments.py").read_text(encoding="utf-8")
+    social = src[src.index('logging.info("[WebAuth] Social %s register'):][:10]
+    assert "mirror_account(user)" in src[:src.index('logging.info("[WebAuth] Social %s register')][-900:]

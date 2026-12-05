@@ -2470,9 +2470,11 @@ async def web_nearby_driver(request: Request, db: AsyncSession = Depends(get_db)
     except (TypeError, ValueError):
         raise HTTPException(400, "lat and lng are required")
 
+    # reservations_only (2026-12-05): book.html reads it to keep a ride now
+    # from ever reaching the payment step while rides now are paused.
     from services.instant_rides import instant_rides_paused
     if await instant_rides_paused(db):
-        return {"eta_minutes": None, "online_drivers": 0}
+        return {"eta_minutes": None, "online_drivers": 0, "reservations_only": True}
     r = await db.execute(
         select(User).where(
             User.role == "driver",
@@ -2484,12 +2486,12 @@ async def web_nearby_driver(request: Request, db: AsyncSession = Depends(get_db)
     )
     drivers = r.scalars().all()
     if not drivers:
-        return {"eta_minutes": None, "online_drivers": 0}
+        return {"eta_minutes": None, "online_drivers": 0, "reservations_only": False}
 
     km = min(_haversine(lat, lng, float(d.lat), float(d.lng)) for d in drivers)
     # Same 40 km/h average city speed the live tracker uses for its ETA.
     eta_min = max(1, int(round((km / 40.0) * 60.0)))
-    return {"eta_minutes": eta_min, "online_drivers": len(drivers)}
+    return {"eta_minutes": eta_min, "online_drivers": len(drivers), "reservations_only": False}
 
 
 async def _web_trip_status_payload(trip: Trip, db: AsyncSession) -> dict:

@@ -117,3 +117,12 @@ async def test_todays_page_ride_now_is_a_ride_now(client, db, monkeypatch):
     later_local = datetime.now(ZoneInfo("America/Chicago")) + timedelta(hours=2)
     r = await client.post("/bookings/web/create", json={**BHM, **_wall(later_local), "scheduled_at": None})
     assert r.status_code == 409, "a ride now while reservations only is on"
+
+
+
+async def test_nearby_driver_tells_the_page_rides_now_are_paused(client, db, monkeypatch):
+    cancelled = []
+    _web(monkeypatch, cancelled)
+    await _paused(db)
+    r = await client.post("/bookings/web/nearby-driver", json={"lat": 33.5, "lng": -86.8})
+    assert r.status_code == 200 and r.json()["reservations_only"] is True

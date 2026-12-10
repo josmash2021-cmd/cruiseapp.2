@@ -1,16 +1,24 @@
-"""The panel's record of an account made on the website (2026-12-05, Evelin).
+"""The panel's record of every account (Firestore clients/sql_N, drivers/sql_N).
 
-Signing up on the website with Google / Apple created the account in Postgres
-but never its panel record (Firestore clients/sql_N) — the e-mail sign-up and
-the app always did. The panel then said "solo existe en el servidor" and would
-not edit or approve her. mirror_account() writes the record from the database
-(Firestore is only the mirror, CLAUDE.md #61); mirror_web_accounts() does it
-once at startup for every website account that may be missing one.
+2026-12-05 (Evelin): signing up on the website with Google / Apple created the
+account in Postgres but never its panel record. The panel then said "solo
+existe en el servidor" and would not edit or approve her.
+
+2026-12-10 (owner: "en el servidor a veces hay pero en el dispatch no
+aparecen"): ten riders from September-October had no record either. Every
+signup writes it best-effort — a Firestore hiccup is logged and never retried
+— and the app's own Google / Apple sign-in never wrote it at all.
+
+mirror_account() writes the record from the database (Firestore is only the
+mirror, CLAUDE.md #61). mirror_missing_accounts() is the safety net: at
+startup and every few hours the leader lists the record ids the panel has and
+writes the ones an account is missing. Only MISSING records are written, so a
+record the panel already holds is never touched.
 """
 import asyncio
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 
 def mirror_account(user) -> None:
@@ -39,21 +47,67 @@ def mirror_account(user) -> None:
         )
 
 
-async def mirror_web_accounts(is_leader) -> None:
-    await asyncio.sleep(60)  # after the leader election
-    if not is_leader():
-        return
+_HEAL_EVERY_S = 6 * 3600
+_GONE = ("deleted", "pending_deletion")
+_SYSTEM_EMAIL = "web@cruiseinride.com"   # the website's booking account (admin_riders_list)
+
+
+def _collection(user) -> str:
+    return "drivers" if user.role == "driver" else "clients"
+
+
+def missing_records(users, have: dict) -> list:
+    """The accounts whose panel record is not among `have` ({collection: ids})."""
+    return [u for u in users if f"sql_{u.id}" not in have.get(_collection(u), set())]
+
+
+def _record_ids() -> dict | None:
+    """{collection: {doc ids}} of the panel's people records; None = no Firestore."""
+    try:
+        from config import _HAS_FIRESTORE, firestore_sync
+    except Exception:
+        return None
+    if not _HAS_FIRESTORE or firestore_sync is None:
+        return None
+    firestore_sync._ensure_init()
+    fdb = firestore_sync._db
+    if fdb is None:
+        return None
+    return {c: {d.id for d in fdb.collection(c).select([]).stream()} for c in ("clients", "drivers")}
+
+
+async def heal_missing_records() -> list[int]:
+    """Write the panel record of every live account that has none. The ids."""
     from models.database import SessionLocal, User
     async with SessionLocal() as db:
         users = (await db.execute(select(User).where(
-            User.registration_source == "web",
-            User.status.notin_(("deleted", "pending_deletion")),
+            User.role.in_(("rider", "driver")),
+            User.status.notin_(_GONE),
+            or_(User.registration_source.is_(None), User.registration_source != "system"),
+            func.lower(func.coalesce(User.email, "")) != _SYSTEM_EMAIL,
         ))).scalars().all()
-    done = 0
-    for u in users:
+    have = await asyncio.to_thread(_record_ids)
+    if have is None:
+        return []
+    healed = []
+    for u in missing_records(users, have):
         try:
-            mirror_account(u)
-            done += 1
+            await asyncio.to_thread(mirror_account, u)
+            healed.append(u.id)
         except Exception as e:
-            logging.warning("[WebMirror] user %s not mirrored: %s", u.id, type(e).__name__)
-    logging.warning("[WebMirror] %d website account(s) mirrored to the panel", done)
+            logging.warning("[PanelMirror] user %s not mirrored: %s", u.id, type(e).__name__)
+    if healed:
+        logging.warning("[PanelMirror] %d account(s) had no panel record, written: %s",
+                        len(healed), healed)
+    return healed
+
+
+async def mirror_missing_accounts(is_leader) -> None:
+    await asyncio.sleep(60)  # after the leader election
+    while True:
+        if is_leader():
+            try:
+                await heal_missing_records()
+            except Exception as e:
+                logging.warning("[PanelMirror] pass failed: %s", type(e).__name__)
+        await asyncio.sleep(_HEAL_EVERY_S)

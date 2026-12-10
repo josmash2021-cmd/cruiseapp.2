@@ -1384,12 +1384,16 @@ async def social_auth(body: SocialAuthIn, request: Request, db: AsyncSession = D
         select(User).where(User.email == email, User.role == role)
     )
     user = result.scalar_one_or_none()
+    # A new or reactivated account needs its panel record (2026-12-10: this
+    # path never wrote one — the panel said "solo existe en el servidor").
+    needs_panel_record = False
 
     if user:
         # Reactivate deleted accounts
         if user.status in ("deleted", "pending_deletion"):
             user.status = "active"
             user.deletion_requested_at = None
+            needs_panel_record = True
         if user.status == "blocked":
             raise HTTPException(403, "Account blocked")
         # Update provider if switching from password to social
@@ -1421,6 +1425,14 @@ async def social_auth(body: SocialAuthIn, request: Request, db: AsyncSession = D
         await grant_signup_promotion(db, user)
         await db.commit()
         await db.refresh(user)
+        needs_panel_record = True
+
+    if needs_panel_record:
+        try:
+            from services.web_account_mirror import mirror_account
+            mirror_account(user)
+        except Exception as e:
+            logging.warning("[social_auth] panel record for %s failed: %s", user.id, e)
 
     try:
         await link_guest_trips_to_user(db, user)

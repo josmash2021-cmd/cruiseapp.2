@@ -1028,9 +1028,10 @@ async def _start_scheduler_agents() -> None:
     # Evelin's five website holds refused on 2026-12-05 (one-off release).
     from services.release_stuck_holds import release_stuck_holds
     _safe_create_task(release_stuck_holds(lambda: _is_scheduler_leader))
-    # Website accounts without their panel record (2026-12-05, Evelin).
-    from services.web_account_mirror import mirror_web_accounts
-    _safe_create_task(mirror_web_accounts(lambda: _is_scheduler_leader))
+    # Any account without its panel record (2026-12-05 web, 2026-12-10 all):
+    # at startup and every 6 h the leader writes the missing ones.
+    from services.web_account_mirror import mirror_missing_accounts
+    _safe_create_task(mirror_missing_accounts(lambda: _is_scheduler_leader))
     # The rider's reminder the night before a reservation (2026-11-16).
     from services.rider_reminders import rider_reminder_loop
     _spawn_background(rider_reminder_loop(lambda: _is_scheduler_leader), "rider_night_reminder")

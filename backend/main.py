@@ -1028,6 +1028,10 @@ async def _start_scheduler_agents() -> None:
     # Evelin's five website holds refused on 2026-12-05 (one-off release).
     from services.release_stuck_holds import release_stuck_holds
     _safe_create_task(release_stuck_holds(lambda: _is_scheduler_leader))
+    # Trip #846 finished by mistake (2026-12-10): delete it and take its $20.16
+    # back from the driver, once, through the panel's own delete.
+    from services.remove_trip_846 import remove_trip_846
+    _safe_create_task(remove_trip_846(lambda: _is_scheduler_leader))
     # Any account without its panel record (2026-12-05 web, 2026-12-10 all):
     # at startup and every 6 h the leader writes the missing ones.
     from services.web_account_mirror import mirror_missing_accounts

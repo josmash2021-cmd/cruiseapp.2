@@ -895,16 +895,44 @@ async def _purge_user_cascade(db: AsyncSession, user_id: int) -> None:
     await _purge_trips_cascade(db, trip_ids)
 
 
-@router.delete("/admin/trips/{trip_id}", dependencies=[Depends(_require_dispatch_auth)])
-async def admin_delete_trip(trip_id: int, db: AsyncSession = Depends(get_db)):
-    """Delete a trip from the dispatch panel, with all its dependent rows."""
-    result = await db.execute(select(Trip).where(Trip.id == trip_id))
-    trip = result.scalar_one_or_none()
+def earnings_to_take_back(trip) -> float:
+    """What this trip put on the driver's balance — the nightly reconcile's
+    own rule (completed, or cancelled with earnings; never payout_excluded).
+    driver_earnings already holds the tip and any platform credit."""
+    if not trip.driver_id or getattr(trip, "payout_excluded", False):
+        return 0.0
+    amount = round(float(trip.driver_earnings or 0.0), 2)
+    if amount <= 0 or trip.status not in ("completed", "cancelled"):
+        return 0.0
+    return amount
+
+
+async def delete_trip_and_take_back(db: AsyncSession, trip_id: int) -> dict:
+    """Delete one trip and take back from its driver what it paid him
+    (2026-12-10, owner: trip #846 was finished by mistake — "eliminalo y
+    actualiza las ganancias de rodrigo"). Before this the delete left the
+    money on the driver: the Monday payout paid a trip that no longer exists
+    and the nightly reconcile reported drift. A balance already paid out goes
+    negative and the next trips settle it."""
+    trip = (await db.execute(
+        select(Trip).where(Trip.id == trip_id).with_for_update()
+    )).scalar_one_or_none()
     if not trip:
         raise HTTPException(404, "Trip not found")
     if trip.status in _ACTIVE_TRIP_STATES:
         raise HTTPException(
             400, f"Trip is '{trip.status}' — cancel it before deleting")
+    taken_back = earnings_to_take_back(trip)
+    driver_id = trip.driver_id
+    if taken_back > 0:
+        driver = (await db.execute(
+            select(User).where(User.id == driver_id).with_for_update()
+        )).scalar_one_or_none()
+        if driver is None:
+            taken_back = 0.0
+        else:
+            driver.pending_balance = round(float(driver.pending_balance or 0.0) - taken_back, 2)
+            driver.total_earnings = round(float(driver.total_earnings or 0.0) - taken_back, 2)
     await _purge_trips_cascade(db, [trip_id])
     await db.commit()
     if _HAS_FIRESTORE:
@@ -912,8 +940,17 @@ async def admin_delete_trip(trip_id: int, db: AsyncSession = Depends(get_db)):
             firestore_sync.delete_trip(trip_id)
         except Exception as e:
             logging.error("Firestore trip delete sync failed: %s", e)
-    _security_audit_log("ADMIN_TRIP_DELETED", "admin", f"trip_id={trip_id}")
-    return {"deleted": True}
+    _security_audit_log(
+        "ADMIN_TRIP_DELETED", "admin",
+        f"trip_id={trip_id} driver_id={driver_id} earnings_taken_back={taken_back:.2f}")
+    return {"deleted": True, "driver_id": driver_id, "driver_earnings_taken_back": taken_back}
+
+
+@router.delete("/admin/trips/{trip_id}", dependencies=[Depends(_require_dispatch_auth)])
+async def admin_delete_trip(trip_id: int, db: AsyncSession = Depends(get_db)):
+    """Delete a trip from the dispatch panel, with all its dependent rows,
+    and take back from the driver what it paid him."""
+    return await delete_trip_and_take_back(db, trip_id)
 
 @router.get("/admin/stats", dependencies=[Depends(_require_dispatch_auth)])
 async def admin_dashboard_stats(db: AsyncSession = Depends(get_db)):

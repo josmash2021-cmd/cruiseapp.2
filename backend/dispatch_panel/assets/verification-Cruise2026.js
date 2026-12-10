@@ -435,8 +435,44 @@ function FaceReview({fc,narrow,onBack,onDecided,onModal}){
   light!==null?el(Lightbox,{media:light,onClose:()=>setLight(null)}):null);
 }
 
+// ── Riders who never sent an ID (dueño 2026-12-10, "los pasajeros que se registran no puedo aprobarlos y no me aparece para aprobarlos").
+/*! guard-pin verification_no_id_tab: pestaña "Sin identificación" = GET /admin/riders/without-id; "Aprobar sin ID" = PATCH /admin/verifications/{id} {action:"approve",without_id:true} (dueño eligió aprobar sin ID) */
+const VQ_HOW={phone:"teléfono",password:"correo",google:"Google",apple:"Apple"};
+function vqHow(r){const rs=String(r.registration_source||"").toLowerCase(),src=rs==="web"?"La web":rs==="dispatch"?"El panel":rs==="app"?"La app":"";const p=VQ_HOW[String(r.auth_provider||"").toLowerCase()];return src&&p?`${src} · con ${p}`:src||(p?`Con ${p}`:"—")}
+function vqDevice(r){const pl=String(r.platform||"").toLowerCase(),d=pl==="ios"?"iPhone":pl==="android"?"Android":"";const v=String(r.app_version||"").trim();return[d,v].filter(Boolean).join(" · ")||"—"}
+function vqNidName(r){return`${r.first_name||""} ${r.last_name||""}`.trim()||`Pasajero #${r.id}`}
+function NoIdReview({r,narrow,onBack,onDecided,onModal}){
+ const nav=useNavigate();
+ const[busy,setBusy]=React.useState(!1),[confirm,setConfirm]=React.useState(!1);
+ const name=vqNidName(r),ms=vqAge(r.created_at),avatar=r.photo_url?S(r.photo_url):null,phone=r.phone||"";
+ const approve=async()=>{setBusy(!0);let done=!1;try{await ge(`/admin/verifications/${r.id}`,{action:"approve",reason:"",without_id:!0});try{ee.invalidate()}catch{}y.success(`${name} aprobado · ya puede pedir viajes`);done=!0}catch(x){V(`No se pudo aprobar a ${name}: ${vqMsg(x)}`,()=>void approve())}finally{setBusy(!1);setConfirm(!1)}if(done)onDecided(r.id)};
+ const kv=(k,v)=>el("div",{key:k,className:"vq-kv"},el("span",{className:"vq-mut"},k),el("span",null,v));
+ return el("section",{className:"vq-box vq-review"},
+  narrow?el("div",null,el("button",{type:"button",className:"vq-btn sm",onClick:onBack},"‹ Volver a la lista")):null,
+  el("div",{className:"vq-head"},
+   el(VqAvatar,{urls:avatar?[avatar]:[],name,big:!0}),
+   el("div",{style:{flex:"1 1 220px",minWidth:0}},
+    el("div",{style:{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}},el("span",{style:{fontSize:19,fontWeight:800}},name),el("span",{className:"vq-pill gray"},"Pasajero"),el("span",{className:"vq-pill gold"},"Sin identificación")),
+    el("div",{className:"vq-mut",style:{fontSize:13,marginTop:3}},`#${r.id} · se registró el ${vqWhen(r.created_at)}`)),
+   el("button",{type:"button",className:"vq-btn sm",onClick:()=>nav(`/personas/rider/sql_${r.id}`)},"Ver ficha"),
+   el("button",{type:"button",className:"vq-btn sm",disabled:phone==="",onClick:()=>onModal({kind:"call",name,phone})},"Llamar"),
+   el("button",{type:"button",className:"vq-btn sm",onClick:()=>onModal({kind:"write",id:r.id,name})},"Escribir")),
+  el("div",{className:"vq-note warn"},"No ha mandado su identificación. La app se la pide la primera vez que intenta pedir un viaje y lo aprueba sola si el nombre coincide con el documento. Si lo apruebas aquí, podrá pedir viajes sin escanear su ID."),
+  el("div",null,
+   kv("Teléfono",phone?vqPhone(phone):"—"),
+   kv("Correo",r.email||"—"),
+   kv("Se registró",`${vqWhen(r.created_at)} · hace ${vqAgeTxt(ms)}`),
+   kv("Por",vqHow(r)),
+   kv("Teléfono que usa",vqDevice(r)),
+   kv("Viajes",String(r.trips||0))),
+  el("div",{className:"vq-bar"},
+   el("span",{className:"vq-mut",style:{fontSize:12.5,flex:"1 1 220px"}},"Al aprobar le llega «Cuenta verificada» y pasa solo al siguiente."),
+   el("button",{type:"button",className:"vq-btn big gold",style:{padding:"0 24px"},disabled:busy,onClick:()=>setConfirm(!0)},busy?"Aprobando…":"Aprobar sin ID")),
+  confirm?el(ConfirmBox,{title:"Aprobar sin identificación",message:`¿Aprobar a ${name} sin identificación? Podrá pedir viajes sin escanear su ID y le llega el aviso «Cuenta verificada».`,confirmLabel:"Aprobar sin ID",busy,onCancel:()=>setConfirm(!1),onConfirm:()=>void approve()}):null);
+}
+
 // ── The page ──────────────────────────────────────────────────────────
-const VQ_TABS=[["pending","Por revisar"],["selfies","Selfies diarias"],["waitlist","Lista de espera"],["approved","Aprobados"],["rejected","Rechazados"],["all","Todos"]];
+const VQ_TABS=[["pending","Por revisar"],["selfies","Selfies diarias"],["noid","Sin identificación"],["waitlist","Lista de espera"],["approved","Aprobados"],["rejected","Rechazados"],["all","Todos"]];
 const VQ_ROLES=[["","Todos"],["rider","Pasajeros"],["driver","Conductores"]];
 const VQ_PAGE=50;
 // Filtro por estado (dueño 2026-11-30, "quiero ver todos los de new york"): el estado donde se registró para manejar (driveState).
@@ -462,6 +498,10 @@ function Page({onRetry}){
  const[fcs,setFcs]=React.useState(null),[fcErr,setFcErr]=React.useState(null);
  const loadFc=React.useCallback(async()=>{try{const d=await Ze("/admin/face-checks/pending",{retry:{maxAttempts:1}});setFcs(d!==null&&typeof d=="object"&&Array.isArray(d.face_checks)?d.face_checks:[]);setFcErr(null)}catch(x){setFcErr(vqMsg(x))}},[]);
  React.useEffect(()=>{loadFc();const t=setInterval(()=>{if(document.visibilityState==="visible")loadFc()},6e4);return()=>clearInterval(t)},[loadFc]);
+ // Riders without an ID: GET /admin/riders/without-id, again after every approval and once a minute.
+ const[noid,setNoid]=React.useState(null),[noidErr,setNoidErr]=React.useState(null),[nidSel,setNidSel]=React.useState(null);
+ const loadNoid=React.useCallback(async()=>{try{const d=await Ze("/admin/riders/without-id",{retry:{maxAttempts:1}});setNoid(d!==null&&typeof d=="object"&&Array.isArray(d.riders)?d.riders:[]);setNoidErr(null)}catch(x){setNoidErr(vqMsg(x))}},[]);
+ React.useEffect(()=>{loadNoid();const t=setInterval(()=>{if(document.visibilityState==="visible")loadNoid()},6e4);return()=>clearInterval(t)},[loadNoid]);
 
  const bAll=React.useMemo(()=>wa(rows,role),[rows,role]);
  const stList=React.useMemo(()=>{const c={};for(const r of bAll){const k=vqState(r);if(k)c[k]=(c[k]||0)+1}return Object.entries(c).sort((x,z)=>z[1]-x[1]||(VQ_STATES[x[0]]||x[0]).localeCompare(VQ_STATES[z[0]]||z[0]))},[bAll]);
@@ -469,18 +509,22 @@ function Page({onRetry}){
  const cnt=React.useMemo(()=>Sa(b),[b]);
  const rc=React.useMemo(()=>({"":rows.length,rider:rows.filter(d=>d.role==="rider").length,driver:rows.filter(d=>d.role==="driver").length}),[rows]);
  const oldestFirst=tab==="pending"||tab==="waitlist";
- const list=React.useMemo(()=>{if(tab==="selfies")return[];const l=ka(b,tab,search);if(oldestFirst)l.sort((x,z)=>vqTs(x.submittedAt,Infinity)-vqTs(z.submittedAt,Infinity));return l},[b,tab,search,oldestFirst]);
+ const list=React.useMemo(()=>{if(tab==="selfies"||tab==="noid")return[];const l=ka(b,tab,search);if(oldestFirst)l.sort((x,z)=>vqTs(x.submittedAt,Infinity)-vqTs(z.submittedAt,Infinity));return l},[b,tab,search,oldestFirst]);
+ const noidList=React.useMemo(()=>{const q=search.trim().toLowerCase(),qd=q.replace(/\D/g,"");return(noid||[]).filter(r=>q===""||vqNidName(r).toLowerCase().includes(q)||String(r.email||"").toLowerCase().includes(q)||String(r.id)===q.replace(/^#/,"")||(qd.length>=3&&String(r.phone||"").replace(/\D/g,"").includes(qd)))},[noid,search]);
  const fcList=React.useMemo(()=>{const q=search.trim().toLowerCase();const l=(fcs||[]).filter(f=>q===""||String(f.driver_name||"").toLowerCase().includes(q)||String(f.user_id).includes(q));return[...l].sort((x,z)=>vqTs(x.created_at,Infinity)-vqTs(z.created_at,Infinity))},[fcs,search]);
  const oldest=React.useMemo(()=>{let m=null;for(const r of b)if(r.status==="pending"){const t=vqTs(r.submittedAt,null);t!==null&&(m===null||t<m)&&(m=t)}return m},[b]);
  React.useEffect(()=>{setLimit(VQ_PAGE)},[tab,role,search,st]);
  React.useEffect(()=>{setOpen(!1)},[tab]);
  // Keep a selection: on a wide page the first of the queue opens by itself.
- React.useEffect(()=>{if(tab==="selfies")return;if(sel!==null&&list.some(r=>r.docId===sel))return;if(narrow){if(sel!==null){setSel(null);setOpen(!1)}return}setSel(list.length>0?list[0].docId:null)},[list,sel,narrow,tab]);
+ React.useEffect(()=>{if(tab==="selfies"||tab==="noid")return;if(sel!==null&&list.some(r=>r.docId===sel))return;if(narrow){if(sel!==null){setSel(null);setOpen(!1)}return}setSel(list.length>0?list[0].docId:null)},[list,sel,narrow,tab]);
  React.useEffect(()=>{if(tab!=="selfies")return;if(fcSel!==null&&fcList.some(f=>f.id===fcSel))return;if(narrow){if(fcSel!==null){setFcSel(null);setOpen(!1)}return}setFcSel(fcList.length>0?fcList[0].id:null)},[fcList,fcSel,narrow,tab]);
+ React.useEffect(()=>{if(tab!=="noid")return;if(nidSel!==null&&noidList.some(r=>r.id===nidSel))return;if(narrow){if(nidSel!==null){setNidSel(null);setOpen(!1)}return}setNidSel(noidList.length>0?noidList[0].id:null)},[noidList,nidSel,narrow,tab]);
 
- const current=tab==="selfies"?null:list.find(r=>r.docId===sel)||null;
+ const current=tab==="selfies"||tab==="noid"?null:list.find(r=>r.docId===sel)||null;
  const fcCur=tab==="selfies"?fcList.find(f=>f.id===fcSel)||null:null;
  const decided=React.useCallback(id=>{const i=list.findIndex(r=>r.docId===id),nx=i>=0?list[i+1]||list[i-1]||null:null;setSel(nx?nx.docId:null);if(!nx)setOpen(!1)},[list]);
+ const nidCur=tab==="noid"?noidList.find(r=>r.id===nidSel)||null:null;
+ const nidDecided=React.useCallback(id=>{const i=noidList.findIndex(r=>r.id===id),nx=i>=0?noidList[i+1]||noidList[i-1]||null:null;setNidSel(nx?nx.id:null);if(!nx)setOpen(!1);setNoid(l=>(l||[]).filter(r=>r.id!==id));loadNoid()},[noidList,loadNoid]);
  const fcDecided=React.useCallback(id=>{const i=fcList.findIndex(f=>f.id===id),nx=i>=0?fcList[i+1]||fcList[i-1]||null:null;setFcSel(nx?nx.id:null);if(!nx)setOpen(!1);loadFc()},[fcList,loadFc]);
 
  const sync=async()=>{setTools(!1);setSyncing(!0);try{await ja();y.success("Cachés sincronizados · la cola se refresca sola");onRetry()}catch(d){y.error(`No se pudo sincronizar: ${vqMsg(d)}`,{label:"Reintentar",onPress:()=>void sync()})}finally{setSyncing(!1)}};
@@ -493,20 +537,20 @@ function Page({onRetry}){
   el("div",{className:"vq-note err"},`No se pudieron cargar las solicitudes: ${error}`),
   el("div",null,el("button",{type:"button",className:"vq-btn",onClick:onRetry},"Reintentar")));
 
- const selfiesTab=tab==="selfies";
+ const selfiesTab=tab==="selfies",noidTab=tab==="noid";
  const hideQueue=narrow&&open,hideReview=narrow&&!open;
- const qRows=selfiesTab?fcList:list;
- const pos=selfiesTab?fcList.findIndex(f=>f.id===fcSel):list.findIndex(r=>r.docId===sel);
+ const qRows=noidTab?noidList:selfiesTab?fcList:list;
+ const pos=noidTab?noidList.findIndex(r=>r.id===nidSel):selfiesTab?fcList.findIndex(f=>f.id===fcSel):list.findIndex(r=>r.docId===sel);
  const searching=search.trim()!=="";
- const empty=selfiesTab?(fcs===null?null:fcErr!==null&&fcs.length===0?["No se pudieron cargar las selfies",fcErr]:searching?["Sin resultados",`Nada coincide con «${search.trim()}»`]:["Sin selfies por revisar","Cuando un conductor mande su selfie del día aparece aquí"]):
+ const empty=noidTab?(noid===null?null:noidErr!==null&&noid.length===0?["No se pudo cargar la lista",noidErr]:searching?["Sin resultados",`Nada coincide con «${search.trim()}»`]:["Nadie sin identificación","Todos los pasajeros ya mandaron su ID o están aprobados"]):selfiesTab?(fcs===null?null:fcErr!==null&&fcs.length===0?["No se pudieron cargar las selfies",fcErr]:searching?["Sin resultados",`Nada coincide con «${search.trim()}»`]:["Sin selfies por revisar","Cuando un conductor mande su selfie del día aparece aquí"]):
   searching?["Sin resultados",`Nada coincide con «${search.trim()}»`]:tab==="pending"?["Sin verificaciones pendientes","Toda solicitud revisada aparece en Aprobados o Rechazados"]:["Sin solicitudes de verificación","Cuando alguien envíe sus documentos aparecerá aquí"];
 
- const tabCount=k=>k==="selfies"?(fcs===null?"…":fcs.length):k==="all"?cnt.all:cnt[k];
+ const tabCount=k=>k==="noid"?(noid===null?"…":noid.length):k==="selfies"?(fcs===null?"…":fcs.length):k==="all"?cnt.all:cnt[k];
  return el("div",{ref:wrapRef,className:"vq-page"+(narrow?" vq-narrow":"")},
   el("div",{className:"vq-top"},
    el("div",{style:{flex:"1 1 260px",minWidth:0}},
     el("h1",null,"Verificación"),
-    el("div",{className:"vq-sub"},selfiesTab?`${fcs?fcs.length:0} selfie${fcs&&fcs.length===1?"":"s"} del día por revisar`:`${cnt.pending} por revisar`,!selfiesTab&&oldest!==null?" · la más vieja espera ":null,!selfiesTab&&oldest!==null?el("b",null,vqAgeTxt(Date.now()-oldest)):null)),
+    el("div",{className:"vq-sub"},noidTab?`${noid?noid.length:0} pasajero${noid&&noid.length===1?"":"s"} sin identificación · nunca la han mandado`:selfiesTab?`${fcs?fcs.length:0} selfie${fcs&&fcs.length===1?"":"s"} del día por revisar`:`${cnt.pending} por revisar`,!selfiesTab&&!noidTab&&oldest!==null?" · la más vieja espera ":null,!selfiesTab&&!noidTab&&oldest!==null?el("b",null,vqAgeTxt(Date.now()-oldest)):null)),
    el("label",{className:"vq-search"},el(Svg,{d:ICON.search,size:16}),el("input",{"aria-label":"Buscar en verificación",placeholder:"Nombre, teléfono o correo",value:search,onChange:e=>setSearch(e.target.value)})),
    el("div",{ref:toolsRef,style:{position:"relative"}},
     el("button",{type:"button",className:"vq-btn","aria-expanded":tools,onClick:()=>setTools(v=>!v)},syncing||backf||cleaning?"Trabajando…":"⋯ Herramientas"),
@@ -517,14 +561,18 @@ function Page({onRetry}){
   rosterWarning!==null&&rosterWarning!==void 0?el("div",{className:"vq-note warn"},rosterWarning):null,
   el("div",{className:"vq-tabs-row"},
    el("div",{className:"vq-tabs"},VQ_TABS.map(([k,l])=>el("button",{key:k,type:"button",className:"vq-tab"+(tab===k?" on":"")+(k==="pending"||k==="selfies"?" hot":""),onClick:()=>setTab(k)},l,el("b",null,String(tabCount(k)))))),
-   selfiesTab?null:el("div",{className:"vq-tabs"},VQ_ROLES.map(([k,l])=>el("button",{key:"r"+k,type:"button",className:"vq-chip"+(role===k?" on":""),onClick:()=>setRole(k)},l,el("b",null,String(rc[k])))),
+   selfiesTab||noidTab?null:el("div",{className:"vq-tabs"},VQ_ROLES.map(([k,l])=>el("button",{key:"r"+k,type:"button",className:"vq-chip"+(role===k?" on":""),onClick:()=>setRole(k)},l,el("b",null,String(rc[k])))),
     /*! guard-pin verification_state_filter: "Estado" = driveState de cada solicitud (dueño 2026-11-30) */
     el("label",{key:"st",className:"vq-chip"+(st?" on":"")},el("select",{"aria-label":"Estado",value:st,onChange:e=>setSt(e.target.value)},el("option",{value:""},"Todos los estados"),(st&&!stList.some(x=>x[0]===st)?[[st,0],...stList]:stList).map(([k,n])=>el("option",{key:k,value:k},`${VQ_STATES[k]||k} · ${n}`))),"▾"))),
   el("div",{className:"vq-cols"},
    el("div",{className:"vq-box vq-queue"+(hideQueue?" vq-hide":"")},
     el("div",{className:"vq-qhead"},el("span",{className:"vq-cap",style:{flex:"1 1 auto"}},oldestFirst||selfiesTab?"MÁS VIEJOS PRIMERO":"MÁS RECIENTES PRIMERO"),el("span",{className:"vq-mut",style:{fontSize:12}},qRows.length===0?"":pos>=0?`${pos+1} de ${qRows.length}`:`${qRows.length}`)),
-    (selfiesTab?fcs===null:loading)?[0,1,2,3,4].map(i=>el("div",{key:i,className:"vq-skel"})):
+    (noidTab?noid===null:selfiesTab?fcs===null:loading)?[0,1,2,3,4].map(i=>el("div",{key:i,className:"vq-skel"})):
     qRows.length===0?el("div",{className:"vq-empty"},empty?el("b",null,empty[0]):null,empty?empty[1]:null):
+    noidTab?noidList.slice(0,limit).map(r=>{const nm=vqNidName(r),rms=vqAge(r.created_at);return el("button",{key:"nid"+r.id,type:"button",className:"vq-q"+(r.id===nidSel?" on":""),onClick:()=>{setNidSel(r.id);setOpen(!0)}},
+      el(VqAvatar,{urls:r.photo_url?[S(r.photo_url)]:[],name:nm}),
+      el("span",{style:{flex:"1 1 auto",minWidth:0,display:"flex",flexDirection:"column",gap:3}},el("span",{className:"vq-cut",style:{fontSize:14,fontWeight:600}},nm),el("span",{className:"vq-cut vq-mut",style:{fontSize:12.5}},`Pasajero · ${vqHow(r)}`)),
+      el("span",{className:"vq-pill sm gray"},vqAgeTxt(rms)))}):
     selfiesTab?fcList.slice(0,limit).map(f=>{const fms=vqAge(f.created_at),nm=f.driver_name||`Conductor #${f.user_id}`;return el("button",{key:f.id,type:"button",className:"vq-q"+(f.id===fcSel?" on":""),onClick:()=>{setFcSel(f.id);setOpen(!0)}},
       el(VqAvatar,{urls:f.photo_url?[S(f.photo_url)]:[],name:nm}),
       el("span",{style:{flex:"1 1 auto",minWidth:0,display:"flex",flexDirection:"column",gap:3}},el("span",{className:"vq-cut",style:{fontSize:14,fontWeight:600}},nm),el("span",{className:"vq-cut vq-mut",style:{fontSize:12.5}},"Conductor · selfie del día")),
@@ -534,7 +582,7 @@ function Page({onRetry}){
       el("span",{style:{flex:"1 1 auto",minWidth:0,display:"flex",flexDirection:"column",gap:3}},el("span",{className:"vq-cut",style:{fontSize:14,fontWeight:600}},D(r)),el("span",{className:"vq-cut vq-mut",style:{fontSize:12.5}},`${vqRole(r.role)} · ${vqSummary(r)}`)),
       r.status==="pending"?el("span",{className:`vq-pill sm ${vqTone(rms)}`},vqAgeTxt(rms)):el("span",{className:`vq-pill sm ${rs[0]}`},r.status==="waitlist"?"En espera":rs[1]))}),
     qRows.length>limit?el("div",{style:{padding:"12px 14px",borderTop:"1px solid rgba(255,255,255,.05)"}},el("button",{type:"button",className:"vq-btn",style:{width:"100%"},onClick:()=>setLimit(n=>n+VQ_PAGE)},`Mostrar ${Math.min(VQ_PAGE,qRows.length-limit)} más de ${qRows.length-limit}`)):null),
-   el("div",{className:"vq-rwrap"+(hideReview?" vq-hide":"")},selfiesTab?(fcCur?el(FaceReview,{key:"fc"+fcCur.id,fc:fcCur,narrow,onBack:()=>setOpen(!1),onDecided:fcDecided,onModal:setModal}):el("div",{className:"vq-box vq-review"},el("div",{className:"vq-empty"},fcs===null?"Cargando…":"No hay selfies por revisar"))):
+   el("div",{className:"vq-rwrap"+(hideReview?" vq-hide":"")},noidTab?(nidCur?el(NoIdReview,{key:"nid"+nidCur.id,r:nidCur,narrow,onBack:()=>setOpen(!1),onDecided:nidDecided,onModal:setModal}):el("div",{className:"vq-box vq-review"},el("div",{className:"vq-empty"},noid===null?"Cargando…":"No hay pasajeros sin identificación"))):selfiesTab?(fcCur?el(FaceReview,{key:"fc"+fcCur.id,fc:fcCur,narrow,onBack:()=>setOpen(!1),onDecided:fcDecided,onModal:setModal}):el("div",{className:"vq-box vq-review"},el("div",{className:"vq-empty"},fcs===null?"Cargando…":"No hay selfies por revisar"))):
     current?el(Review,{key:current.docId,req:current,narrow,onBack:()=>setOpen(!1),onDecided:decided,onModal:setModal}):el("div",{className:"vq-box vq-review"},el("div",{className:"vq-empty"},loading?"Cargando…":"Elige a alguien de la cola")))),
   modal!==null&&modal.kind==="call"?el(CallModal,{name:modal.name,phone:modal.phone,onClose:()=>setModal(null),toast:m=>y.success(m)}):null,
   modal!==null&&modal.kind==="write"?el(WriteBox,{id:modal.id,name:modal.name,onClose:()=>setModal(null),navigate:nav}):null,

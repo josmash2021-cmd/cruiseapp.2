@@ -206,6 +206,7 @@ async def admin_user_profile(
             "created_at": _iso(user.created_at),
             "verified_at": _iso(user.verified_at),
             "verification_status": user.verification_status,
+            "is_verified": bool(user.is_verified),
             "registration_source": user.registration_source,
             "locale": user.locale,
             "platform": user.platform,

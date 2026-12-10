@@ -1133,6 +1133,12 @@ async def admin_review_verification(user_id: int, request: Request, db: AsyncSes
         user.is_verified = True
         user.verified_at = datetime.now(timezone.utc)
         user.verification_reason = None
+        # A rider approved from "Sin identificación" (owner 2026-12-10) never
+        # sent an ID: say so in the audit log, one line per approval.
+        if body.get("without_id") is True:
+            _security_audit_log(
+                "ADMIN_RIDER_APPROVED_NO_ID", "admin",
+                f"user_id={user_id} role={user.role or '?'}")
         # Same as /auth/dispatch-approve: a stranded waitlist word in the
         # account column would keep refusing every GO.
         if (user.status or "").lower() in STRANDED_REVIEW_STATUSES:

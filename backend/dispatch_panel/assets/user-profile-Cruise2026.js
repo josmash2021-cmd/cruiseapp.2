@@ -1,6 +1,6 @@
 /*! guard-pin panel_user_profile: ficha de pasajero/conductor estilo Lyft (dueño 2026-11-16, dibujo https://claude.ai/artifact/FrBPF6VbtsioBEzWUMLJT6) - chunk escrito a mano, sin fuente React (CLAUDE.md #30). Lo monta PersonDetailScreen (index-azyIyM-i.js) ALREDEDOR de sus tarjetas de siempre y las reparte en pestañas por su título: ninguna tarjeta ni botón viejo se pierde (una tarjeta con título nuevo cae en Cuenta). Datos: GET /admin/users/{id}/profile, /notes y /chats. */
 import{r as React,j as J,y as useNavigate}from"./vendor-react-DprhJQz-.js";
-import{W as apiGet,L as apiPost}from"./index-CuQT_62K.js";
+import{W as apiGet,L as apiPost,a8 as apiPatch}from"./index-CuQT_62K.js";
 import{TripRouteMap,okPoint}from"./trip-route-map-Cruise2026.js";
 import{ZoneTime}from"./local-zone-Cruise2026.js";
 
@@ -284,6 +284,17 @@ const DRIVER_HOME={"Información de cuenta":"cuenta","Sobre el driver":"cuenta",
 
 function flatten(list,out){(Array.isArray(list)?list:[list]).forEach(c=>{if(c==null||c===false||c===true)return;if(c.type===React.Fragment&&c.props)flatten(c.props.children,out);else out.push(c)});return out}
 
+/*! guard-pin profile_approve_no_id: "Aprobar sin ID" en la ficha de un pasajero que nunca mandó su identificación (dueño 2026-12-10) = PATCH /admin/verifications/{id} {action:"approve",without_id:true} */
+function riderWithoutId(u){const vs=String(u&&u.verification_status||"").trim().toLowerCase();const acct=String(u&&u.status||"active").toLowerCase();return(vs===""||vs==="none")&&!(u&&u.is_verified)&&!["blocked","deactivated","deleted","pending_deletion"].includes(acct)}
+function ApproveNoIdModal({id,name,onClose,onDone,toast}){
+ const[busy,setBusy]=React.useState(false),[err,setErr]=React.useState(null);
+ const go=async()=>{if(busy)return;setBusy(true);setErr(null);try{await apiPatch(`/admin/verifications/${id}`,{action:"approve",reason:"",without_id:true},{retry:{maxAttempts:1}});toast(`${name} aprobado · ya puede pedir viajes`);onDone();onClose()}catch(e){setBusy(false);setErr(e instanceof Error?e.message:String(e))}};
+ return el(Modal,{title:`Aprobar a ${name} sin identificación`,onClose,width:460},
+  el("div",{className:"up-muted"},"No ha mandado su identificación. La app se la pide la primera vez que intenta pedir un viaje y lo aprueba sola si el nombre coincide."),
+  el("div",{className:"up-muted"},"Si lo apruebas aquí, podrá pedir viajes sin escanear su ID y le llega el aviso «Cuenta verificada»."),
+  err?el("div",{className:"up-err"},err):null,
+  el("footer",null,el("button",{type:"button",className:"up-btn",onClick:onClose},"Cancelar"),el("button",{type:"button",className:"up-btn gold",disabled:busy,onClick:go},busy?"Aprobando…":"Aprobar sin ID")));
+}
 function ProfileShell(props){
  ensureCss();
  const{cruiseRole:role,cruiseId:id,cruisePerson:person,cruiseOnline:online,children}=props;
@@ -325,6 +336,7 @@ function ProfileShell(props){
   chips.push(el("span",{className:"up-chip",key:"r"},[isDriver?"Conductor":"Pasajero",isDriver&&data.vehicle?tier(data.vehicle.vehicle_type):null,isDriver&&u.drive_city?`${u.drive_city}${u.drive_state?", "+u.drive_state:""}`:null].filter(Boolean).join(" · ")));
   if(isDriver&&online)chips.push(el("span",{className:"up-chip gold live",key:"on"},u.online_since?`En línea · ${dur(u.online_since)}`:"En línea"));
   if(isDriver&&u.go_online_disabled)chips.push(el("span",{className:"up-chip",key:"gate"},"No puede conectarse"));
+  if(!isDriver&&riderWithoutId(u))chips.push(el("span",{className:"up-chip",key:"noid"},"Sin identificación"));
   if(u.verified_at)chips.push(el("span",{className:"up-chip gold",key:"v"},`${isDriver?"Aprobado":"Verificado"} · ${when(u.verified_at,true)}`));
   if(isDriver&&u.cruise_level)chips.push(el("span",{className:"up-chip",key:"lvl"},`Nivel ${u.cruise_level}`));
   const app=appLabel(u);if(app)chips.push(el("span",{className:"up-chip",key:"app"},app));
@@ -387,6 +399,7 @@ function ProfileShell(props){
    el("div",{className:"up-actions"},
     el("button",{type:"button",className:"up-btn",onClick:()=>setModal("call")},"Llamar"),
     !isDriver&&id>0?el("button",{type:"button",className:"up-btn",onClick:()=>navigate("/viajes/nuevo",{state:{bookingPrefill:{rider:{id,first_name:u.first_name||person&&person.firstName||"",last_name:u.last_name||person&&person.lastName||"",phone,photo_url:u.photo_url||person&&person.photoUrl||null},pickup:null,dropoff:null}}})},"Crear viaje"):null,
+    !isDriver&&id>0&&data&&riderWithoutId(u)?el("button",{type:"button",className:"up-btn gold",onClick:()=>setModal("approve")},"Aprobar sin ID"):null,
     isDriver&&id>0?el("button",{type:"button",className:"up-btn",onClick:()=>setModal("offer")},"Ofrecer viaje"):null,
     isDriver&&online?el("button",{type:"button",className:"up-btn",onClick:()=>navigate("/mapa")},"Ver en el mapa"):null),
    err?el("div",{className:"up-err"},`No se pudieron cargar los números: ${err}`):stats?el("div",{className:"up-stats"},stats.map(([l,v,c])=>el("div",{className:"up-stat",key:l},el("span",null,l),el("b",{className:c==="gold"?"gold":undefined},String(v))))):id>0?el("div",{className:"up-skel",style:{height:64}}):null),
@@ -397,6 +410,7 @@ function ProfileShell(props){
   modal==="call"?el(CallModal,{name:fullName||name,phone,onClose:()=>setModal(null),toast}):null,
   modal==="write"?el(Modal,{title:`Escribirle a ${name}`,onClose:()=>setModal(null),width:480},el(WriteSupport,{id,name,navigate})):null,
   modal==="offer"?el(OfferModal,{driverId:id,name,onClose:()=>setModal(null),toast}):null,
+  modal==="approve"?el(ApproveNoIdModal,{id,name:fullName||name,onClose:()=>setModal(null),onDone:reload,toast}):null,
   modal==="pay"?el(PayModal,{driverId:id,name,amount:st.pending_balance,onClose:()=>setModal(null),onDone:reload,toast}):null,
   toastMsg?el("div",{className:"up-toast",role:"status"},toastMsg):null);
 }

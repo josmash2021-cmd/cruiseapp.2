@@ -23,12 +23,52 @@ from models.database import DispatchOffer
 
 RETIRED = "canceled"
 
+# "Ya para él no" (owner 2026-10-31 and 2026-12-10): a reservation taken from
+# a driver never shows up for him again — not on his reservations map, not
+# claimable, no "new reservation" push, never offered to him by the
+# scheduler. released_offline = the server took it (not online 30 min
+# before); removed_by_panel = dispatch took it ("Ofrecer a otro conductor"
+# or "Avisar a los demás conductores"). One row per driver and trip.
+RELEASED_OFFLINE = "released_offline"
+REMOVED_BY_PANEL = "removed_by_panel"
+NOT_FOR_DRIVER = (RELEASED_OFFLINE, REMOVED_BY_PANEL)
+
 
 async def retire_offers(db, trip_id: int, statuses: Iterable[str] = ("pending", "accepted")) -> int:
     """Mark the trip's offers in ``statuses`` as canceled (no commit)."""
     rows = (await db.execute(
         select(DispatchOffer).where(
             DispatchOffer.trip_id == trip_id,
+            DispatchOffer.status.in_(list(statuses)),
+        )
+    )).scalars().all()
+    for offer in rows:
+        offer.status = RETIRED
+    return len(rows)
+
+
+async def mark_removed_by_panel(db, trip_id: int, driver_id: int) -> None:
+    """Dispatch took this reservation from ``driver_id``: hide it from him."""
+    exists = (await db.execute(select(DispatchOffer.id).where(
+        DispatchOffer.trip_id == trip_id,
+        DispatchOffer.driver_id == driver_id,
+        DispatchOffer.status.in_(NOT_FOR_DRIVER),
+    ).limit(1))).scalar_one_or_none()
+    if exists is None:
+        db.add(DispatchOffer(trip_id=trip_id, driver_id=driver_id, status=REMOVED_BY_PANEL))
+
+
+async def clear_not_for_driver(db, trip_id: int, driver_id: int) -> int:
+    """Dispatch offers it to this driver ON PURPOSE: lift his "not for him"
+    mark, or the aimed reservation would stay invisible to him."""
+    return await _retire_for(db, trip_id, driver_id, NOT_FOR_DRIVER)
+
+
+async def _retire_for(db, trip_id: int, driver_id: int, statuses: Iterable[str]) -> int:
+    rows = (await db.execute(
+        select(DispatchOffer).where(
+            DispatchOffer.trip_id == trip_id,
+            DispatchOffer.driver_id == driver_id,
             DispatchOffer.status.in_(list(statuses)),
         )
     )).scalars().all()

@@ -226,10 +226,11 @@ async def get_available_scheduled_trips(
 
     # A reservation this driver lost at the 1-hour deadline is not theirs to
     # see again (owner spec 2026-10-31: "ya para él no").
+    from services.reservation_claims import NOT_FOR_DRIVER
     lost = set((await db.execute(
         select(DispatchOffer.trip_id).where(
             DispatchOffer.driver_id == user.id,
-            DispatchOffer.status == "released_offline",
+            DispatchOffer.status.in_(NOT_FOR_DRIVER),
         ))).scalars().all())
     if lost:
         trips = [t for t in trips if t.id not in lost]
@@ -371,11 +372,12 @@ async def claim_scheduled_trip(
         raise HTTPException(404, "Trip not found")
     if trip.status != "scheduled" or trip.driver_id is not None:
         raise HTTPException(409, "This ride has already been claimed")
-    # Lost at the 1-hour deadline → not for this driver any more.
+    # Lost at the deadline, or taken away by dispatch → not for him any more.
+    from services.reservation_claims import NOT_FOR_DRIVER
     if (await db.execute(select(DispatchOffer.id).where(
             DispatchOffer.trip_id == trip.id,
             DispatchOffer.driver_id == user.id,
-            DispatchOffer.status == "released_offline",
+            DispatchOffer.status.in_(NOT_FOR_DRIVER),
     ).limit(1))).scalar_one_or_none() is not None:
         raise HTTPException(409, "This ride has already been claimed")
     # Dispatch-aimed reservation (2026-10-26): only the driver dispatch chose

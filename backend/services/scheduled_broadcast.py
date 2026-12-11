@@ -152,10 +152,11 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
                 if uid not in driver_vtypes:
                     driver_vtypes[uid] = (vt or "standard").strip().lower()
 
+            from services.reservation_claims import NOT_FOR_DRIVER
             skip_ids = set((await db.execute(
                 select(DispatchOffer.driver_id).where(
                     DispatchOffer.trip_id == trip.id,
-                    DispatchOffer.status == "released_offline",  # main.RELEASED_OFFLINE
+                    DispatchOffer.status.in_(NOT_FOR_DRIVER),  # lost it / dispatch took it
                 )
             )).scalars().all())
             if exclude_driver_id:

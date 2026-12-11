@@ -2523,7 +2523,7 @@ async def _reservation_confirm_step(db, trip, driver, now, minutes_until,
     confirm = next(
         (o for o in rows
          # "canceled" = an attempt that failed to go out (below)
-         if o.status not in ("accepted", RELEASED_OFFLINE, "canceled")
+         if o.status not in ("accepted", RELEASED_OFFLINE, "canceled", "removed_by_panel")
          and o.created_at is not None
          and _aware(o.created_at) >= window_start),
         None,
@@ -3307,7 +3307,8 @@ async def _scheduled_ride_dispatcher():
                     done_with = set((await db.execute(
                         select(DispatchOffer.driver_id).where(
                             DispatchOffer.trip_id == trip.id,
-                            DispatchOffer.status.in_((RELEASED_OFFLINE, "rejected", "expired")),
+                            DispatchOffer.status.in_((RELEASED_OFFLINE, "rejected", "expired",
+                                                      "removed_by_panel")),
                         )
                     )).scalars().all())
                     drivers = [d for d in drivers if d.id not in done_with]

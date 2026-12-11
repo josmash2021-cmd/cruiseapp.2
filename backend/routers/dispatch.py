@@ -3278,8 +3278,17 @@ async def _reassign_reservation(db, trip, mode: str, body) -> dict:
     trip.updated_at = datetime.now(timezone.utc)
     # Pending AND the previous holder's accepted claim row: left accepted,
     # the next driver's accept is a 409 (services/reservation_claims.py).
-    from services.reservation_claims import retire_offers
+    from services.reservation_claims import (
+        clear_not_for_driver, mark_removed_by_panel, retire_offers,
+    )
     await retire_offers(db, trip.id)
+    # Owner 2026-12-10: the driver dispatch took it from never sees it again
+    # — with either button ("Ofrecer a otro conductor" / "Avisar a los
+    # demás"): not on his map, not claimable, no push, no scheduler offer.
+    if previous_driver_id is not None:
+        await mark_removed_by_panel(db, trip.id, previous_driver_id)
+    if target is not None:
+        await clear_not_for_driver(db, trip.id, target.id)
     await db.commit()
     await db.refresh(trip)
     logging.warning(

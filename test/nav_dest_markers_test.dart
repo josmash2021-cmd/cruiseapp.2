@@ -83,4 +83,31 @@ void main() {
     expect(body, contains('iconAnchor: mapbox.IconAnchor.CENTER,'));
     expect(body, isNot(contains('IconAnchor.BOTTOM')));
   });
+
+  test('pin B sticks into the map: two chevrons around the spot, the tip '
+      'just above it (owner 2026-12-10)', () async {
+    final pin = await fakePin();
+    final png = await pinOnChevrons(pin);
+    final img = (await (await ui.instantiateImageCodec(png)).getNextFrame())
+        .image;
+    final data = (await img.toByteData())!;
+    // (red, alpha) 0..255 at a pixel.
+    (int, int) at(int x, int y) {
+      final i = (y * img.width + x) * 4;
+      return (data.getUint8(i), data.getUint8(i + 3));
+    }
+
+    final cx = img.width ~/ 2, cy = img.height ~/ 2;
+    final u = 160 / 52;
+    // The chevrons' apexes, gold, on both sides of the spot.
+    for (final side in [-1, 1]) {
+      final (r, a) = at((cx + side * 7.4 * u).round(), cy);
+      expect(a, greaterThan(200));
+      expect(r, greaterThan(200), reason: 'gold apex on side $side');
+    }
+    // The spot itself sits between them, under the pin's tip.
+    expect(at(cx, cy + (2 * u).round()).$2, lessThan(40));
+    expect(img.height, greaterThan(147 * 2), reason: 'the pin fits above the spot');
+  });
 }
+

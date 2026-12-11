@@ -93,12 +93,12 @@ extension _RideRequestController on _RideRequestScreenState {
   Future<void> _loadPinIcon() async {
     // Standing on their ground ring (owner 2026-11-09), so they anchor at
     // IconAnchor.CENTER — the ring's centre is the coordinate.
-    _goldPinIcon = await pinOnGround(await renderCircularPinBytes(
+    _goldPinIcon = await pinOnChevrons(await renderCircularPinBytes(
       icon: CircularPinIcon.person,
       isPickup: true,
       radius: 36,
     ));
-    _goldDropoffPinIcon = await pinOnGround(await renderCircularPinBytes(
+    _goldDropoffPinIcon = await pinOnChevrons(await renderCircularPinBytes(
       icon: CircularPinIcon.home,
       isPickup: false,
       radius: 36,

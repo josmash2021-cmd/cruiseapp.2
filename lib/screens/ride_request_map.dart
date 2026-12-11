@@ -300,10 +300,10 @@ extension _RideRequestMap on _RideRequestScreenState {
     if (icon == _PinIcon.airplane) {
       final bytes = await _buildAirportIconBytes(100);
       if (bytes == null) return null; // raster context gone — retry next pass
-      final grounded = await pinOnGround(bytes);
+      final grounded = await pinOnChevrons(bytes);
       return (grounded, grounded);
     }
-    final bytes = await pinOnGround(await renderCircularPinBytes(
+    final bytes = await pinOnChevrons(await renderCircularPinBytes(
       icon: _pinIconToCircular(icon),
       isPickup: isPickup,
       radius: 32,
@@ -2193,7 +2193,7 @@ extension _RideRequestMap on _RideRequestScreenState {
           (await (await ui.instantiateImageCodec(b)).getNextFrame()).image;
       Future<(Uint8List, double, double)> grounded(Uint8List pin) async {
         final pinW = (await decode(pin)).width.toDouble();
-        final bytes = await pinOnGround(pin);
+        final bytes = await pinOnChevrons(pin);
         final img = await decode(bytes);
         final k = 52 / pinW;
         return (bytes, img.width * k, img.height * k);
@@ -2618,6 +2618,19 @@ extension _RideRequestMap on _RideRequestScreenState {
     } catch (_) {}
     if (snap == null || !mounted || gen != _pickerGeocodeGen) return;
 
+    // ── Where the pin stands (owner 2026-12-10) ──
+    // Native map: the rules of "Ajusta tu punto" — a roof sends it to that
+    // building's door, the picked business opens at its own door — and it
+    // lands. The browser map has no rendered-feature query: it just lands.
+    final map = _mapCtrl;
+    if (map != null && _webMapCtrl == null) {
+      final at = await _pickerSettleSpot(map, snap, gen);
+      if (at == null) return; // gliding there: the next idle lands it
+      snap = at;
+    } else if (!_pickerLanded || _pickerDragging) {
+      _pickerLand(atDoor: false, ring: null);
+    }
+
     if (_pickerAddressIsPlaceholder || _pickerGeocodeFailed) {
       _setState(() {
         _pickerLoading = true;
@@ -2640,6 +2653,15 @@ extension _RideRequestMap on _RideRequestScreenState {
       } catch (_) {}
     }
     if (!mounted || gen != _pickerGeocodeGen) return;
+    // The business at the pin goes back in front of the street address
+    // (owner 2026-12-10) — the re-geocode alone answered "1761 E
+    // Hallandale…" and the driver never saw "Crunch Fitness". Native map:
+    // the name the rules decided; browser: the old radius.
+    if (addr != null && addr.isNotEmpty) {
+      addr = _mapCtrl != null && _webMapCtrl == null
+          ? placeLabel(_pickerName, addr)
+          : RecentPlaceNames.label(addr, snap.latitude, snap.longitude);
+    }
     _setState(() {
       if (addr != null && addr.isNotEmpty) {
         _pickerAddress = addr;
@@ -2653,6 +2675,144 @@ extension _RideRequestMap on _RideRequestScreenState {
     });
   }
 
+  /// The spot the released pin stands on, or null while the camera glides
+  /// to it (its idle comes back here and lands it). See
+  /// SetPickupLocationScreen._onIdle for the same rules.
+  Future<LatLng?> _pickerSettleSpot(
+      mapbox.MapboxMap map, LatLng snap, int gen) async {
+    final first = !_pickerLanded;
+    if (first) {
+      _pickerPlace = RecentPlaceNames.placeNear(snap.latitude, snap.longitude);
+      _pickerName = _pickerPlace?.name;
+    }
+    final place = _pickerPlace;
+    final look = first && place != null
+        ? LatLng(place.placeLat, place.placeLng)
+        : snap;
+    final feats =
+        await MapFeatures.around(map, look, layers: _pickerLayers);
+    if (!mounted || gen != _pickerGeocodeGen) return null;
+    var target = snap;
+    var atDoor = false;
+    if (feats != null) {
+      if (first && place != null) {
+        _pickerPlaceDoor = PlaceDoor.frontDoor(
+          place: LatLng(place.placeLat, place.placeLng),
+          address: place.address,
+          footprints: feats.footprints,
+          roads: feats.roads,
+        );
+      }
+      final door = _pickerPlaceDoor;
+      final roof = PlaceDoor.buildingAt(feats.footprints, snap);
+      if (roof != null) {
+        final isPlace = place != null &&
+            DestBuilding.contains(roof, LatLng(place.placeLat, place.placeLng));
+        final d = isPlace && door != null
+            ? door
+            : PlaceDoor.doorOf(ring: roof, near: snap, roads: feats.roads);
+        if (d != null) {
+          target = d;
+          atDoor = true;
+        }
+      } else if (door != null &&
+          (first ||
+              metersBetween(snap.latitude, snap.longitude, door.latitude,
+                      door.longitude) <=
+                  25)) {
+        target = door;
+        atDoor = true;
+      }
+    }
+    if (metersBetween(snap.latitude, snap.longitude, target.latitude,
+            target.longitude) >
+        0.5) {
+      try {
+        await map.easeTo(
+          mapbox.CameraOptions(
+            center: mapbox.Point(
+                coordinates:
+                    mapbox.Position(target.longitude, target.latitude)),
+          ),
+          mapbox.MapAnimationOptions(duration: first ? 400 : 300),
+        );
+      } catch (_) {
+        return snap;
+      }
+      return null;
+    }
+    final ring = feats == null
+        ? null
+        : PlaceDoor.buildingAt(feats.footprints, target, maxM: 25);
+    _pickerName = nameAtPin(
+      place: place,
+      placeDoor: _pickerPlaceDoor,
+      target: target,
+      ring: ring,
+      feats: feats,
+    );
+    if (!_pickerLanded || _pickerDragging) {
+      _pickerLand(atDoor: atDoor, ring: ring);
+    }
+    return target;
+  }
+
+  /// The map started moving under the picker's pin: it rises with its
+  /// shadow, the pill goes back to the pin and the gold building goes.
+  void _pickerLift() {
+    if (_pickerDragging || !_pickerLanded) return;
+    _pickerDragging = true;
+    _pickerMotion.up(
+        reduceMotion: MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    if (_pickerAtDoor) _setState(() => _pickerAtDoor = false);
+    unawaited(_pickerShowBuilding(null));
+  }
+
+  /// The picker's pin falls and sticks into the map.
+  void _pickerLand({required bool atDoor, List<LatLng>? ring}) {
+    _pickerDragging = false;
+    _pickerLanded = true;
+    unawaited(_pickerMotion.down(
+      reduceMotion: MediaQuery.maybeDisableAnimationsOf(context) ?? false,
+      onImpact: () {
+        if (!mounted) return;
+        HapticService.selectionClick();
+        _setState(() => _pickerAtDoor = atDoor);
+        unawaited(_pickerShowBuilding(ring));
+      },
+    ));
+  }
+
+  /// The building the picker's pin is at, in gold; null clears it.
+  Future<void> _pickerShowBuilding(List<LatLng>? ring) async {
+    final fill = _pickerBldgFill;
+    final line = _pickerBldgLine;
+    if (fill == null || line == null) return;
+    if (identical(ring, _pickerShownRing)) return;
+    _pickerShownRing = ring;
+    try {
+      await fill.deleteAll();
+      await line.deleteAll();
+    } catch (_) {}
+    if (ring == null || !mounted || !identical(ring, _pickerShownRing)) return;
+    final pos = [
+      for (final p in ring) mapbox.Position(p.longitude, p.latitude),
+    ];
+    try {
+      await fill.create(mapbox.PolygonAnnotationOptions(
+        geometry: mapbox.Polygon(coordinates: [pos]),
+        fillColor: const Color(0xFFE8C547).toARGB32(),
+        fillOpacity: 0.24,
+      ));
+      await line.create(mapbox.PolylineAnnotationOptions(
+        geometry: mapbox.LineString(coordinates: pos),
+        lineColor: const Color(0xFFE8C547).toARGB32(),
+        lineWidth: 2.0,
+        lineJoin: mapbox.LineJoin.ROUND,
+      ));
+    } catch (_) {}
+  }
+
   /// Picker confirm button — plays the pin drop bounce + native map
   /// ripple, then internally transitions to the route-preview phase
   /// WITHOUT re-mounting the map.
@@ -2661,31 +2821,6 @@ extension _RideRequestMap on _RideRequestScreenState {
       return;
     }
     _setState(() => _pickerConfirming = true);
-
-    // 1. Drop-bounce on the center pin.
-    _pickerAnchorCtrl?.dispose();
-    _pickerAnchorCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 400),
-    );
-    _pickerAnchorAnim = TweenSequence<double>([
-      TweenSequenceItem(
-          tween: Tween(begin: 0.0, end: -18.0).chain(CurveTween(curve: Curves.easeOut)),
-          weight: 25),
-      TweenSequenceItem(
-          tween: Tween(begin: -18.0, end: 4.0).chain(CurveTween(curve: Curves.easeIn)),
-          weight: 40),
-      TweenSequenceItem(
-          tween: Tween(begin: 4.0, end: -2.0).chain(CurveTween(curve: Curves.easeOut)),
-          weight: 20),
-      TweenSequenceItem(
-          tween: Tween(begin: -2.0, end: 0.0).chain(CurveTween(curve: Curves.easeInOut)),
-          weight: 15),
-    ]).animate(_pickerAnchorCtrl!);
-    _pickerAnchorCtrl!.addListener(() {
-      _setState(() {});
-    });
-    _pickerAnchorCtrl!.forward(from: 0);
 
     // 2. Native map ripple at the pin tip.
     Future.delayed(const Duration(milliseconds: 260), () {
@@ -2816,7 +2951,9 @@ extension _RideRequestMap on _RideRequestScreenState {
         }
       } else {
         // Both endpoints committed (directly, or via the GPS/cached-fix
-        // auto-fill above) — leave the picker for the route preview.
+        // auto-fill above) — leave the picker for the route preview. The
+        // picker's gold building goes with it.
+        unawaited(_pickerShowBuilding(null));
         _ctrl.finishPickingLocation();
       }
 

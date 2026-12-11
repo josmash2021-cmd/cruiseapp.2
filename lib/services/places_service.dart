@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
 import '../config/mapbox_config.dart';
+import '../utils/place_label.dart' show metersBetween;
 import 'api_service.dart';
 import 'place_ranking.dart';
 
@@ -291,6 +292,47 @@ class PlacesService {
     } catch (_) {}
 
     return null;
+  }
+
+  /// Where a car stops for the place at [lat],[lng]: the address's access
+  /// point on the street (Mapbox Geocoding v6 `routable_points`), not the
+  /// middle of the building (owner 2026-12-10, "aparece el pin en la
+  /// estructura y no donde está la puerta"). Null when Mapbox has none, or
+  /// when it is more than [maxMeters] away — then it is another address.
+  Future<({double lat, double lng})?> accessPoint({
+    required double lat,
+    required double lng,
+    double maxMeters = 150,
+  }) async {
+    try {
+      final token = MapboxConfig.accessToken;
+      if (token.isEmpty) return null;
+      final uri = Uri.https('api.mapbox.com', '/search/geocode/v6/reverse', {
+        'longitude': lng.toStringAsFixed(6),
+        'latitude': lat.toStringAsFixed(6),
+        'types': 'address',
+        'limit': '1',
+        'access_token': token,
+      });
+      final res = await http.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return null;
+      final feats = (jsonDecode(res.body) as Map)['features'] as List?;
+      if (feats == null || feats.isEmpty) return null;
+      final coords = ((feats.first as Map)['properties'] as Map?)?['coordinates'];
+      final points = coords is Map ? coords['routable_points'] : null;
+      if (points is! List || points.isEmpty) return null;
+      final p = points.first;
+      if (p is! Map) return null;
+      final aLat = (p['latitude'] as num?)?.toDouble();
+      final aLng = (p['longitude'] as num?)?.toDouble();
+      if (aLat == null || aLng == null) return null;
+      if (metersBetween(lat, lng, aLat, aLng) > maxMeters) {
+        return null;
+      }
+      return (lat: aLat, lng: aLng);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Reverse geocode returning full details (address + precise coordinates).

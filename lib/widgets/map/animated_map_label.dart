@@ -1,17 +1,18 @@
 import 'package:flutter/material.dart';
 
+import '../../utils/place_label.dart';
+
 /// Tier for the map label — drives the icon + the prominent "RECOGIDA"
 /// or "DESTINO" kind text.
 enum MapLabelKind { pickup, dropoff }
 
-/// Floating pill label that sits beside a pickup/dropoff pin. Matches
-/// the Shopify widget's `.vipRide__mapLabel` — dark navy box with a
-/// gold icon chip, a gold kind label (RECOGIDA / DESTINO), and the
-/// address underneath.
+/// Floating pill label that sits beside a pickup/dropoff pin: a gold icon
+/// chip, the kind (RECOGIDA / DESTINO, «· ENTRADA» at a business door), the
+/// place's name large and its street under it (owner 2026-12-10, option 2:
+/// the old one-line address was cut at "Crunch Fitness - Halla…").
 ///
-/// It reveals itself with a bouncy 3D-ish scale-in (480ms elastic)
-/// and then keeps a slow, continuous gold-glow breath on its shadow
-/// (3.2s sinusoidal loop).
+/// It slides out of its pin once the pin has stuck into the map — no 3D
+/// tilt, no breathing glow.
 class AnimatedMapLabel extends StatefulWidget {
   final MapLabelKind kind;
   final String address;
@@ -20,6 +21,9 @@ class AnimatedMapLabel extends StatefulWidget {
   final bool visible;
   final bool alignEnd;
   final int revealDelayMs;
+
+  /// The word after the kind at a business's door: «ENTRADA». Empty = none.
+  final String doorText;
 
   /// Trip minutes (pickup → dropoff) shown as a gold box GLUED to the
   /// pill's right edge — e.g. "11" renders as a stacked 11 / MIN chip.
@@ -35,17 +39,21 @@ class AnimatedMapLabel extends StatefulWidget {
     required this.visible,
     this.alignEnd = false,
     this.revealDelayMs = 0,
+    this.doorText = '',
     this.etaMinutes,
   });
+
+  /// Size the positioning math in ride_request_widgets plans for.
+  static const double height = 46;
+  static const double maxTextWidth = 170;
 
   @override
   State<AnimatedMapLabel> createState() => _AnimatedMapLabelState();
 }
 
 class _AnimatedMapLabelState extends State<AnimatedMapLabel>
-    with TickerProviderStateMixin {
+    with SingleTickerProviderStateMixin {
   late final AnimationController _entryCtl;
-  late final AnimationController _breathCtl;
   bool _queuedShow = false;
 
   static const _gold = Color(0xFFE8C547);
@@ -55,11 +63,7 @@ class _AnimatedMapLabelState extends State<AnimatedMapLabel>
     super.initState();
     _entryCtl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 480),
-    );
-    _breathCtl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 3200),
+      duration: const Duration(milliseconds: 320),
     );
     if (widget.visible) _scheduleReveal();
   }
@@ -70,26 +74,25 @@ class _AnimatedMapLabelState extends State<AnimatedMapLabel>
     if (widget.visible && !old.visible && !_queuedShow) {
       _scheduleReveal();
     } else if (!widget.visible && old.visible) {
+      _queuedShow = false;
       _entryCtl.reverse();
-      _breathCtl.stop();
     }
   }
 
   void _scheduleReveal() {
     _queuedShow = true;
-    Future.delayed(Duration(milliseconds: widget.revealDelayMs), () {
-      if (!mounted) return;
+    if (widget.revealDelayMs <= 0) {
       _entryCtl.forward();
-      Future.delayed(const Duration(milliseconds: 600), () {
-        if (mounted) _breathCtl.repeat();
-      });
+      return;
+    }
+    Future.delayed(Duration(milliseconds: widget.revealDelayMs), () {
+      if (mounted && widget.visible) _entryCtl.forward();
     });
   }
 
   @override
   void dispose() {
     _entryCtl.dispose();
-    _breathCtl.dispose();
     super.dispose();
   }
 
@@ -98,40 +101,30 @@ class _AnimatedMapLabelState extends State<AnimatedMapLabel>
     final isPickup = widget.kind == MapLabelKind.pickup;
     final kindText = isPickup ? widget.pickupText : widget.dropoffText;
     final icon = isPickup ? Icons.place_rounded : Icons.flag_rounded;
+    final lines = mapLabelLines(widget.address);
+    final door = lines.named && widget.doorText.isNotEmpty
+        ? ' · ${widget.doorText}'
+        : '';
 
     return AnimatedBuilder(
-      animation: Listenable.merge([_entryCtl, _breathCtl]),
-      builder: (_, __) {
-        // Entry: 3D tilt from ±40° rotateY + scale 0.8 → 1.0, bouncy ease.
-        final t = Curves.easeOutBack.transform(_entryCtl.value);
-        final opacity = _entryCtl.value.clamp(0.0, 1.0);
-        final scale = 0.8 + 0.2 * t;
-        final rotY = (1 - t) * (widget.alignEnd ? 0.7 : -0.7);
-
-        // Breathing glow: tri-wave 0 → 1 → 0 on a 3.2s loop.
-        final b = _breathCtl.value;
-        final peak = 1 - (b - 0.5).abs() * 2; // 0 → 1 → 0
-        final glowAlpha = 0.12 + 0.10 * peak;
-        final blur = 22.0 + 14.0 * peak;
-
+      animation: _entryCtl,
+      builder: (_, child) {
+        final t = Curves.easeOutCubic.transform(_entryCtl.value);
+        // Out of its pin: a label on the pin's left slides in leftward.
+        final dir = widget.alignEnd ? 1.0 : -1.0;
         return Opacity(
-          opacity: opacity,
-          child: Transform(
-            alignment:
-                widget.alignEnd ? Alignment.centerRight : Alignment.centerLeft,
-            transform: Matrix4.identity()
-              ..setEntry(3, 2, 0.0025) // perspective
-              ..rotateY(rotY)
-              ..scaleByDouble(scale, scale, 1.0, 1.0),
-            child: _pill(kindText, widget.address, icon, glowAlpha, blur),
+          opacity: _entryCtl.value.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(dir * 10 * (1 - t), 0),
+            child: child,
           ),
         );
       },
+      child: _pill('$kindText$door', lines.title, lines.subtitle, icon),
     );
   }
 
-  Widget _pill(String kind, String address, IconData icon, double glowAlpha,
-      double blur) {
+  Widget _pill(String kind, String title, String subtitle, IconData icon) {
     final eta = widget.etaMinutes;
     return Container(
       decoration: BoxDecoration(
@@ -149,8 +142,8 @@ class _AnimatedMapLabelState extends State<AnimatedMapLabel>
             offset: const Offset(0, 4),
           ),
           BoxShadow(
-            color: _gold.withValues(alpha: glowAlpha),
-            blurRadius: blur,
+            color: _gold.withValues(alpha: 0.14),
+            blurRadius: 24,
           ),
         ],
       ),
@@ -184,9 +177,9 @@ class _AnimatedMapLabelState extends State<AnimatedMapLabel>
                       child: Icon(icon, color: Colors.black, size: 11),
                     ),
                     const SizedBox(width: 6),
-                    // Kind + address stack
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 130),
+                      constraints: const BoxConstraints(
+                          maxWidth: AnimatedMapLabel.maxTextWidth),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -207,17 +200,30 @@ class _AnimatedMapLabelState extends State<AnimatedMapLabel>
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            address,
+                            title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontFamily: 'Poppins',
                               color: Colors.white,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
                               height: 1.15,
                             ),
                           ),
+                          if (subtitle.isNotEmpty)
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: 'Poppins',
+                                color: Colors.white.withValues(alpha: 0.55),
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w500,
+                                height: 1.2,
+                              ),
+                            ),
                         ],
                       ),
                     ),

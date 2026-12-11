@@ -2,8 +2,9 @@
 // label más al lado de sus pines y debajo de los pines los círculos de
 // pickup y dropoff".
 //  - the web route line is 2.5 wide, the same as the phone's (it drew 5);
-//  - pickup, dropoff and stop pins stand on the ground ring (pinOnGround,
-//    the navigation's ring) and anchor at its centre, on both platforms;
+//  - pickup, dropoff and stop pins stick into the map on two chevrons
+//    (pinOnChevrons, owner 2026-12-10, "B" — was the ground ring) and
+//    anchor at their centre, on both platforms;
 //  - the floating labels sit ~5 px off the visible pin, not ~22.
 import 'dart:io';
 
@@ -21,19 +22,20 @@ void main() {
     expect(RegExp(r'lineWidth: 2\.5').allMatches(map).length, 2);
   });
 
-  test('the pins stand on their ground ring, centred on the spot', () {
+  test('the pins stick into the map on their chevrons, centred on the spot', () {
     final ctrl = _read('lib/screens/ride_request_controller.dart');
-    expect(ctrl.contains('_goldPinIcon = await pinOnGround('), isTrue);
-    expect(ctrl.contains('_goldDropoffPinIcon = await pinOnGround('), isTrue);
+    expect(ctrl.contains('_goldPinIcon = await pinOnChevrons('), isTrue);
+    expect(ctrl.contains('_goldDropoffPinIcon = await pinOnChevrons('), isTrue);
     final standalone = map.substring(
         map.indexOf('Future<(Uint8List, Uint8List)?> _buildStandalonePin('),
         map.indexOf('Future<Uint8List?> _buildAirportIconBytes('));
-    expect('pinOnGround('.allMatches(standalone).length, 2,
-        reason: 'the airport icon stands on the ring too');
+    expect('pinOnChevrons('.allMatches(standalone).length, 2,
+        reason: 'the airport icon sticks in too');
+    expect(map.contains('pinOnGround('), isFalse);
     expect(map.contains('IconAnchor.BOTTOM,'), isFalse);
     expect('iconAnchor: mapbox.IconAnchor.CENTER,'.allMatches(map).length, 6);
-    // Web: same ring, centred.
-    expect(map.contains('final bytes = await pinOnGround(pin);'), isTrue);
+    // Web: same chevrons, centred.
+    expect(map.contains('final bytes = await pinOnChevrons(pin);'), isTrue);
     expect(map.contains("anchor: 'bottom'"), isFalse);
     expect("anchor: 'center');".allMatches(map).length, 2);
   });

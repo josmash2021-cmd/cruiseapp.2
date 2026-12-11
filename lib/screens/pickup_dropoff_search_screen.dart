@@ -13,6 +13,7 @@ import '../services/directions_service.dart';
 import '../services/local_data_service.dart';
 import '../services/place_ranking.dart' show placeDistanceText;
 import '../services/places_service.dart';
+import '../utils/place_label.dart';
 import '../services/rider_heat_reporter.dart';
 import '../widgets/neu_style.dart';
 import '../widgets/place_glyph.dart';
@@ -356,11 +357,42 @@ class _PickupDropoffSearchScreenState extends State<PickupDropoffSearchScreen> {
     }
     if (!mounted) return;
 
+    // The business name and the street entrance (owner 2026-12-10, drawing
+    // JMvGjssTAPDZTEvQJ7G1Jc): the address keeps "Crunch Fitness, …" so the
+    // driver knows the place, and the pin starts where a car stops — the
+    // address's access point on the street — not in the middle of the
+    // building. Airports keep their own terminal flow.
+    var place = details;
+    String? placeName;
+    if (suggestion.placeType != PlaceType.airport) {
+      final entry = await _placesService.accessPoint(
+          lat: details.lat, lng: details.lng);
+      if (!mounted) return;
+      placeName = suggestion.placeType != PlaceType.home &&
+              isBusinessName(suggestion.mainText)
+          ? suggestion.mainText!.trim()
+          : null;
+      place = PlaceDetails(
+        address: placeLabel(placeName, details.address),
+        lat: entry?.lat ?? details.lat,
+        lng: entry?.lng ?? details.lng,
+      );
+      // The business's own point and address go with it: the map pages
+      // find its door from them (front face, its own part of the building).
+      RecentPlaceNames.remember(placeName, place.lat, place.lng,
+          placeLat: details.lat,
+          placeLng: details.lng,
+          address: details.address);
+    }
+    // What the field shows: the named address for a business, the
+    // suggestion's own words otherwise (unchanged).
+    final label = placeName != null ? place.address : suggestion.description;
+
     if (_editingStop) {
       setState(() {
-        _stopDetails = details;
-        _stopLabel = suggestion.description;
-        _stopCtrl.text = suggestion.description;
+        _stopDetails = place;
+        _stopLabel = label;
+        _stopCtrl.text = label;
         _suggestions = [];
         // The stop is in — the next empty field takes the focus.
         if (_dropoffDetails == null) {
@@ -380,15 +412,15 @@ class _PickupDropoffSearchScreenState extends State<PickupDropoffSearchScreen> {
           pLat,
           pLng,
           pickupAddress: _pickupLabel,
-          dropoffLat: details.lat,
-          dropoffLng: details.lng,
-          dropoffAddress: suggestion.description,
+          dropoffLat: place.lat,
+          dropoffLng: place.lng,
+          dropoffAddress: label,
         );
       }
       setState(() {
-        _dropoffDetails = details;
-        _dropoffLabel = suggestion.description;
-        _dropoffCtrl.text = suggestion.description;
+        _dropoffDetails = place;
+        _dropoffLabel = label;
+        _dropoffCtrl.text = label;
         _suggestions = [];
       });
       // Always open the MapPicker centered on the chosen address so the
@@ -401,7 +433,7 @@ class _PickupDropoffSearchScreenState extends State<PickupDropoffSearchScreen> {
         if (_scheduleChainLive) {
           await _continueScheduleChain();
         } else {
-          await _confirmDropoffOnMap(details);
+          await _confirmDropoffOnMap(place);
         }
       } else {
         if (mounted) {
@@ -417,9 +449,9 @@ class _PickupDropoffSearchScreenState extends State<PickupDropoffSearchScreen> {
       final chosenDropoff = _dropoffDetails;
       if (chosenDropoff != null) {
         RiderHeatReporter.instance.dropoff(
-          details.lat,
-          details.lng,
-          pickupAddress: suggestion.description,
+          place.lat,
+          place.lng,
+          pickupAddress: label,
           dropoffLat: chosenDropoff.lat,
           dropoffLng: chosenDropoff.lng,
           dropoffAddress: _dropoffLabel.isNotEmpty
@@ -428,16 +460,16 @@ class _PickupDropoffSearchScreenState extends State<PickupDropoffSearchScreen> {
         );
       } else {
         RiderHeatReporter.instance.pickup(
-          details.lat,
-          details.lng,
-          pickupAddress: suggestion.description,
+          place.lat,
+          place.lng,
+          pickupAddress: label,
         );
       }
       setState(() {
-        _pickupDetails = details;
+        _pickupDetails = place;
         _pickupCleared = false;
-        _pickupLabel = suggestion.description;
-        _pickupCtrl.text = suggestion.description;
+        _pickupLabel = label;
+        _pickupCtrl.text = label;
         _suggestions = [];
       });
       if (_dropoffDetails != null) {

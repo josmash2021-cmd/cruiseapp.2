@@ -16,6 +16,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_stripe/flutter_stripe.dart' as stripe;
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
+import '../map/dest_building.dart';
+import '../map/map_features.dart';
+import '../map/place_door.dart';
 import '../models/lat_lng.dart';
 import '../config/mapbox_config.dart';
 import '../config/map_theme.dart';
@@ -68,6 +71,8 @@ import '../widgets/cancel_reason_sheet.dart';
 import 'schedule_datetime_screen.dart';
 import 'set_pickup_location_screen.dart';
 import '../utils/mapbox_safe.dart';
+import '../utils/place_label.dart';
+import '../widgets/map/anchored_pin.dart';
 import 'ride_booking_confirmed_screen.dart';
 import 'ride_payment_method_screen.dart';
 import 'tap_to_pay_screen.dart';
@@ -844,10 +849,23 @@ class _RideRequestScreenState extends State<RideRequestScreen>
   bool _pickerConfirming = false;
   int _pickerGeocodeGen = 0;
   Timer? _pickerDebounce;
-  AnimationController? _pickerSettleCtrl;
-  Animation<double>? _pickerSettleAnim;
-  AnimationController? _pickerAnchorCtrl;
-  Animation<double>? _pickerAnchorAnim;
+  // ── The picker's pin (owner 2026-12-10, drawings
+  //    https://claude.ai/artifact/GT93ReiigjUsQtzgYm5Pd1 and
+  //    https://claude.ai/artifact/TbYGXDazi5Nn768gA5gWvQ) ──
+  // It sticks into the map: lifted while the map moves, two chevrons at
+  // rest. On a roof it goes to that building's door; the business the
+  // rider picked opens at ITS door (front face, its own part).
+  late final AnchoredPinMotion _pickerMotion;
+  bool _pickerLanded = false;
+  bool _pickerDragging = false;
+  bool _pickerAtDoor = false;
+  RecentPlace? _pickerPlace;
+  LatLng? _pickerPlaceDoor;
+  String? _pickerName;
+  final MapStyleLayersCache _pickerLayers = MapStyleLayersCache();
+  mapbox.PolygonAnnotationManager? _pickerBldgFill;
+  mapbox.PolylineAnnotationManager? _pickerBldgLine;
+  List<LatLng>? _pickerShownRing;
   Ticker? _pickerRippleTicker;
   double _pickerRippleElapsed = 0.0;
   final _pickerPlaces = PlacesService(ApiKeys.webServices);
@@ -1176,16 +1194,10 @@ class _RideRequestScreenState extends State<RideRequestScreen>
     // the route preview — matching the Shopify widget's single-canvas
     // behavior.
     _pickerIsPickup = widget.pickerIsPickup;
-    _pickerSettleCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 200),
-    );
-    _pickerSettleAnim = TweenSequence<double>([
-      TweenSequenceItem(tween: Tween(begin: 1.0, end: 1.05), weight: 50),
-      TweenSequenceItem(tween: Tween(begin: 1.05, end: 1.0), weight: 50),
-    ]).animate(
-      CurvedAnimation(parent: _pickerSettleCtrl!, curve: Curves.easeOut),
-    );
+    // Arrives lifted; lands on the first idle, at the door when it has one.
+    _pickerMotion = AnchoredPinMotion(this)
+      ..lift.value = 1
+      ..anchor.value = 0;
     if (widget.pickerMode) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -1257,6 +1269,9 @@ class _RideRequestScreenState extends State<RideRequestScreen>
         _mapCtrl = null;
         _polylineAnnotMgr = null;
         _pointAnnotMgr = null;
+        _pickerBldgFill = null;
+        _pickerBldgLine = null;
+        _pickerShownRing = null;
         _pickupAnnot = null;
         _dropoffAnnot = null;
         _stopAnnot = null;
@@ -1328,8 +1343,7 @@ class _RideRequestScreenState extends State<RideRequestScreen>
     _badgeComfortCtrl.dispose();
     _activeCardGlowCtrl.dispose();
     _pickerDebounce?.cancel();
-    _pickerSettleCtrl?.dispose();
-    _pickerAnchorCtrl?.dispose();
+    _pickerMotion.dispose();
     _pickerRippleTicker?.dispose();
     _shakeCtrl.dispose();
     // Nulled the instant they're disposed, and BEFORE _cleanupMapAnnotations()
@@ -1435,7 +1449,11 @@ class _RideRequestScreenState extends State<RideRequestScreen>
                   // for resize, which used to poison _userTookCamera and
                   // silently kill every later auto-frame.
                   c.onUserGesture = () {
-                    if (mounted) _userTookCamera = true;
+                    if (!mounted) return;
+                    _userTookCamera = true;
+                    if (_ctrl.state.phase == RiderPhase.pickingLocation) {
+                      _pickerLift();
+                    }
                   };
                   // The preloaded-route notify fires in initState, before
                   // this controller exists — without this catch-up the two
@@ -1547,6 +1565,14 @@ class _RideRequestScreenState extends State<RideRequestScreen>
                     // managers land, and finishing the setup against a map
                     // that has been torn down is a native crash, not an
                     // exception.
+                      // The picker's gold building, under the route and pins.
+                      final bldgFill = await ctrl.annotations
+                          .createPolygonAnnotationManager(below: "road-label");
+                      final bldgLine = await ctrl.annotations
+                          .createPolylineAnnotationManager(below: "road-label");
+                    if (!mounted || !identical(_mapCtrl, ctrl)) return;
+                    _pickerBldgFill = bldgFill;
+                    _pickerBldgLine = bldgLine;
                       final poly = await ctrl.annotations
                           .createPolylineAnnotationManager(
                       below: "road-label",
@@ -1673,11 +1699,15 @@ class _RideRequestScreenState extends State<RideRequestScreen>
                   },
                   // The rider took the camera — stop auto-fitting over
                   // their own pan/zoom until they tap recenter.
-                  onScrollListener: (_) => _userTookCamera = true,
+                  onScrollListener: (_) {
+                    _userTookCamera = true;
+                    if (_ctrl.state.phase == RiderPhase.pickingLocation) {
+                      _pickerLift();
+                    }
+                  },
                   onZoomListener: (_) => _userTookCamera = true,
                   onMapIdleListener: (_) {
                     if (_ctrl.state.phase == RiderPhase.pickingLocation) {
-                      _pickerSettleCtrl?.forward(from: 0);
                       _pickerScheduleGeocode();
                     }
                   },
@@ -1696,22 +1726,38 @@ class _RideRequestScreenState extends State<RideRequestScreen>
 
             // ── In-place map picker overlays ──
             if (phase == RiderPhase.pickingLocation) ...[
-              // Centered teardrop pin with settle bounce + drop anchor.
-              Center(
-                child: Transform.translate(
-                  offset: Offset(
-                    0,
-                    -(46 * 1.0 / 2) + (_pickerAnchorAnim?.value ?? 0.0),
-                  ),
-                  child: ScaleTransition(
-                    scale: _pickerSettleAnim ??
-                        const AlwaysStoppedAnimation(1.0),
-                    child: CircularMapPin(
-                      size: 46,
-                      icon: _pickerIsPickup
-                          ? CircularPinIcon.person
-                          : CircularPinIcon.flag,
-                      isPickup: _pickerIsPickup,
+              // The pin, stuck into the map with its tip on the camera's
+              // centre (the map's own centre: this canvas has no padding
+              // while picking).
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: LayoutBuilder(
+                    builder: (ctx, box) => Stack(
+                      children: [
+                        Positioned(
+                          left: box.maxWidth / 2 - AnchoredPin.width / 2,
+                          top: box.maxHeight / 2 - AnchoredPin.tip.dy,
+                          child: AnimatedBuilder(
+                            animation: _pickerMotion.listenable,
+                            builder: (_, __) => AnchoredPin(
+                              lift: _pickerMotion.liftPx,
+                              anchor: _pickerMotion.anchorValue,
+                              squash: _pickerMotion.squashValue,
+                              ripple: _pickerMotion.ripple.value,
+                              head: anchoredPinSwitcher(_pickerAtDoor
+                                  ? AnchoredPinPill(
+                                      key: const ValueKey('entrance'),
+                                      text: S.of(ctx).entrancePin,
+                                      icon: Icons.door_front_door_rounded)
+                                  : AnchoredPinHead(
+                                      key: const ValueKey('pin'),
+                                      icon: _pickerIsPickup
+                                          ? Icons.person_rounded
+                                          : Icons.flag_rounded)),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

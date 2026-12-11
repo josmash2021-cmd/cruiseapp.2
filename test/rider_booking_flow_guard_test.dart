@@ -121,8 +121,10 @@ void main() {
           reason: 'suggested points come from the style road layers');
       expect(pin, contains('_snapMeters = 25.0'));
       expect(pin, contains('recommendedPin'));
-      expect(pin, contains('Curves.bounceOut'),
-          reason: 'the pin drop has the bounce');
+      // Owner 2026-12-10: the pin sticks into the map (one bounce, two
+      // chevrons), no more multi-bounce drop.
+      expect(pin, contains('AnchoredPin('));
+      expect(pin, isNot(contains('Curves.bounceOut')));
     });
 
     test('note sheet: 60-char counter and the six quick chips', () {

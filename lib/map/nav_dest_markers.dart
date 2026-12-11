@@ -73,6 +73,46 @@ Future<Uint8List> pinOnGround(Uint8List pinPng, {bool halo = false}) async {
   return _toPng(recorder, w, h, pinPng);
 }
 
+/// [pinPng] (tip at its bottom centre) stuck into the map: its tip just
+/// above two small chevrons, one each side of the spot (owner 2026-12-10,
+/// "B", drawing https://claude.ai/artifact/SkZJGDaQpiPcwHriB3vdU4 — the
+/// pin of «Ajusta tu punto», sized for the ride-selection map). The image
+/// centre is the spot: anchor it at `IconAnchor.CENTER`.
+Future<Uint8List> pinOnChevrons(Uint8List pinPng) async {
+  final pin = (await (await ui.instantiateImageCodec(pinPng)).getNextFrame())
+      .image;
+  final pinW = pin.width.toDouble();
+  final pinH = pin.height.toDouble();
+  // One logical point at the map's 0.65 icon size: the pin shows 52 wide.
+  final u = pinW / 52;
+  final lift = 3 * u;
+  final half = math.max(pinH + lift, 8 * u) + 2;
+  final w = math.max(pinW, 18 * u) + 4;
+  final h = half * 2;
+  final c = Offset(w / 2, half);
+
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, w, h));
+  Path chevron(double side) => Path()
+    ..moveTo(c.dx + side * 4 * u, c.dy - 3.6 * u)
+    ..lineTo(c.dx + side * 7.4 * u, c.dy)
+    ..lineTo(c.dx + side * 4 * u, c.dy + 3.6 * u);
+  Paint stroke(Color color, double width) => Paint()
+    ..color = color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = width
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  for (final side in const [-1.0, 1.0]) {
+    canvas.drawPath(chevron(side), stroke(const Color(0xFF0A1128), 4.9 * u));
+  }
+  for (final side in const [-1.0, 1.0]) {
+    canvas.drawPath(chevron(side), stroke(_gold, 2.3 * u));
+  }
+  canvas.drawImage(pin, Offset(c.dx - pinW / 2, c.dy - lift - pinH), Paint());
+  return _toPng(recorder, w, h, pinPng);
+}
+
 /// The pickup's stop: the ground ring alone, sized from [unit] (the width
 /// of the pin it goes with).
 Future<Uint8List> stopRingMarker(double unit, Uint8List fallback) async {

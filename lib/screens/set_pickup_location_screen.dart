@@ -9,9 +9,15 @@ import '../config/api_keys.dart';
 import '../config/map_theme.dart';
 import '../config/mapbox_config.dart';
 import '../l10n/app_localizations.dart';
+import '../map/dest_building.dart';
+import '../map/map_features.dart';
 import '../map/map_surface_coordinator.dart';
+import '../map/place_door.dart';
+import '../models/lat_lng.dart';
 import '../services/haptic_service.dart';
 import '../services/places_service.dart';
+import '../utils/place_label.dart';
+import '../widgets/map/anchored_pin.dart';
 import '../widgets/neu_style.dart';
 
 /// "Set your pickup location" — the pickup-confirm page between "Select
@@ -113,19 +119,35 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
   // ── Suggested street points ──
   List<LatLngSafe> _suggested = const [];
 
-  // ── Drop-anchored circle (user spec 2026-08-25) ──
-  // Wherever the pin is released, a circle is born THAT instant under the
-  // pin's tip and the pin anchors to it, exactly like a suggested point.
-  // Only the latest drop keeps its circle — dragging around must not
-  // litter the map with one circle per stop.
-  LatLngSafe? _droppedPoint;
-  mapbox.CircleAnnotation? _droppedCircle;
+  // ── Where the pin stands (owner 2026-12-10, drawings
+  //    https://claude.ai/artifact/GT93ReiigjUsQtzgYm5Pd1 and
+  //    https://claude.ai/artifact/TbYGXDazi5Nn768gA5gWvQ) ──
+  // The business the rider picked, its building and its DOOR: the stop in
+  // front of its own part of the building's front, the face that looks at
+  // the street in its address (Mapbox's access point can be on the side).
+  RecentPlace? _place;
+  LatLngSafe? _placeDoor;
 
-  // ── Pin animation state ──
-  // lift while dragging → drop bounce on release; morph to the pill on snap.
-  late final AnimationController _pinDropCtrl;
-  late final Animation<double> _pinDropAnim;
-  bool _snappedToSuggestion = false;
+  /// The business name that goes in front of the address (null = only the
+  /// street): the picked one while the pin is at it, or the name the map
+  /// shows for another building it was dropped on.
+  String? _pinName;
+
+  /// What the pin says at rest: its head, «Entrada» or «Recomendado».
+  _PinKind _pinKind = _PinKind.plain;
+
+  /// Lifted while the map moves, stuck into the map with its two chevrons
+  /// at rest. It arrives lifted and drops once its spot is known.
+  late final AnchoredPinMotion _motion;
+  bool _opened = false;
+  Timer? _openFallback;
+
+  // The building the pin is at, in gold (the driver's navigation marks
+  // the same one).
+  mapbox.PolygonAnnotationManager? _bldgFillMgr;
+  mapbox.PolylineAnnotationManager? _bldgLineMgr;
+  List<LatLng>? _shownRing;
+  final MapStyleLayersCache _layers = MapStyleLayersCache();
 
   /// Camera-event gate for the opening settle (user spec 2026-09-16):
   /// creating the map applies center+padding, loads the style and lays the
@@ -149,14 +171,16 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
         ? PlaceDetails(
             address: label, lat: widget.pickup.lat, lng: widget.pickup.lng)
         : widget.pickup;
-    _pinDropCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 380),
-    );
-    _pinDropAnim = CurvedAnimation(
-      parent: _pinDropCtrl,
-      curve: Curves.bounceOut,
-    );
+    _motion = AnchoredPinMotion(this)
+      ..lift.value = 1
+      ..anchor.value = 0;
+    _place = RecentPlaceNames.placeNear(widget.pickup.lat, widget.pickup.lng);
+    _pinName = _place?.name;
+    // Without a map to wait for (web, a style that never loads) the pin
+    // still drops where it is.
+    _openFallback = Timer(const Duration(milliseconds: 1800), () {
+      unawaited(_resolveOpening());
+    });
     _acquireMapSurface();
     // A generic "Current location" placeholder resolves to the real street
     // address right away instead of after the first drag; a city-level
@@ -174,7 +198,8 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
   void dispose() {
     MapSurfaceCoordinator.instance.release(_mapSurfaceOwner);
     _geocodeDebounce?.cancel();
-    _pinDropCtrl.dispose();
+    _openFallback?.cancel();
+    _motion.dispose();
     super.dispose();
   }
 
@@ -213,22 +238,17 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
         await step();
       } catch (_) {}
     }
+    // The building under the street points: created first, drawn below.
+    _bldgFillMgr = await ctrl.annotations.createPolygonAnnotationManager();
+    _bldgLineMgr = await ctrl.annotations.createPolylineAnnotationManager();
     _suggestMgr = await ctrl.annotations.createCircleAnnotationManager();
-    // The pin OPENS anchored on the pickup the client already selected —
-    // the anchor circle drops under the tip on open so the spot reads
-    // pinned to the map from the first frame, and tiny accidental drags
-    // (≤25 m) re-anchor to the client's spot instead of wandering.
-    _droppedPoint = LatLngSafe(_pin.lat, _pin.lng);
-    await _refreshSuggestions();
     // NOTE: the pin NEVER re-geocodes at open (user spec 2026-09-17) — the
     // search page already hands exact Places-details coordinates; a forward
     // geocode of the label dragged the pin tens of metres off the client's
     // spot. City-level TEXT still sharpens (initState), coordinates never.
-    // The opening camera settles within about a second of creation — every
-    // scroll/idle before that is the map initializing, not the rider.
-    Future<void>.delayed(const Duration(seconds: 1), () {
-      if (mounted) _bootSettled = true;
-    });
+    // Every scroll/idle before the opening drop is the map initializing,
+    // not the rider: _bootSettled turns on when the pin has landed
+    // (_resolveOpening, on the first idle or the fallback timer).
   }
 
   /// Bottom camera padding = the sheet's height share, so the camera focal
@@ -278,17 +298,103 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
 
   void _onScroll() {
     // The map's opening settle is not the rider dragging: boot camera
-    // events run no snap cycle — the pin re-anchors onto a road vertex and
-    // reverse-geocodes over the exact label.
+    // events run no snap cycle.
     if (!_bootSettled) return;
+    if (_userMovedMap) return;
     _userMovedMap = true;
-    if (_snappedToSuggestion) {
-      // Dragging away from a suggestion turns the pill back into a pin.
-      setState(() => _snappedToSuggestion = false);
-    }
+    // Pulled out of the map: the chevrons close, the pin rises with its
+    // shadow, the pill turns back into the pin and the gold building goes.
+    _motion.up(reduceMotion: _reduceMotion);
+    if (_pinKind != _PinKind.plain) setState(() => _pinKind = _PinKind.plain);
+    unawaited(_showBuilding(null));
   }
 
+  bool get _reduceMotion =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  /// The first landing (owner 2026-12-10): the pin arrives lifted over
+  /// the spot the search picked and drops once its spot is known — the
+  /// door of the business the rider picked (front face, its own part of
+  /// the building), or the spot itself.
+  Future<void> _resolveOpening() async {
+    if (_opened || !mounted) return;
+    _opened = true;
+    _openFallback?.cancel();
+    final map = _map;
+    var at = LatLngSafe(_pin.lat, _pin.lng);
+    List<LatLng>? ring;
+    final place = _place;
+    if (map != null) {
+      final look = place != null
+          ? LatLngSafe(place.placeLat, place.placeLng)
+          : at;
+      final feats = await _mapFeaturesAround(look);
+      if (!mounted) return;
+      if (feats != null) {
+        if (place != null) {
+          final p = LatLng(place.placeLat, place.placeLng);
+          final door = PlaceDoor.frontDoor(
+            place: p,
+            address: place.address,
+            footprints: feats.footprints,
+            roads: feats.roads,
+          );
+          if (door != null) {
+            _placeDoor = LatLngSafe(door.latitude, door.longitude);
+            at = _placeDoor!;
+            // The map glides to the door with the pin still in the air.
+            try {
+              await map.easeTo(
+                mapbox.CameraOptions(
+                  center: mapbox.Point(
+                      coordinates: mapbox.Position(at.lng, at.lat)),
+                  padding: _cameraPadding(),
+                ),
+                mapbox.MapAnimationOptions(duration: 400),
+              );
+              await Future<void>.delayed(const Duration(milliseconds: 420));
+            } catch (_) {}
+            if (!mounted) return;
+          }
+        }
+        ring = PlaceDoor.buildingAt(
+            feats.footprints, LatLng(at.lat, at.lng),
+            maxM: _snapMeters);
+      }
+    }
+    _pin = PlaceDetails(address: _pin.address, lat: at.lat, lng: at.lng);
+    await _land(
+        kind: _placeDoor != null ? _PinKind.entrance : _PinKind.plain,
+        ring: ring);
+    if (!mounted) return;
+    _bootSettled = true;
+    unawaited(_refreshSuggestions());
+  }
+
+  /// The pin falls and sticks into the map; on impact the pill and the
+  /// gold building come in.
+  Future<void> _land({required _PinKind kind, List<LatLng>? ring}) =>
+      _motion.down(
+        reduceMotion: _reduceMotion,
+        onImpact: () {
+          if (!mounted) return;
+          HapticService.selectionClick();
+          setState(() => _pinKind = kind);
+          unawaited(_showBuilding(ring));
+        },
+      );
+
+  /// Where the released pin stands (owner 2026-12-10, simple for both):
+  /// 1. on a roof → the door of that building (a car never stops on a
+  ///    roof; the picked business keeps its front door);
+  /// 2. within [_snapMeters] of the picked business's door → that door;
+  /// 3. within [_snapMeters] of a street point → that point, «Recomendado»;
+  /// 4. anywhere else → right there, the plain pin (never «Recomendado»).
   Future<void> _onIdle() async {
+    if (!_opened) {
+      unawaited(_resolveOpening());
+      return;
+    }
     if (!_bootSettled) return;
     if (!_userMovedMap) return;
     _userMovedMap = false;
@@ -303,65 +409,109 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
     } catch (_) {}
     if (center == null || !mounted) return;
 
-    // Pin drop bounce first — the snap decision rides on the same frame.
-    _pinDropCtrl.forward(from: 0);
+    final feats = await _mapFeaturesAround(center);
+    if (!mounted) return;
+    final footprints = feats?.footprints ?? const <List<LatLng>>[];
+    final roads = feats?.roads ?? const <NamedRoad>[];
+    final c = LatLng(center.lat, center.lng);
 
-    // Snap to a nearby suggested street point, if any.
-    final nearest = _nearestSuggestion(center);
-    final dropped = _droppedPoint;
-    if (dropped != null && _meters(center, dropped) <= _snapMeters) {
-      // Re-anchoring to the circle this page already dropped: keep the
-      // circle, glide the camera back onto it, morph again.
-      try {
-        await map.easeTo(
-          mapbox.CameraOptions(
-            center: mapbox.Point(
-                coordinates: mapbox.Position(dropped.lng, dropped.lat)),
-            padding: _cameraPadding(),
-          ),
-          mapbox.MapAnimationOptions(duration: 300),
-        );
-      } catch (_) {}
-      if (!mounted) return;
-      setState(() => _snappedToSuggestion = true);
-      HapticService.selectionClick();
-      _pin = PlaceDetails(
-          address: _pin.address, lat: dropped.lat, lng: dropped.lng);
-    } else if (nearest != null &&
-        _meters(center, nearest) <= _snapMeters) {
-      // A real suggestion absorbs the anchor — the drop circle from the
-      // last stop would be a second circle under the same pin.
-      _clearDroppedCircle();
-      try {
-        await map.easeTo(
-          mapbox.CameraOptions(
-            center: mapbox.Point(
-                coordinates: mapbox.Position(nearest.lng, nearest.lat)),
-            padding: _cameraPadding(),
-          ),
-          mapbox.MapAnimationOptions(duration: 300),
-        );
-      } catch (_) {}
-      if (!mounted) return;
-      setState(() => _snappedToSuggestion = true);
-      HapticService.selectionClick();
-      _pin = PlaceDetails(
-          address: _pin.address, lat: nearest.lat, lng: nearest.lng);
+    var target = center;
+    var kind = _PinKind.plain;
+    final placeDoor = _placeDoor;
+    final roof = PlaceDoor.buildingAt(footprints, c);
+    if (roof != null) {
+      final door = _isPlaceRing(roof) && placeDoor != null
+          ? LatLng(placeDoor.lat, placeDoor.lng)
+          : PlaceDoor.doorOf(ring: roof, near: c, roads: roads);
+      if (door != null) {
+        target = LatLngSafe(door.latitude, door.longitude);
+        kind = _PinKind.entrance;
+      }
+    } else if (placeDoor != null && _meters(center, placeDoor) <= _snapMeters) {
+      target = placeDoor;
+      kind = _PinKind.entrance;
     } else {
-      // Drop-anchored point (user spec 2026-08-25): the circle is born
-      // THIS instant, anchored to the pin's tip right where it fell, and
-      // the pin anchors to it with the same Recommended morph a suggested
-      // point gets. The camera is already there — no easeTo needed.
-      final dropPt = LatLngSafe(center.lat, center.lng);
-      _pin = PlaceDetails(
-          address: _pin.address, lat: center.lat, lng: center.lng);
-      _setDroppedCircle(dropPt);
-      setState(() => _snappedToSuggestion = true);
-      HapticService.selectionClick();
+      final nearest = _nearestSuggestion(center);
+      if (nearest != null && _meters(center, nearest) <= _snapMeters) {
+        target = nearest;
+        kind = _PinKind.recommended;
+      }
     }
+    if (_meters(center, target) > 0.5) {
+      try {
+        await map.easeTo(
+          mapbox.CameraOptions(
+            center: mapbox.Point(
+                coordinates: mapbox.Position(target.lng, target.lat)),
+            padding: _cameraPadding(),
+          ),
+          mapbox.MapAnimationOptions(duration: 300),
+        );
+      } catch (_) {}
+      if (!mounted) return;
+    }
+    final t = LatLng(target.lat, target.lng);
+    final ring = feats == null
+        ? null
+        : PlaceDoor.buildingAt(footprints, t, maxM: _snapMeters);
+    _pin = PlaceDetails(address: _pin.address, lat: target.lat, lng: target.lng);
+    _pinName = nameAtPin(
+      place: _place,
+      placeDoor:
+          placeDoor == null ? null : LatLng(placeDoor.lat, placeDoor.lng),
+      target: LatLng(target.lat, target.lng),
+      ring: ring,
+      feats: feats,
+      snapM: _snapMeters,
+    );
+    unawaited(_land(kind: kind, ring: ring));
+    unawaited(_refreshSuggestions());
+    _reverseGeocodeDebounced(target.lat, target.lng);
+  }
 
-    _refreshSuggestions();
-    _reverseGeocodeDebounced(_pin.lat, _pin.lng);
+  /// [ring] is the picked business's building.
+  bool _isPlaceRing(List<LatLng> ring) {
+    final place = _place;
+    return place != null &&
+        DestBuilding.contains(ring, LatLng(place.placeLat, place.placeLng));
+  }
+
+  /// The building [ring] in gold, or none. Old shapes go first (rule 17:
+  /// a failed update can leave one behind).
+  Future<void> _showBuilding(List<LatLng>? ring) async {
+    final fill = _bldgFillMgr;
+    final line = _bldgLineMgr;
+    if (fill == null || line == null) return;
+    if (identical(ring, _shownRing)) return;
+    _shownRing = ring;
+    try {
+      await fill.deleteAll();
+      await line.deleteAll();
+    } catch (_) {}
+    if (ring == null || !mounted || !identical(ring, _shownRing)) return;
+    final pos = [
+      for (final p in ring) mapbox.Position(p.longitude, p.latitude),
+    ];
+    try {
+      await fill.create(mapbox.PolygonAnnotationOptions(
+        geometry: mapbox.Polygon(coordinates: [pos]),
+        fillColor: _gold.toARGB32(),
+        fillOpacity: 0.24,
+      ));
+      await line.create(mapbox.PolylineAnnotationOptions(
+        geometry: mapbox.LineString(coordinates: pos),
+        lineColor: _gold.toARGB32(),
+        lineWidth: 2.0,
+        lineJoin: mapbox.LineJoin.ROUND,
+      ));
+    } catch (_) {}
+  }
+
+  /// Buildings, drivable roads and place names the map drew around [at].
+  Future<MapFeatures?> _mapFeaturesAround(LatLngSafe at) async {
+    final map = _map;
+    if (map == null) return null;
+    return MapFeatures.around(map, LatLng(at.lat, at.lng), layers: _layers);
   }
 
   void _reverseGeocodeDebounced(double lat, double lng) {
@@ -375,8 +525,11 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
             .timeout(const Duration(seconds: 5));
         if (!mounted) return;
         if (address != null && address.isNotEmpty) {
+          // The business at the pin keeps its name in front (owner
+          // 2026-12-10) — the driver reads "Crunch Fitness, …".
+          final named = placeLabel(_pinName, address);
           setState(() {
-            _pin = PlaceDetails(address: address, lat: _pin.lat, lng: _pin.lng);
+            _pin = PlaceDetails(address: named, lat: _pin.lat, lng: _pin.lng);
           });
         }
       } catch (_) {
@@ -453,14 +606,10 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
         // Never draw a circle under the anchored pin — the Recommended
         // pill already marks the spot and the navy fill read as a black
         // hole under the pin during the snap morph.
-        if (_snappedToSuggestion &&
+        if (_pinKind != _PinKind.plain &&
             _meters(p, LatLngSafe(_pin.lat, _pin.lng)) <= 30) {
           continue;
         }
-        // …nor on top of the drop-anchored circle — two overlapping dots
-        // at the pin's tip read as a rendering glitch.
-        final anchor = _droppedPoint;
-        if (anchor != null && _meters(p, anchor) < 30) continue;
         picked.add(p);
       }
       if (!mounted) return;
@@ -471,22 +620,6 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
           await mgr.create(mapbox.CircleAnnotationOptions(
             geometry:
                 mapbox.Point(coordinates: mapbox.Position(p.lng, p.lat)),
-            circleRadius: 5.0,
-            circleColor: _gold.toARGB32(),
-            circleStrokeColor: _navy.toARGB32(),
-            circleStrokeWidth: 1.5,
-          ));
-        } catch (_) {}
-      }
-      // The drop-anchored circle went down with the same deleteAll —
-      // redraw it from its coordinate so it survives every refresh.
-      final dropped = _droppedPoint;
-      if (dropped != null) {
-        _droppedCircle = null;
-        try {
-          _droppedCircle = await mgr.create(mapbox.CircleAnnotationOptions(
-            geometry: mapbox.Point(
-                coordinates: mapbox.Position(dropped.lng, dropped.lat)),
             circleRadius: 5.0,
             circleColor: _gold.toARGB32(),
             circleStrokeColor: _navy.toARGB32(),
@@ -510,36 +643,6 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
       }
     }
     return best;
-  }
-
-  /// Draw (or move) the drop-anchored circle at [p]. Same gold/navy style
-  /// as the suggested street points so the two read as one system.
-  Future<void> _setDroppedCircle(LatLngSafe p) async {
-    _droppedPoint = p;
-    final mgr = _suggestMgr;
-    if (mgr == null || !mounted) return;
-    try {
-      final existing = _droppedCircle;
-      if (existing != null) await mgr.delete(existing);
-      _droppedCircle = await mgr.create(mapbox.CircleAnnotationOptions(
-        geometry: mapbox.Point(coordinates: mapbox.Position(p.lng, p.lat)),
-        circleRadius: 5.0,
-        circleColor: _gold.toARGB32(),
-        circleStrokeColor: _navy.toARGB32(),
-        circleStrokeWidth: 1.5,
-      ));
-    } catch (_) {}
-  }
-
-  Future<void> _clearDroppedCircle() async {
-    _droppedPoint = null;
-    final mgr = _suggestMgr;
-    final existing = _droppedCircle;
-    _droppedCircle = null;
-    if (mgr == null || existing == null) return;
-    try {
-      await mgr.delete(existing);
-    } catch (_) {}
   }
 
   double _meters(LatLngSafe a, LatLngSafe b) {
@@ -644,40 +747,42 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
                 : const NeuDotsBackdrop(),
           ),
 
-          // ── Fixed centre pin / "Recommended" pin ──
-          // The sheet covers the bottom, so the pin's anchor sits above the
-          // sheet top edge, not at raw screen centre — the bottom camera
-          // padding puts the focal point at this region's centre. The
-          // FractionalTranslation lifts the graphic by half its height so
-          // the column's TIP (the anchor dot) lands exactly on that focal
-          // point in both states, whatever each column's height is.
-          Positioned.fill(
-            bottom: media.size.height * 0.34,
-            child: Center(
+          // ── The pin, stuck into the map at the camera's focal point ──
+          // The bottom camera padding (0.34 H) puts the focal point at
+          // 0.33 H; the pin's tip sits exactly there at rest — never lifted
+          // at open (the old drop curve left it 18 px, ~14 m, high until the
+          // first drag).
+          Positioned(
+            left: media.size.width / 2 - AnchoredPin.width / 2,
+            top: media.size.height * 0.33 - AnchoredPin.tip.dy,
+            child: IgnorePointer(
               child: AnimatedBuilder(
-                animation: _pinDropAnim,
-                builder: (ctx, _) {
-                  // Drop bounce: pin starts 18 px up and lands.
-                  final dy = -18.0 * (1 - _pinDropAnim.value);
-                  return Transform.translate(
-                    offset: Offset(0, dy),
-                    child: FractionalTranslation(
-                      translation: const Offset(0, -0.5),
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 260),
-                        switchInCurve: Curves.easeOutBack,
-                        switchOutCurve: Curves.easeIn,
-                        transitionBuilder: (child, anim) => FadeTransition(
-                          opacity: anim,
-                          child: ScaleTransition(scale: anim, child: child),
-                        ),
-                        child: _snappedToSuggestion
-                            ? _buildRecommendedPill(s)
-                            : _buildPin(),
-                      ),
-                    ),
-                  );
-                },
+                animation: _motion.listenable,
+                builder: (ctx, _) => AnchoredPin(
+                  lift: _motion.liftPx,
+                  anchor: _motion.anchorValue,
+                  squash: _motion.squashValue,
+                  ripple: _motion.ripple.value,
+                  gold: _gold,
+                  navy: _navy,
+                  head: anchoredPinSwitcher(switch (_pinKind) {
+                    _PinKind.entrance => AnchoredPinPill(
+                        key: const ValueKey('entrance'),
+                        text: s.entrancePin,
+                        icon: Icons.door_front_door_rounded,
+                        gold: _gold),
+                    _PinKind.recommended => AnchoredPinPill(
+                        key: const ValueKey('recommended'),
+                        text: s.recommendedPin,
+                        icon: Icons.check_circle_rounded,
+                        gold: _gold),
+                    _PinKind.plain => const AnchoredPinHead(
+                        key: ValueKey('pin'),
+                        icon: Icons.person_rounded,
+                        gold: _gold,
+                        navy: _navy),
+                  }),
+                ),
               ),
             ),
           ),
@@ -712,101 +817,6 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildPin() {
-    return Column(
-      key: const ValueKey('pin'),
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            color: _navy,
-            shape: BoxShape.circle,
-            border: Border.all(color: _gold, width: 2),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.45),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: const Icon(Icons.person_rounded, color: _gold, size: 24),
-        ),
-        // Stem + anchor dot sell "pinned to the map" — the dot is the
-        // pin's tip and lands exactly on the camera focal point.
-        Container(width: 3, height: 10, color: _gold),
-        _buildAnchorDot(),
-      ],
-    );
-  }
-
-  /// The anchor at the stem's tip — the point that pins the marker to the
-  /// map. Same gold/navy language as the suggested street dots, slightly
-  /// bigger so the anchored spot reads first.
-  Widget _buildAnchorDot() {
-    return Container(
-      width: 12,
-      height: 12,
-      decoration: BoxDecoration(
-        color: _gold,
-        shape: BoxShape.circle,
-        border: Border.all(color: _navy, width: 2),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.45),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRecommendedPill(S s) {
-    // Recommended is a pin too (2026-08-30 spec): same stem + anchor dot
-    // under the pill so the snapped spot stays visually anchored.
-    return Column(
-      key: const ValueKey('recommended'),
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          decoration: BoxDecoration(
-            color: _gold,
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.4),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.check_circle_rounded,
-                  color: Colors.black, size: 16),
-              const SizedBox(width: 6),
-              Text(
-                s.recommendedPin,
-                style: const TextStyle(
-                  color: Colors.black,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-        ),
-        Container(width: 3, height: 10, color: _gold),
-        _buildAnchorDot(),
-      ],
     );
   }
 
@@ -1191,3 +1201,6 @@ class _PickupNoteSheetState extends State<_PickupNoteSheet> {
     );
   }
 }
+
+/// What the pin says at rest.
+enum _PinKind { plain, entrance, recommended }

@@ -5750,6 +5750,8 @@ class S {
   String payWith(String method) =>
       _es ? 'Pagar con $method' : 'Pay with $method';
   String get recommendedPin => _es ? 'Recomendado' : 'Recommended';
+  /// The pin at a building's door (owner 2026-12-10).
+  String get entrancePin => _es ? 'Entrada' : 'Entrance';
 
   String get noteChipGateCode => _es ? 'Código de portón' : 'Gate code';
   String get noteChipWearing => _es ? 'Llevo puesto' : "I'm wearing";

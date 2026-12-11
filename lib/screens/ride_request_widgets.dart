@@ -588,7 +588,7 @@ extension _RideRequestWidgets on _RideRequestScreenState {
     //
     // The pin bitmap is 80×73.6 (GoldenPinPainter: _width = size,
     // _height = size * 0.92, size = radius*2+16 with radius 32) standing
-    // on its ground ring (pinOnGround) and anchored at the ring's CENTRE —
+    // on its two chevrons (pinOnChevrons) and anchored at their CENTRE —
     // so the screen offset we get from pixelForCoordinate is the ring, a
     // hair under the pin's TIP, not its head. The head centre sits at
     // w * 0.34 from the bitmap top (GoldenPinPainter's cupCY), i.e. ~63%
@@ -606,9 +606,10 @@ extension _RideRequestWidgets on _RideRequestScreenState {
     const double sideGap = 5.0;
     // Pill height is deterministic: 5px padding top/bottom + the taller
     // of the 19px icon chip and the kind+address stack (~22px), + border.
-    const double pillHeight = 34.0;
+    // Option 2 (owner 2026-12-10): kind, name and street — three lines.
+    const double pillHeight = AnimatedMapLabel.height;
     const double pillHalfHeight = pillHeight / 2;
-    const double pillEstimatedWidth = 170.0; // icon+gap+maxWidth(130)+padding
+    const double pillEstimatedWidth = 205.0; // icon+gap+maxWidth(170)+padding
 
     // Trip minutes pickup→dropoff for the gold box glued to the dropoff
     // label. Traffic-aware seconds first; the formatted "11 min" /
@@ -647,10 +648,10 @@ extension _RideRequestWidgets on _RideRequestScreenState {
     if (pickupPos != null && s.pickupLabel.isNotEmpty) {
       double left = pickupPos.dx + pinOnScreenHalfWidth + sideGap;
       final bool flipLeft = left + pillEstimatedWidth > screenW - 8;
-      if (flipLeft) {
-        left =
-            pickupPos.dx - pinOnScreenHalfWidth - sideGap - pillEstimatedWidth;
-      }
+      // On the pin's left the label is pinned by its RIGHT edge: its width
+      // follows the name (option 2), so an estimated width left a gap.
+      final double right =
+          screenW - (pickupPos.dx - pinOnScreenHalfWidth - sideGap);
       // Clamp inside the viewport (left/right + top/bottom).
       left = left.clamp(8.0, screenW - pillEstimatedWidth - 8.0);
       // Centre on the pin HEAD: lift off the tip, then half the pill.
@@ -658,13 +659,22 @@ extension _RideRequestWidgets on _RideRequestScreenState {
       top = top.clamp(topSafe, bottomSafe - pillHeight);
       widgets.add(
         Positioned(
-          left: left,
+          left: flipLeft ? null : left,
+          right: flipLeft ? right.clamp(8.0, screenW - 8.0) : null,
           top: top,
           child: AnimatedMapLabel(
             kind: MapLabelKind.pickup,
             address: s.pickupLabel,
             pickupText: pickupText,
             dropoffText: dropoffText,
+            // «RECOGIDA · ENTRADA» when the rider picked a business: the
+            // pickup is its door (owner 2026-12-10).
+            doorText: s.pickup != null &&
+                    RecentPlaceNames.placeNear(
+                            s.pickup!.lat, s.pickup!.lng) !=
+                        null
+                ? loc.entrancePin.toUpperCase()
+                : '',
             visible: _pickupLabelRevealed,
             alignEnd: flipLeft,
           ),
@@ -674,19 +684,21 @@ extension _RideRequestWidgets on _RideRequestScreenState {
 
     final dropoffPos = _dropoffScreenOffset;
     if (dropoffPos != null && s.dropoffLabel.isNotEmpty) {
-      double left =
-          dropoffPos.dx - pinOnScreenHalfWidth - sideGap - dropoffPillWidth;
-      final bool flipRight = left < 8;
-      if (flipRight) {
-        left = dropoffPos.dx + pinOnScreenHalfWidth + sideGap;
-      }
-      // Clamp inside the viewport.
-      left = left.clamp(8.0, screenW - dropoffPillWidth - 8.0);
+      final bool flipRight = dropoffPos.dx - pinOnScreenHalfWidth - sideGap -
+              dropoffPillWidth <
+          8;
+      // Left of the pin: pinned by the label's RIGHT edge (its width
+      // follows the name); right of it: by its left edge.
+      final double right =
+          screenW - (dropoffPos.dx - pinOnScreenHalfWidth - sideGap);
+      final double left = (dropoffPos.dx + pinOnScreenHalfWidth + sideGap)
+          .clamp(8.0, screenW - dropoffPillWidth - 8.0);
       double top = dropoffPos.dy - pinHeadLift - pillHalfHeight;
       top = top.clamp(topSafe, bottomSafe - pillHeight);
       widgets.add(
         Positioned(
-          left: left,
+          left: flipRight ? left : null,
+          right: flipRight ? null : right.clamp(8.0, screenW - 8.0),
           top: top,
           child: AnimatedMapLabel(
             kind: MapLabelKind.dropoff,

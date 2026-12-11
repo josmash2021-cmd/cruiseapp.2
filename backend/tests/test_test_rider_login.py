@@ -82,3 +82,27 @@ async def test_test_rider_on_the_web(client: AsyncClient, db, monkeypatch):
     login = await client.post("/auth/web/otp-login", json={
         "identifier": "0123456789", "otp_token": token, "role": "rider"})
     assert login.status_code == 200, login.text
+
+
+async def test_user_payload_flags_test_mode_only_for_tester_riders(client: AsyncClient, db, monkeypatch):
+    """The app shows "Test Mode" as a payment only when the server says so."""
+    login = await client.post(
+        "/auth/phone-login",
+        json={"phone": "0123456789", "code": "", "role": "rider"},
+        headers=_make_auth_headers(),
+    )
+    user = login.json()["user"]
+    assert user["test_mode"] is False, "not in TEST_MODE_RIDER_IDS yet"
+
+    monkeypatch.setenv("TEST_MODE_RIDER_IDS", f"51, {user['id']}")
+    again = await client.post(
+        "/auth/phone-login",
+        json={"phone": "0123456789", "code": "", "role": "rider"},
+        headers=_make_auth_headers(),
+    )
+    assert again.json()["user"]["test_mode"] is True
+
+    from utils.helpers import _user_dict
+    from main import User
+    driver = User(id=user["id"], role="driver", first_name="D", last_name="X")
+    assert _user_dict(driver)["test_mode"] is False, "riders only"

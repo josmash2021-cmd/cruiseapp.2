@@ -411,8 +411,12 @@ def _user_dict(u) -> dict:
         if _last4:
             ssn_last4 = _last4
             ssn_masked = f"***-**-{_last4}"
+    # Test riders (TEST_MODE_RIDER_IDS): the app offers them "Test Mode" as
+    # a payment. Display only — the server exempts them by id on its own.
+    from services.platform_earnings import review_tester_ids  # lazy: cycle
     return {
         "id": u.id,
+        "test_mode": u.role == "rider" and u.id in review_tester_ids(),
         "first_name": u.first_name,
         "last_name": u.last_name,
         "email": u.email,

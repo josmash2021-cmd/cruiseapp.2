@@ -588,9 +588,12 @@ class _RideRequestScreenState extends State<RideRequestScreen>
   /// makes the row read "Choose a payment method", which is the truth.
   String _selectedPaymentMethod = '';
 
-  /// The one account allowed to pay with Test Mode: App Review needs a way
-  /// to complete a ride without a real card on file, and no real rider
-  /// should ever be offered a payment option that moves no money.
+  /// Accounts allowed to pay with Test Mode: App Review needs a way to
+  /// complete a ride without a real card on file, and no real rider should
+  /// ever be offered a payment option that moves no money. The Apple email,
+  /// plus any account the server flags `test_mode` (TEST_MODE_RIDER_IDS,
+  /// e.g. the owner's test rider 0123456789). The server exempts those same
+  /// ids from the card hold, so a ride without one is refused for anyone else.
   static const String _kTestModeAccount = 'applereview@cruiseinride.com';
 
   /// True only while that account is signed in. Resolved once at init.
@@ -626,6 +629,10 @@ class _RideRequestScreenState extends State<RideRequestScreen>
       final user = await UserSession.getUser();
       final email = (user?['email'] ?? '').trim().toLowerCase();
       allowed = email == _kTestModeAccount;
+      if (!allowed) {
+        final me = await ApiService.getMe();
+        allowed = me?['test_mode'] == true;
+      }
     } catch (e) {
       debugPrint('[RideRequest] test mode account unreadable — denied: $e');
     }

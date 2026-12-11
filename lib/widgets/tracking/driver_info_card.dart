@@ -121,10 +121,14 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
   String get _sheetStatusText {
     final s = S.of(context);
     switch (_phase) {
+      // The place, short (owner 2026-12-11: "Encuéntrate con tu conduc…"
+      // was cut by the code beside it).
       case _TrackPhase.arriving:
-        return s.trackMeetAtPickup;
+        final place = splitBookedAddress(widget.pickupLabel).$1;
+        return place.isEmpty ? s.trackMeetAtPickup : s.trackPicksUpAt(place);
       case _TrackPhase.arrived:
-        return s.trackDriverWaiting;
+        final place = splitBookedAddress(widget.pickupLabel).$1;
+        return place.isEmpty ? s.trackDriverWaiting : s.trackWaitsAt(place);
       case _TrackPhase.onTrip:
         // At the rider's stop the driver waits: said here, not in a
         // floating banner (owner 2026-11-03).
@@ -143,6 +147,8 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
         colorWord: widget.vehicleColor,
         name: '${widget.vehicleMake} ${widget.vehicleModel}'.trim(),
         plate: widget.vehiclePlate,
+        plateState: _plateState,
+        plateLabel: S.of(context).plateLabel.toUpperCase(),
         asset: _vehicleAsset,
         minWidth: Responsive.w(92),
         maxWidth: Responsive.w(165),
@@ -395,6 +401,11 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
       final pin = (t['pickup_pin'] ?? '').toString().trim().toUpperCase();
       if (pin.length == 4 && pin != _sheetPickupPin) {
         _setState(() => _sheetPickupPin = pin);
+      }
+      // The plate's state, for its own plate design (owner 2026-12-11).
+      final plateState = (t['vehicle_plate_state'] ?? '').toString();
+      if (plateState != _plateState) {
+        _setState(() => _plateState = plateState);
       }
       // The same read carries a reservation's time (the poll does not).
       final at = Reservation.parseAt(t['scheduled_at']);

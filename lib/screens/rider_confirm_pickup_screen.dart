@@ -21,6 +21,7 @@ import '../services/api_service.dart';
 import '../services/directions_service.dart';
 import '../services/haptic_service.dart';
 import '../services/socket_service.dart';
+import '../utils/fix_kinematics.dart';
 import '../utils/mapbox_safe.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../utils/route_splice.dart';
@@ -178,20 +179,18 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   /// fixes), so jitter straddling the boundary never flaps the state.
   static const double _kExitBufferMeters = 5.0;
 
-  /// Screen-space angle (radians) the particle crescent is CURRENTLY
-  /// facing. Eased toward the arrow's live direction a little every frame
-  /// (shortest arc), so the dust swings with the needle instead of
-  /// snapping — mutated inside the ring's per-frame builder, no setState.
-  double _crescentAngle = -math.pi / 2;
+  /// The card (owner 2026-12-11, option B): measured, so the map frames
+  /// the car and the rider in what is left above it.
+  final GlobalKey _cardKey = GlobalKey();
+  late final Animation<Offset> _cardSlide;
 
-  // ── Hero glow drift (mutated per frame by the glow's AnimatedBuilder) ──
-  // The glow centre chases the arrow's direction while FINDING, eases back
-  // to centre and gold→green on FOUND — the mockup's paint() loop.
-  double _glowX = 0; // percent offsets of the glow centre
-  double _glowY = 0;
-  double _foundT = 0; // 0 = gold, 1 = green
-  final _glowWatch = Stopwatch()..start();
-  int _glowLastMs = 0;
+  /// The needle's turns, unwrapped: bearing − heading crossing 0°/360°
+  /// must turn the short way, never a full spin.
+  double _needleTurns = 0;
+
+  /// Seconds from when the early arrival was learned to the pickup time —
+  /// the ring empties over that span.
+  int _earlySpanSec = 0;
 
   // ── Wait time fee tracking (Uber/Lyft style) ──
   // Per-tier policy. Airport overrides tier with a longer 10 min free window.
@@ -209,6 +208,9 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   /// like Lyft): the driver came early, the ring stays full and still until
   /// then — the server starts the wait there too (wait_clock_start).
   DateTime? _waitStartsAt;
+
+  /// The plate's state ('' until the trip read lands).
+  String _plateState = '';
 
   // ── Mini map (the app's one native Mapbox surface) ──
   /// Identifies this screen to [MapSurfaceCoordinator]. The page is an
@@ -396,6 +398,12 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
       duration: const Duration(milliseconds: 700),
     );
     _fadeInAnim = CurvedAnimation(parent: _fadeInCtrl, curve: Curves.easeOut);
+    // The card rises into place as the page fades in (owner 2026-12-11:
+    // "debe abrir animada smooth y cerrarse igual").
+    _cardSlide = Tween<Offset>(
+      begin: const Offset(0, 0.28),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _fadeInCtrl, curve: Curves.easeOutCubic));
     _fadeInCtrl.forward();
 
     // The Find-My particle ring + the little clock hand both breathe off
@@ -505,7 +513,11 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
       // 2026-09-17) — no smoother trailing a metre behind a walking rider.
       // Held only while the fix reports ~no speed (<0.6 m/s): parked wander
       // is noise; the instant the rider walks, the dot is on them.
-      final spd = pos.speed.isFinite && pos.speed >= 0 ? pos.speed : null;
+      // The MEASURED speed only (regla #32): Android writes 0.0 when it did
+      // not measure one, and a raw 0 read as "standing" froze the dot on the
+      // first fix while the rider walked (owner 2026-12-11, "no está
+      // marcando la ubicación real del rider").
+      final spd = measuredSpeedMps(pos);
       if (_riderRaw == null || spd == null || spd >= 0.6) {
         _riderRaw = LatLng(pos.latitude, pos.longitude);
       }
@@ -703,9 +715,18 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   /// Nothing is drawn until both fixes exist: "0 ft" while the driver's
   /// position is still unknown would be a lie pointing at your own feet.
   Widget _buildDistanceLine() {
+    final s0 = S.of(context);
     if (_distanceM < 0) {
-      // Hold the slot so the layout doesn't jump when the first fix lands.
-      return const SizedBox(height: 36);
+      // No fix yet (ours or the driver's): say so, never "0 m".
+      return Text(
+        s0.locatingYou,
+        style: TextStyle(
+          fontFamily: 'Poppins',
+          color: Colors.white.withValues(alpha: 0.75),
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+        ),
+      );
     }
     return TweenAnimationBuilder<double>(
       tween: Tween(end: _distanceM),
@@ -743,81 +764,116 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
         }
         final small = TextStyle(
           fontFamily: 'Poppins',
-          color: Colors.white.withValues(alpha: 0.55),
+          color: Colors.white.withValues(alpha: 0.6),
           fontSize: 13,
           fontWeight: FontWeight.w600,
         );
-        return SizedBox(
-          height: 36,
-          child: Text.rich(
-            TextSpan(children: [
-              TextSpan(
-                text: num,
-                style: const TextStyle(
-                  fontFamily: 'Poppins',
-                  color: Colors.white,
-                  fontSize: 29,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
-                ),
+        return Text.rich(
+          TextSpan(children: [
+            TextSpan(
+              text: num,
+              style: const TextStyle(
+                fontFamily: 'Poppins',
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.3,
+                fontFeatures: [FontFeature.tabularFigures()],
               ),
-              TextSpan(text: ' $unit', style: small),
-              TextSpan(text: '  ${S.of(context).toYourDriver}', style: small),
-            ]),
-          ),
+            ),
+            TextSpan(text: ' $unit', style: small),
+            TextSpan(text: '  ·  ${S.of(context).toYourDriver}', style: small),
+          ]),
         );
       },
     );
   }
 
-  /// The FINDING / FOUND state pill — the only header: there is no X, the
-  /// screen closes by itself when the trip starts (or is cancelled).
-  Widget _buildStatePill(bool isFound) {
+  /// The arrow and the distance over the map (owner 2026-12-11, option B):
+  /// the compass needle in a gold disc — bearing to the driver's phone
+  /// minus this phone's heading, turning in 120 ms, the short way — and
+  /// how far the car is. FOUND: the disc goes green with a check.
+  Widget _buildFindChip(bool isFound) {
+    // Unwrap the needle so 359° → 1° turns 2°, not a whole spin back.
+    var turns = (_bearingToDriver - _heading) / 360.0;
+    while (turns - _needleTurns > 0.5) {
+      turns -= 1;
+    }
+    while (turns - _needleTurns < -0.5) {
+      turns += 1;
+    }
+    _needleTurns = turns;
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 350),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      key: const ValueKey('find-chip'),
+      duration: const Duration(milliseconds: 300),
+      padding: const EdgeInsets.fromLTRB(8, 8, 18, 8),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        color: isFound ? _green : Colors.transparent,
+        color: const Color(0xF21B1B22),
+        borderRadius: BorderRadius.circular(999),
         border: Border.all(
-          color: isFound ? _green : _gold.withValues(alpha: 0.55),
+          color: isFound
+              ? _green.withValues(alpha: 0.6)
+              : Colors.white.withValues(alpha: 0.08),
         ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x73000000),
+            blurRadius: 22,
+            offset: Offset(0, 8),
+          ),
+        ],
       ),
-      child: Text(
-        isFound ? S.of(context).found : S.of(context).finding,
-        style: TextStyle(
-          fontFamily: 'Poppins',
-          color: isFound ? _bg : _gold,
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 2.5,
-        ),
-      ),
-    );
-  }
-
-  /// Divider with feathered ends: transparent → gold-ish → transparent.
-  Widget _buildDivider() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 28),
-      child: Container(
-        height: 1.5,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(1),
-          gradient: LinearGradient(colors: [
-            Colors.transparent,
-            Colors.white.withValues(alpha: 0.14),
-            _gold.withValues(alpha: 0.55),
-            Colors.white.withValues(alpha: 0.14),
-            Colors.transparent,
-          ], stops: const [
-            0.0,
-            0.18,
-            0.5,
-            0.82,
-            1.0,
-          ]),
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: isFound ? _green : _gold,
+            ),
+            child: Center(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 250),
+                switchInCurve: Curves.easeOutBack,
+                child: isFound
+                    ? const Icon(
+                        Icons.check_rounded,
+                        key: ValueKey('chip-check'),
+                        color: _bg,
+                        size: 28,
+                      )
+                    : AnimatedRotation(
+                        key: const ValueKey('chip-arrow'),
+                        turns: _needleTurns,
+                        duration: const Duration(milliseconds: 120),
+                        curve: Curves.easeOut,
+                        child: const Icon(
+                          Icons.navigation_rounded,
+                          color: _bg,
+                          size: 26,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          if (isFound)
+            Text(
+              S.of(context).found,
+              style: const TextStyle(
+                fontFamily: 'Poppins',
+                color: _green,
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 2,
+              ),
+            )
+          else
+            Flexible(child: _buildDistanceLine()),
+        ],
       ),
     );
   }
@@ -881,6 +937,8 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
           colorWord: colorWord,
           name: name,
           plate: widget.vehiclePlate ?? '',
+          plateState: _plateState,
+          plateLabel: S.of(context).plateLabel.toUpperCase(),
           asset: vehicleRenderAsset(
               rideName: widget.rideTier ?? '', model: name),
         ),
@@ -910,9 +968,9 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
 
     final labelStyle = TextStyle(
       fontFamily: 'Poppins',
-      color: Colors.white.withValues(alpha: 0.35),
-      fontSize: 9.5,
-      fontWeight: FontWeight.w600,
+      color: Colors.white.withValues(alpha: 0.5),
+      fontSize: 10,
+      fontWeight: FontWeight.w700,
       letterSpacing: 1.2,
     );
 
@@ -926,8 +984,8 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     }) {
       return SizedBox(
         key: const ValueKey('free-wait-ring'),
-        width: 96,
-        height: 96,
+        width: 72,
+        height: 72,
         child: TweenAnimationBuilder<double>(
           // One second per step, linear: the arc glides between the
           // once-a-second ticks instead of jumping.
@@ -947,6 +1005,59 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
       );
     }
 
+    // One row in the card (owner 2026-12-11, option B): the words on the
+    // left, the ring on the right.
+    const titleStyle = TextStyle(
+      fontFamily: 'Poppins',
+      color: Colors.white,
+      fontSize: 17,
+      fontWeight: FontWeight.w800,
+      height: 1.25,
+      letterSpacing: -0.2,
+    );
+    final subStyle = TextStyle(
+      fontFamily: 'Poppins',
+      color: Colors.white.withValues(alpha: 0.6),
+      fontSize: 12.5,
+      height: 1.3,
+    );
+    Widget statusRow({
+      Key? key,
+      required Widget label,
+      required Widget title,
+      Widget? sub,
+      required Widget ringWidget,
+    }) {
+      return Row(
+        key: key,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                label,
+                const SizedBox(height: 5),
+                title,
+                if (sub != null) ...[const SizedBox(height: 2), sub],
+              ],
+            ),
+          ),
+          const SizedBox(width: 14),
+          ringWidget,
+        ],
+      );
+    }
+
+    Widget clockLabel(String text) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _AnimatedClockIcon(listenable: _particleCtrl, size: 11),
+            const SizedBox(width: 5),
+            Text(text, style: labelStyle),
+          ],
+        );
+
     // A reservation the driver reached early (owner 2026-11-08, "como
     // lyft"): "Llegó temprano", the minutes left to the pickup time and the
     // pickup time itself — it said "Tu espera empieza a las 5:30", which
@@ -956,144 +1067,113 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
         earlyUntil != null &&
         DateTime.now().isBefore(earlyUntil)) {
       final s = S.of(context);
-      final minsLeft =
-          (earlyUntil.difference(DateTime.now()).inSeconds / 60).ceil();
-      return Column(
+      final secsLeft = earlyUntil.difference(DateTime.now()).inSeconds;
+      final minsLeft = (secsLeft / 60).ceil();
+      final span = _earlySpanSec > 0 ? _earlySpanSec : secsLeft;
+      return statusRow(
         key: const ValueKey('rider-arrived-early'),
-        crossAxisAlignment: CrossAxisAlignment.center,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
+        label: clockLabel(s.driverArrivedEarly.toUpperCase()),
+        title: Text(
+          s.riderPickupIsAt(_format12h(earlyUntil)),
+          key: const ValueKey('rider-wait-starts-at'),
+          style: titleStyle,
+        ),
+        sub: Text(s.riderNoChargeBefore, style: subStyle),
+        // The minutes and "min" together in the middle (owner 2026-12-11).
+        ringWidget: ring(
+          fraction: span <= 0 ? 1 : secsLeft / span,
+          color: _gold,
+          center: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _AnimatedClockIcon(listenable: _particleCtrl, size: 11),
-              const SizedBox(width: 5),
-              Text(s.driverArrivedEarly.toUpperCase(), style: labelStyle),
+              Text(
+                '$minsLeft',
+                style: const TextStyle(
+                  fontFamily: 'Poppins',
+                  color: _gold,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  height: 1.0,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              Text(
+                'min',
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  color: _gold.withValues(alpha: 0.85),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  height: 1.1,
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 8),
-          ring(
-            fraction: 1,
-            color: _gold,
-            center: Text(
-              '$minsLeft min',
-              style: const TextStyle(
-                fontFamily: 'Poppins',
-                color: _gold,
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            s.riderPickupIsAt(_format12h(earlyUntil)),
-            key: const ValueKey('rider-wait-starts-at'),
-            style: TextStyle(
-              fontFamily: 'Poppins',
-              color: Colors.white.withValues(alpha: 0.9),
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            s.riderNoChargeBefore,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'Poppins',
-              color: Colors.white.withValues(alpha: 0.6),
-              fontSize: 12,
-            ),
-          ),
-        ],
+        ),
       );
     }
 
     if (isFreePhase) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _AnimatedClockIcon(listenable: _particleCtrl, size: 11),
-              const SizedBox(width: 5),
-              Text(S.of(context).freeWaitTime.toUpperCase(), style: labelStyle),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ring(
-            fraction: _freeWaitSec <= 0 ? 0 : freeRemaining / _freeWaitSec,
-            color: _gold,
-            center: Text(
-              fmt(freeRemaining),
-              style: const TextStyle(
-                fontFamily: 'Poppins',
-                color: _gold,
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-
-    // Extra fee phase — count UP inside a full red ring, accrued $ below.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.warning_rounded, color: _red, size: 12),
-            const SizedBox(width: 5),
-            Text(
-              S.of(context).extraWaitFeeActive,
-              style: TextStyle(
-                fontFamily: 'Poppins',
-                color: Colors.white.withValues(alpha: 0.70),
-                fontSize: 9.5,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.6,
-              ),
-            ),
-          ],
+      return statusRow(
+        label: clockLabel(S.of(context).freeWaitTime.toUpperCase()),
+        title: Text(S.of(context).trackDriverWaiting, style: titleStyle),
+        sub: Text(
+          S.of(context).riderWaitAfterFree(_waitFeePerMin.toStringAsFixed(2)),
+          style: subStyle,
         ),
-        const SizedBox(height: 8),
-        ring(
-          fraction: 1,
-          color: _red,
+        ringWidget: ring(
+          fraction: _freeWaitSec <= 0 ? 0 : freeRemaining / _freeWaitSec,
+          color: _gold,
           center: Text(
-            '+${fmt(extraSec)}',
+            fmt(freeRemaining),
             style: const TextStyle(
               fontFamily: 'Poppins',
-              color: _red,
-              fontSize: 20,
+              color: _gold,
+              fontSize: 17,
               fontWeight: FontWeight.w800,
               letterSpacing: -0.3,
               fontFeatures: [FontFeature.tabularFigures()],
             ),
           ),
         ),
-        const SizedBox(height: 6),
-        Text(
-          '+\$${extraFee.toStringAsFixed(2)}',
+      );
+    }
+
+    // Extra fee phase — count UP inside a full red ring, accrued $ as the
+    // title.
+    return statusRow(
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.warning_rounded, color: _red, size: 12),
+          const SizedBox(width: 5),
+          Text(S.of(context).extraWaitFeeActive.toUpperCase(),
+              style: labelStyle),
+        ],
+      ),
+      title: Text(
+        '+\$${extraFee.toStringAsFixed(2)}',
+        style: titleStyle.copyWith(color: _red),
+      ),
+      sub: Text(
+        S.of(context).riderExtraWaitRate(_waitFeePerMin.toStringAsFixed(2)),
+        style: subStyle,
+      ),
+      ringWidget: ring(
+        fraction: 1,
+        color: _red,
+        center: Text(
+          '+${fmt(extraSec)}',
           style: const TextStyle(
             fontFamily: 'Poppins',
             color: _red,
-            fontSize: 16,
+            fontSize: 15,
             fontWeight: FontWeight.w800,
+            letterSpacing: -0.3,
+            fontFeatures: [FontFeature.tabularFigures()],
           ),
         ),
-      ],
+      ),
     );
   }
 
@@ -1646,6 +1726,17 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     unawaited(_fitMiniMap());
   }
 
+  /// The clear window on the map: under the chip, above the card (option
+  /// B — the map fills the page).
+  mapbox.MbxEdgeInsets _mapInsets() {
+    final media = MediaQuery.maybeOf(context);
+    final top = (media?.padding.top ?? 0) + 96;
+    final card = _cardKey.currentContext?.findRenderObject() as RenderBox?;
+    final cardH = (card != null && card.hasSize) ? card.size.height : 420.0;
+    return mapbox.MbxEdgeInsets(
+        top: top, left: 48, bottom: cardH + 36, right: 48);
+  }
+
   /// Frame rider + driver (or whichever exists) on the strip. The first fit
   /// is instant — easing from the default camera would sweep the globe.
   Future<void> _fitMiniMap({bool instant = false}) async {
@@ -1666,6 +1757,8 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
           zoom: 16.5,
           pitch: 0,
           bearing: 0,
+          // One point: keep it in the clear window, not under the card.
+          padding: _mapInsets(),
         );
         if (instant) {
           await ctrl.setCamera(cam);
@@ -1694,7 +1787,7 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
           mapbox.Point(coordinates: mapbox.Position(maxLng, maxLat)),
         ],
         mapbox.CameraOptions(bearing: 0, pitch: 0),
-        mapbox.MbxEdgeInsets(top: 34, left: 34, bottom: 34, right: 34),
+        _mapInsets(),
         null,
         null,
       );
@@ -1893,57 +1986,20 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     );
   }
 
-  /// Gold radial glow whose centre drifts toward where the compass arrow
-  /// points; gold→green in FOUND. Mutates the glow state per frame off the
-  /// shared 12 s clock, exactly like the mockup's paint() loop.
-  Widget _buildHeroGlow(bool isFound) {
-    return AnimatedBuilder(
-      animation: _particleCtrl,
-      builder: (context, _) {
-        final now = _glowWatch.elapsedMilliseconds;
-        final dt = (now - _glowLastMs).clamp(0, 100).toDouble();
-        _glowLastMs = now;
-        if (isFound) {
-          // Green fade in ~0.9 s; the glow eases back to centre — the check
-          // points nowhere.
-          _foundT = math.min(1.0, _foundT + dt / 900);
-          final k = (1 - math.pow(0.01, dt / 1000)).toDouble();
-          _glowX += (0 - _glowX) * k;
-          _glowY += (0 - _glowY) * k;
-        } else {
-          // Chase the arrow's screen direction (bearing − heading; north
-          // is up): x = sin, y = −cos.
-          final rad = (_bearingToDriver - _heading) * math.pi / 180.0;
-          final k = (1 - math.pow(0.003, dt / 1000)).toDouble();
-          _glowX += (math.sin(rad) * 14 - _glowX) * k;
-          _glowY += (-math.cos(rad) * 10 - _glowY) * k;
-        }
-        return CustomPaint(
-          painter: _HeroGlowPainter(
-            cxPct: _glowX,
-            cyPct: _glowY,
-            foundT: _foundT,
-          ),
-        );
-      },
-    );
-  }
-
   /// Green full-screen beat shown when the driver starts the trip, right
   /// before the page fades out into the active ride.
   Widget _buildDepartOverlay() {
-    // The background blurs, not just dims (user spec 2026-09-12): the rider
-    // reads "we're leaving" without the page behind staying legible noise.
-    return BackdropFilter(
-      filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-      child: Container(
-      color: _bg.withValues(alpha: 0.45),
+    // The blur and the dark veil are drawn by build (they grow with the
+    // beat, outside any Opacity — a blur under one never sees the map):
+    // this is only the green check and the words.
+    return Center(
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Container(
-            width: 76,
-            height: 76,
+            width: 96,
+            height: 96,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: _green,
@@ -1955,7 +2011,7 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
                 ),
               ],
             ),
-            child: const Icon(Icons.check_rounded, color: _bg, size: 38),
+            child: const Icon(Icons.check_rounded, color: _bg, size: 48),
           ),
           const SizedBox(height: 14),
           Padding(
@@ -1973,7 +2029,6 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
             ),
           ),
         ],
-      ),
       ),
     );
   }
@@ -2020,9 +2075,22 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   }
 
   void _onExternalStart() {
-    if (!mounted || _driverDetected) return;
-    HapticService.heavyImpact();
-    setState(() => _driverDetected = true);
+    if (!mounted) return;
+    if (!_driverDetected) {
+      HapticService.heavyImpact();
+      setState(() => _driverDetected = true);
+    }
+    // The driver pressed Start (the trip page saw in_trip): the green beat
+    // — blur, check, words — then the page closes, the same whichever
+    // signal came first (owner 2026-12-11).
+    unawaited(_onDriverStartedTrip());
+  }
+
+  /// The plate's state from the rider's own trip read, for its own plate
+  /// design (owner 2026-12-11).
+  void _takePlateState(Map<String, dynamic> t) {
+    final st = (t['vehicle_plate_state'] ?? '').toString();
+    if (st.isNotEmpty && st != _plateState) setState(() => _plateState = st);
   }
 
   /// The poll payload carries no `scheduled_at`: ask the trip once.
@@ -2032,12 +2100,14 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     try {
       final t = await ApiService.getTrip(id);
       if (!mounted) return;
+      _takePlateState(t);
       final at = parseServerTime(t['scheduled_at']);
       if (at == null || !at.isAfter(DateTime.now())) return;
       // The seconds that ticked before the answer came were not wait.
       setState(() {
         _waitStartsAt = at;
         _waitElapsedSec = 0;
+        _earlySpanSec = at.difference(DateTime.now()).inSeconds;
       });
     } catch (e) {
       debugPrint('[RiderConfirmPickup] reservation time failed: $e');
@@ -2056,6 +2126,7 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     try {
       final t = await ApiService.getTrip(id);
       if (!mounted) return;
+      _takePlateState(t);
       final pin = (t['pickup_pin'] ?? '').toString().trim();
       if (pin.isNotEmpty && _pickupPin == null) {
         setState(() => _pickupPin = pin);
@@ -2105,8 +2176,8 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 52,
-            height: 52,
+            width: 58,
+            height: 58,
             decoration: filled
                 ? BoxDecoration(
                     shape: BoxShape.circle,
@@ -2119,18 +2190,17 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
                       ),
                     ],
                   )
-                : neuBox(radius: 26),
-            child: Icon(icon, color: filled ? _bg : Colors.white, size: 21),
+                : neuBox(radius: 29),
+            child: Icon(icon, color: filled ? _bg : Colors.white, size: 23),
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 7),
           Text(
             label,
             style: TextStyle(
               fontFamily: 'Poppins',
-              color: Colors.white.withValues(alpha: 0.55),
-              fontSize: 9.5,
+              color: Colors.white.withValues(alpha: 0.75),
+              fontSize: 12.5,
               fontWeight: FontWeight.w600,
-              letterSpacing: 0.4,
             ),
           ),
         ],
@@ -2208,81 +2278,94 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     );
   }
 
-  /// The Find-My particle ring with the compass needle at its centre.
-  ///
-  /// Not a button: nothing in here responds to touch. FOUND swaps the
-  /// needle for a green check and the dust ring fades white→green.
-  ///
-  /// Drawn at a rigid 320 and scaled by the caller — the painter derives
-  /// every radius from `size`, so the dust, the crescent and the needle
-  /// all follow.
-  Widget _buildParticleRing(bool isFound) {
-    return SizedBox(
-      width: 320,
-      height: 320,
-      child: TweenAnimationBuilder<Color?>(
-        tween: ColorTween(end: isFound ? _green : Colors.white),
-        duration: const Duration(milliseconds: 900),
-        child: Center(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 300),
-            switchInCurve: Curves.easeOutBack,
-            child: isFound
-                ? const Icon(
-                    key: ValueKey('c_check'),
-                    // Filled, and arrow-sized (user spec 2026-09-17): the
-                    // outline read as "diminuto" — a green disc with the
-                    // cut-out check is visible across the car (240 → 264,
-                    // same weight as the 296 arrow).
-                    Icons.check_circle_rounded,
-                    color: _green,
-                    size: 264,
-                  )
-                : AnimatedRotation(
-                    key: const ValueKey('c_arrow'),
-                    // Compass needle: bearing to the driver minus device
-                    // heading, short-arc sweep — silky. User spec
-                    // 2026-09-17: bigger again (280 → 296) — it must read
-                    // instantly at arm's length.
-                    turns: (_bearingToDriver - _heading) / 360.0,
-                    duration: const Duration(milliseconds: 250),
-                    curve: Curves.easeOutCubic,
-                    child: const Icon(
-                      Icons.arrow_upward_rounded,
-                      color: Colors.white,
-                      size: 296,
-                    ),
-                  ),
+  /// The card (owner 2026-12-11, option B): status with its ring, the
+  /// driver and the car with its plate, the pickup code, and Mensaje ·
+  /// Llamar · Soporte spread across the width.
+  Widget _buildArrivalCard(EdgeInsets pad) {
+    return Container(
+      key: _cardKey,
+      width: double.infinity,
+      padding: EdgeInsets.fromLTRB(20, 10, 20, pad.bottom + 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1B1B22),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.3),
+            blurRadius: 18,
+            offset: const Offset(0, -4),
           ),
-        ),
-        builder: (context, ringColor, child) {
-          return AnimatedBuilder(
-            animation: _particleCtrl,
-            child: child,
-            builder: (context, child) {
-              // Ease the crescent toward the arrow's live direction —
-              // shortest arc, a fraction per frame: the dust SWINGS with
-              // the needle. Screen space: 0° bearing (north) = up.
-              final target =
-                  (_bearingToDriver - _heading) * math.pi / 180.0 -
-                      math.pi / 2;
-              var d = (target - _crescentAngle) % (2 * math.pi);
-              if (d > math.pi) d -= 2 * math.pi;
-              if (d < -math.pi) d += 2 * math.pi;
-              _crescentAngle += d * 0.09;
-              return CustomPaint(
-                painter: _ParticleRingPainter(
-                  t: _particleCtrl.value,
-                  // FOUND: full even ring, no crescent — there is nowhere
-                  // to point.
-                  focus: isFound ? null : _crescentAngle,
-                  color: ringColor ?? Colors.white,
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          _buildWaitBlock(),
+          const SizedBox(height: 16),
+          // The driver and the car exactly like the trip sheet (owner
+          // 2026-11-03): "Nombre I.", the color square, make and model,
+          // the car, the plate.
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.035),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: _buildDriverCarRow(),
+          ),
+          if (_pickupPin != null) ...[
+            const SizedBox(height: 16),
+            _buildPinRow(),
+          ],
+          const SizedBox(height: 18),
+          // Spread across the width (owner 2026-12-11: "distribúyelos bien,
+          // no que estén juntos").
+          Row(
+            children: [
+              Expanded(
+                child: Center(
+                  child: _roundAction(
+                    icon: Icons.chat_bubble_rounded,
+                    // The trip page's word (owner 2026-12-11).
+                    label: S.of(context).trackMessage,
+                    onTap: _openChat,
+                  ),
                 ),
-                child: child,
-              );
-            },
-          );
-        },
+              ),
+              Expanded(
+                child: Center(
+                  child: _roundAction(
+                    icon: Icons.call_rounded,
+                    label: S.of(context).callAction,
+                    onTap: _callDriver,
+                    filled: true,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Center(
+                  child: _roundAction(
+                    icon: Icons.support_agent_rounded,
+                    label: S.of(context).supportAction,
+                    onTap: _openSupport,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -2291,14 +2374,12 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   Widget build(BuildContext context) {
     final pad = MediaQuery.of(context).padding;
     final isFound = _driverDetected || _driverStarted;
-    // Compact tier (user report 2026-09-23, iPhone 16/16 Pro): the fixed
-    // rows + the 280 strip leave ~50 pt of slack there, and the old 50/50
-    // flex split handed half of it to the Spacer — the hero ring collapsed
-    // to a dot. Below 900 pt the strip shrinks (280 → 176) and the gaps
-    // tighten; the ring now wins the slack 4:1 over the Spacer on EVERY
-    // screen (that was always the intent — "the Spacer hands its room to
-    // the hero").
-    final compact = MediaQuery.of(context).size.height < 900;
+    // Option B (owner 2026-12-11, "B · mapa arriba, como Lyft"): the live
+    // map fills the page with the car and the rider's own dot; the arrow
+    // and the distance float over it; one card covers the bottom. The old
+    // hero ring was the only piece that shrank — on a normal iPhone, with
+    // the early block, the code and the strip, the arrow ended up tiny.
+    final pageHeight = MediaQuery.sizeOf(context).height;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
@@ -2311,139 +2392,84 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
           body: SizedBox.expand(
             child: Stack(
               children: [
-                // ── Flat neumorphic base ──
                 const Positioned.fill(
                   child: ColoredBox(color: _bg),
                 ),
 
-                // ── Gold/green hero glow, chasing the arrow ──
-                Positioned.fill(child: _buildHeroGlow(isFound)),
+                // ── The live map, the whole page ──
+                Positioned.fill(child: _buildMiniMap(height: pageHeight)),
 
-                // ── Main content ──
-                Positioned.fill(
-                  child: SafeArea(
-                    // The bottom inset rides on this Padding, inside the
-                    // background color (never a SafeArea floating outside a
-                    // colored container — that leaves a transparent strip).
-                    child: Padding(
-                      padding: EdgeInsets.only(bottom: pad.bottom + 2),
-                      child: Column(
-                        children: [
-                          const SizedBox(height: 6),
-                          Padding(
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 18),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [_buildStatePill(isFound)],
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-
-                          // Ring + distance, the flexible block: the ring is
-                          // the only piece that gives on short screens. It is
-                          // drawn at 320 and scaled down to ~300 by the
-                          // FittedBox. flex 4: it must win the slack over the
-                          // Spacer 4:1 — at 1:1 the hero starved (the 2026-09-23
-                          // tiny-arrow/check report).
-                          Flexible(
-                            flex: 4,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                        maxWidth: 300, maxHeight: 300),
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: _buildParticleRing(isFound),
-                                    ),
-                                  ),
-                                ),
-                                _buildDistanceLine(),
-                              ],
-                            ),
-                          ),
-                          SizedBox(height: compact ? 8 : 12),
-
-                          _buildDivider(),
-                          SizedBox(height: compact ? 10 : 14),
-
-                          // The driver and the car exactly like the trip sheet
-                          // (owner 2026-11-03): "Nombre I.", the color square,
-                          // make and model, the car, the plate.
-                          Padding(
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 24),
-                            child: _buildDriverCarRow(),
-                          ),
-                          SizedBox(height: compact ? 10 : 16),
-                          Padding(
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 24),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [_buildWaitBlock()],
-                            ),
-                          ),
-                          if (_pickupPin != null) ...[
-                            SizedBox(height: compact ? 10 : 14),
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 24),
-                              child: _buildPinRow(),
-                            ),
+                // A soft shade under the status bar so the chip reads.
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: pad.top + 96,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.black.withValues(alpha: 0.45),
+                            Colors.transparent,
                           ],
-                          // Slim gap (was 42): the FOUND hero ring needs the
-                          // vertical room — the check must read BIG.
-                          SizedBox(height: compact ? 10 : 16),
-
-                          // The strip rides the bottom, just above the action
-                          // row (user spec 2026-09-17: "colócalo más abajo") —
-                          // the Spacer above it hands its room to the hero.
-                          const Spacer(),
-                          _buildMiniMap(height: compact ? 176 : 280),
-                          const SizedBox(height: 10),
-
-                          // Chat / Call / Support
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              _roundAction(
-                                icon: Icons.chat_bubble_rounded,
-                                label: S.of(context).chat,
-                                onTap: _openChat,
-                              ),
-                              const SizedBox(width: 28),
-                              _roundAction(
-                                icon: Icons.call_rounded,
-                                label: S.of(context).callAction,
-                                onTap: _callDriver,
-                                filled: true,
-                              ),
-                              const SizedBox(width: 28),
-                              _roundAction(
-                                icon: Icons.support_agent_rounded,
-                                label: S.of(context).supportAction,
-                                onTap: _openSupport,
-                              ),
-                            ],
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
                 ),
 
-                // ── Driver-started green confirmation beat ──
+                // ── The arrow and the distance ──
+                Positioned(
+                  top: pad.top + 10,
+                  left: 16,
+                  right: 16,
+                  child: Center(child: _buildFindChip(isFound)),
+                ),
+
+                // ── The card ──
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: SlideTransition(
+                    position: _cardSlide,
+                    child: _buildArrivalCard(pad),
+                  ),
+                ),
+
+                // ── Driver-started green beat: the whole page blurs and
+                // darkens, then the check rises (owner 2026-12-11: "no se
+                // nubla cuando sale el check verde"). The blur grows with
+                // its own tween — never under an Opacity, which would hide
+                // the map from it.
                 Positioned.fill(
                   child: IgnorePointer(
                     ignoring: !_driverStarted,
-                    child: AnimatedOpacity(
-                      opacity: _driverStarted ? 1.0 : 0.0,
-                      duration: const Duration(milliseconds: 500),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(end: _driverStarted ? 1.0 : 0.0),
+                      duration: const Duration(milliseconds: 450),
+                      curve: Curves.easeOut,
                       child: _buildDepartOverlay(),
+                      builder: (context, t, child) {
+                        if (t <= 0.001) return const SizedBox.shrink();
+                        return BackdropFilter(
+                          filter: ui.ImageFilter.blur(
+                              sigmaX: 16 * t, sigmaY: 16 * t),
+                          child: ColoredBox(
+                            color: _bg.withValues(alpha: 0.55 * t),
+                            child: Opacity(
+                              opacity: t,
+                              child: Transform.scale(
+                                scale: 0.85 + 0.15 * t,
+                                child: child,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -2455,153 +2481,7 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
       ),
     );
   }
-}
 
-/// The Find-My particle ring: ~640 dots scattered in a gaussian band
-/// around a circle, each drifting slowly along it and twinkling — silky
-/// because everything derives from one slow 12 s clock, nothing jumps.
-class _ParticleRingPainter extends CustomPainter {
-  const _ParticleRingPainter({
-    required this.t,
-    required this.color,
-    this.focus,
-  });
-
-  /// 0..1 phase of the shared 12 s controller.
-  final double t;
-  final Color color;
-
-  /// Screen-space angle (radians) the crescent faces — the arrow's
-  /// direction. The dust concentrates in a soft lobe around it (dense and
-  /// bright toward the driver, sparse behind) and swings with it. Null
-  /// draws the full even ring (FOUND state).
-  final double? focus;
-
-  static const int _count = 640;
-
-  // Deterministic per-particle pseudo-randoms — stable across frames.
-  double _h(int i, double salt) =>
-      (math.sin(i * 12.9898 + salt * 78.233) * 43758.5453).abs() % 1.0;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = Offset(size.width / 2, size.height / 2);
-    // Ring at 44% of the canvas (was 36% — read too small on phone
-    // screens); the band narrows to keep the outer edge inside 320/2.
-    final baseR = size.width * 0.44;
-    final paintDot = Paint();
-    final phase = t * 2 * math.pi;
-
-    for (var i = 0; i < _count; i++) {
-      final h1 = _h(i, 1), h2 = _h(i, 2), h3 = _h(i, 3), h4 = _h(i, 4);
-      // Angle: NO net rotation — full orbits read as "the ring is
-      // spinning". Each particle only SWAYS around its home spot, 3°–8°
-      // at its own slow tempo (a full sway takes 6–12 s), so neighbours
-      // slide gently past one another while the ring itself stays put.
-      // Every frequency is an integer multiple of the 12 s cycle: the
-      // wrap is seamless.
-      final s1 = 2 + (h4 * 2).floor(); // 2..3 sways per cycle (4–6 s each)
-      final sway = 0.07 + 0.09 * h1; // 4°..9° of local swing
-      final ang = h1 * 2 * math.pi +
-          math.sin(phase * s1 + h4 * 6.283) * sway;
-      // Radius: gaussian-ish band plus a moderate two-frequency weave —
-      // particles thread in and out between each other, milling about
-      // rather than holding formation.
-      final band = ((h2 + h3) - 1.0) * 13.0;
-      final w1 = 2 + (h2 * 2).floor(); // 2..3 cycles per loop
-      final w2 = 3 + (h3 * 3).floor(); // 3..5 cycles per loop
-      final weave = math.sin(phase * w1 + h2 * 6.283) * 3.5 +
-          math.sin(phase * w2 + h4 * 6.283) * 2.5;
-      final r = baseR + band + weave;
-      // Twinkle: moderate opacity swell, never fully off.
-      final twf = 2 + (h3 * 3).floor(); // 2..4
-      final tw = 0.18 + 0.65 *
-          (0.5 + 0.5 * math.sin(phase * twf + h4 * 6.283));
-      var sizePx = 0.7 + 1.9 * h3 * h3;
-      var alpha = tw * (0.35 + 0.65 * h2);
-      // Crescent: a smooth cosine lobe centered on the arrow's direction.
-      // Dots near it keep full presence; the far side fades to a faint
-      // trace (never fully off — the ring still reads as a ring).
-      final f = focus;
-      if (f != null) {
-        final lobe = 0.5 + 0.5 * math.cos(ang - f);
-        final w = lobe * lobe; // sharpen: dense front, sparse back
-        alpha *= 0.08 + 0.92 * w;
-        sizePx *= 0.6 + 0.5 * w;
-      }
-      paintDot.color = color.withValues(alpha: alpha.clamp(0.0, 1.0));
-      canvas.drawCircle(
-        c + Offset(math.cos(ang) * r, math.sin(ang) * r),
-        sizePx,
-        paintDot,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ParticleRingPainter old) =>
-      old.t != t || old.color != color || old.focus != focus;
-}
-
-/// The soft pool of light behind the hero: an elliptical radial gradient
-/// (130% wide × 46% tall, like the mockup) whose centre drifts with the
-/// compass arrow and whose color lerps gold→green as [foundT] goes 0→1.
-class _HeroGlowPainter extends CustomPainter {
-  const _HeroGlowPainter({
-    required this.cxPct,
-    required this.cyPct,
-    required this.foundT,
-  });
-
-  /// Glow centre as percent offsets (mockup: the gradient sits at
-  /// 50+cx % horizontally, −4+cy % vertically).
-  final double cxPct;
-  final double cyPct;
-
-  /// 0 = gold, 1 = green (FOUND).
-  final double foundT;
-
-  static const _gold = Color(0xFFE8C547);
-  static const _green = Color(0xFF22C55E);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = Color.lerp(_gold, _green, foundT)!;
-    final center = Offset(
-      size.width * (0.5 + cxPct / 100),
-      size.height * (-4 + cyPct) / 100,
-    );
-    // The ellipse is a circular radial shader under a Y-squishing canvas
-    // transform: horizontal radius 1.30·w, vertical 0.46·h.
-    final ySquish = (0.46 * size.height) / (1.30 * size.width);
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-    canvas.scale(1.0, ySquish);
-    final paint = Paint()
-      ..shader = ui.Gradient.radial(
-        Offset.zero,
-        size.width * 1.30,
-        [
-          c.withValues(alpha: 0.52),
-          c.withValues(alpha: 0.22),
-          c.withValues(alpha: 0.06),
-          c.withValues(alpha: 0.0),
-        ],
-        const [0.0, 0.34, 0.52, 0.68],
-      );
-    canvas.drawRect(
-      Rect.fromCenter(
-          center: Offset.zero,
-          width: size.width * 2.6,
-          height: size.width * 2.6),
-      paint,
-    );
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_HeroGlowPainter old) =>
-      old.cxPct != cxPct || old.cyPct != cyPct || old.foundT != foundT;
 }
 
 /// Tiny clock with a sweeping hand — the animated icon on the wait line.

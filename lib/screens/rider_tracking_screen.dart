@@ -40,7 +40,8 @@ import '../widgets/neu_style.dart';
 import '../widgets/glass_style.dart';
 import '../widgets/tracking/rider_trip_sheet.dart';
 import '../widgets/tracking/vehicle_identity.dart';
-import '../widgets/reservation_card.dart' show Reservation;
+import '../widgets/reservation_card.dart'
+    show Reservation, splitBookedAddress;
 import '../widgets/ota_image.dart';
 import '../widgets/cancel_reason_sheet.dart';
 import '../utils/mapbox_safe.dart';
@@ -420,6 +421,9 @@ class _RiderTrackingScreenState extends State<RiderTrackingScreen>
   /// 2026-11-08, "como lyft"): the guide says "Recogida a las 5:30 AM"
   /// so a rider whose driver set off an hour early does not rush out.
   DateTime? _reservationAt;
+
+  /// The plate's state from the rider's own trip read ('' until it lands).
+  String _plateState = '';
   StreamSubscription<int>? _chatUnreadSub;
   // "Seguir": what is left of the leg, rebuilt a few times a second rather
   // than every frame.

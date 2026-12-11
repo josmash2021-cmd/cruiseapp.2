@@ -1643,7 +1643,10 @@ extension _RiderTrackingController on _RiderTrackingScreenState {
     // The bar re-anchors here: pickup→dropoff, with the fresh trip ETA.
     _syncRideLiveActivity();
     _tripStartedTimer?.cancel();
-    _tripStartedTimer = Timer(const Duration(seconds: 2), () {
+    // With the arrival page up, "Tu viaje ha comenzado" has to outlive its
+    // green beat (~3 s) or nobody ever reads it.
+    _tripStartedTimer = Timer(Duration(seconds: _showPickupOverlay ? 5 : 2),
+        () {
       if (mounted) _setState(() => _tripJustStarted = false);
     });
     _arrivedDotPulse.stop();
@@ -1655,7 +1658,16 @@ extension _RiderTrackingController on _RiderTrackingScreenState {
       // never a snap (user spec 2026-08-05). The 900 ms beat is what
       // makes it read as an answer instead of the screen vanishing.
       RiderConfirmPickupScreen.externalStartPulse.value++;
-      Future.delayed(const Duration(milliseconds: 900), () {
+      // The page plays its green beat (blur + check, ~2 s), fades and calls
+      // onConfirmed, which slides it away. Meanwhile the trip map mounts
+      // underneath, hidden by the page, so it is already drawn when the
+      // page goes (owner 2026-12-11: "abre la otra animada smooth") — it
+      // used to remount only after, a beat of empty map.
+      Future.delayed(const Duration(milliseconds: 350), () {
+        if (mounted && _showPickupOverlay) unawaited(_acquireMapSurface());
+      });
+      // Fallback only: the page normally closes itself first.
+      Future.delayed(const Duration(milliseconds: 3600), () {
         if (!mounted || !_showPickupOverlay) return;
         // Guard: only reverse if the controller is completed (overlay
         // fully shown). If it's already animating or dismissed, skip to

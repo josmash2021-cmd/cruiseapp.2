@@ -6271,7 +6271,16 @@ class S {
       _es ? 'Tu viaje\nconfirmado' : 'Your trip\nconfirmed';
 
   // ── Find-My pickup redesign (2026-09-12) ──
-  String get toYourDriver => _es ? 'a tu driver' : 'to your driver';
+  String get toYourDriver => _es ? 'hasta tu conductor' : 'to your driver';
+  /// The arrival page's chip before both fixes exist (owner 2026-12-11).
+  String get locatingYou =>
+      _es ? 'Buscando tu ubicación…' : 'Finding your location…';
+  String riderWaitAfterFree(String fee) => _es
+      ? 'Después se cobran \$$fee por minuto.'
+      : 'After that, \$$fee per minute.';
+  String riderExtraWaitRate(String fee) => _es
+      ? 'Se cobran \$$fee por cada minuto extra.'
+      : '\$$fee for each extra minute.';
   String get pickupCodeTitle => _es ? 'CÓDIGO DE RECOGIDA' : 'PICKUP CODE';
   String get pickupCodeTellDriver =>
       _es ? 'Díselo a tu conductor' : 'Tell it to your driver';
@@ -6279,8 +6288,8 @@ class S {
   String get pickupCodeShort => _es ? 'Código' : 'Code';
   String get supportAction => _es ? 'Soporte' : 'Support';
   String get driverConfirmedStarting => _es
-      ? 'Driver confirmó · Iniciando tu viaje…'
-      : 'Driver confirmed · Starting your ride…';
+      ? 'Tu conductor confirmó · Empezando tu viaje…'
+      : 'Your driver confirmed · Starting your ride…';
 
   // Driver side: the PIN card that unlocks Start Ride (2026-09-12).
   String get pickupCodeAskRider =>
@@ -6575,6 +6584,12 @@ class S {
       : 'Meet your driver at the pickup spot';
   String get trackDriverWaiting =>
       _es ? 'Tu conductor te está esperando' : 'Your driver is waiting for you';
+  /// "Te recoge en Crunch Fitness" — the sheet's status line, short enough
+  /// for the pickup code beside it (owner 2026-12-11).
+  String trackPicksUpAt(String place) =>
+      _es ? 'Te recoge en $place' : 'Picks you up at $place';
+  String trackWaitsAt(String place) =>
+      _es ? 'Te espera en $place' : 'Waiting at $place';
   String get trackOnTheWay =>
       _es ? 'Vas camino a tu destino' : 'On your way to your destination';
   String get trackYourTrip => _es ? 'Tu viaje' : 'Your trip';

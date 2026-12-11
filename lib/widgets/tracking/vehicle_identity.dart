@@ -2,6 +2,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../license_plate.dart';
+
 import '../ota_image.dart';
 
 /// The car the rider is looking for, the same everywhere it shows — the trip
@@ -232,12 +234,19 @@ class VehicleIdentityColumn extends StatelessWidget {
     this.maxWidth = 165,
     this.renderWidth = 92,
     this.renderHeight = 34,
+    this.plateState = '',
+    this.plateLabel = 'PLACA',
   });
 
   final String colorWord;
   final String name;
   final String plate;
   final String asset;
+
+  /// The plate's state ("FL", "AL"…): its own plate design (owner
+  /// 2026-12-11), else the plain plate with [plateLabel] on top.
+  final String plateState;
+  final String plateLabel;
   final double minWidth;
   final double maxWidth;
   final double renderWidth;
@@ -292,27 +301,15 @@ class VehicleIdentityColumn extends StatelessWidget {
             ),
           const SizedBox(height: 3),
           VehicleRender(asset: asset, width: renderWidth, height: renderHeight),
-          const SizedBox(height: 3),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                plate.trim().isNotEmpty ? plate.toUpperCase() : '---',
-                maxLines: 1,
-                softWrap: false,
-                style: const TextStyle(
-                  color: Colors.black,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.0,
-                ),
-              ),
-            ),
+          const SizedBox(height: 4),
+          // A plate drawn as a plate — Florida's and Alabama's own looks
+          // (owner 2026-12-11), the same as the reservation page.
+          LicensePlate(
+            key: const ValueKey('vehicle-plate'),
+            plate: plate.trim().isNotEmpty ? plate : '---',
+            state: plateState,
+            label: plateLabel,
+            width: renderWidth,
           ),
         ],
       ),

@@ -147,32 +147,25 @@ void main() {
   });
 
   group('FOUND state is green end to end', () {
-    test('state pill uses the found key and green', () {
-      final body = bodyOf('Widget _buildStatePill(bool isFound) {');
+    test('the chip says FOUND in green (option B, 2026-12-11)', () {
+      final body = bodyOf('Widget _buildFindChip(bool isFound) {');
       expect(body.contains('S.of(context).found'), isTrue);
       expect(body.contains('_green'), isTrue);
     });
-    test('ring and glow transition gold→green', () {
-      expect(src.contains('ColorTween(end: isFound ? _green : Colors.white)'),
-          isTrue,
-          reason: 'the particle ring fades white→green in FOUND');
-      expect(src.contains('_HeroGlowPainter('), isTrue,
-          reason: 'the hero glow chases the arrow and goes green in FOUND');
+    test('the needle disc goes gold → green with a check', () {
+      final body = bodyOf('Widget _buildFindChip(bool isFound) {');
+      expect(body.contains('color: isFound ? _green : _gold,'), isTrue);
+      expect(body.contains("key: ValueKey('chip-check'),"), isTrue);
     });
 
-    test(
-        'the FOUND check is a big FILLED disc, not a tiny outline '
-        '(user spec 2026-09-17)', () {
-      expect(src.contains('Icons.check_circle_rounded'), isTrue);
-      expect(src.contains('size: 264'), isTrue,
-          reason: 'the check must be visible across the car — same weight '
-              'as the 296 arrow');
-      expect(src.contains('Icons.check_circle_outline_rounded'), isFalse);
+    test('the distance follows the live fixes (300 ms, never 600)', () {
       final dist = bodyOf('Widget _buildDistanceLine()');
       expect(
           dist.contains('duration: const Duration(milliseconds: 300)'), isTrue,
           reason: 'the ft readout trails reality at 600 ms — 300 keeps it '
               'on the live phone fixes');
+      expect(dist.contains('s0.locatingYou'), isTrue,
+          reason: 'no fix yet says so — never "0 m"');
     });
 
     test('boot camera events cannot park the strip on the (0,0) ocean', () {
@@ -352,33 +345,28 @@ void main() {
     });
   });
 
-  group('bigger hero ring and needle', () {
-    test('the ring constraint is 300', () {
-      expect(src.contains('maxWidth: 300, maxHeight: 300'), isTrue);
+  group('option B: the map on top, the needle over it, one card (2026-12-11)',
+      () {
+    test('the live map fills the page; the card covers its bottom', () {
+      expect(src.contains('Positioned.fill(child: _buildMiniMap(height: pageHeight)),'),
+          isTrue);
+      expect(src.contains('child: _buildArrivalCard(pad),'), isTrue);
+      expect(src.contains('_buildParticleRing'), isFalse,
+          reason: 'the hero ring was the only piece that shrank — the '
+              'arrow came out tiny on a normal iPhone');
     });
-
-    test('the ring geometry uses 44% of the canvas', () {
-      expect(src.contains('size.width * 0.44'), isTrue);
+    test('the needle turns at once (120 ms), the short way round', () {
+      final body = bodyOf('Widget _buildFindChip(bool isFound) {');
+      expect(body.contains('duration: const Duration(milliseconds: 120)'),
+          isTrue, reason: 'owner: "no quiero delay en el movimiento"');
+      expect(body.contains('_needleTurns = turns;'), isTrue,
+          reason: '359° → 1° turns 2°, never a full spin back');
     });
-
-    test('the needle is much bigger (user spec 2026-09-17)', () {
-      expect(src.contains('size: 296'), isTrue,
-          reason: 'the arrow grew 220 → 260 → 280 → 296');
-    });
-
-    test('the strip is preloaded before the rider lands (initialDriverPos)',
-        () {
-      expect(src.contains('this.initialDriverPos'), isTrue);
-      expect(src.contains('_driverMotion.snapTo(d0.latitude, d0.longitude)'),
-          isTrue,
-          reason: 'the boot camera centers on the real driver spot from '
-              'frame one — never the (0,0) ocean');
-      expect(src.contains('Geolocator.getLastKnownPosition()'), isTrue,
-          reason: 'the rider dot seeds from the OS last-known fix — free '
-              'and instant');
-      final tracking =
-          File('lib/screens/rider_tracking_screen.dart').readAsStringSync();
-      expect(tracking.contains('initialDriverPos: _driverPos'), isTrue);
+    test('the map frames the car and the rider above the card', () {
+      final body = bodyOf('mapbox.MbxEdgeInsets _mapInsets() {');
+      expect(body.contains('bottom: cardH + 36'), isTrue);
+      expect(src.contains('padding: _mapInsets(),'), isTrue,
+          reason: 'one point alone stays in the clear window too');
     });
   });
 
@@ -481,33 +469,42 @@ void main() {
               '2026-09-19, "el mini mapa se queda azul")');
     });
 
-    test('the strip grew 200 → 280 (default), shrinks only on compact screens',
+    test('the map takes its height from the caller (the page, option B)',
         () {
       final body =
           bodyOf('Widget _buildMiniMap({double height = 280}) {', maxLen: 6000);
-      expect(body.contains('height: height'), isTrue,
-          reason: 'user spec 2026-09-19: mini mapa mas grande — the default '
-              'stays 280, the height just became a parameter');
-      expect(src.contains('_buildMiniMap(height: compact ? 176 : 280)'), isTrue,
-          reason: 'compact tier (iPhone 16/16 Pro, 2026-09-23): the 280 '
-              'strip + fixed rows left ~50 pt of slack and the hero ring '
-              'collapsed to a dot — the strip yields 104 pt there');
+      expect(body.contains('height: height'), isTrue);
     });
 
-    test('hero ring wins the slack 4:1 over the Spacer (2026-09-23)', () {
+    test('Mensaje · Llamar · Soporte spread across the width (2026-12-11)',
+        () {
+      final body = bodyOf('Widget _buildArrivalCard(EdgeInsets pad) {',
+          maxLen: 6000);
+      expect('Expanded('.allMatches(body).length, greaterThanOrEqualTo(3),
+          reason: 'owner: "distribúyelos bien, no que estén juntos"');
+    });
+    test('the driver starting always plays the beat; the trip map waits '
+        'under it (2026-12-11)', () {
+      final body = bodyOf('void _onExternalStart() {');
+      expect(body.contains('unawaited(_onDriverStartedTrip());'), isTrue,
+          reason: 'the trip page saw in_trip first: same blur + check');
+      final ctrl = File('lib/controllers/rider_tracking_controller.dart')
+          .readAsStringSync();
       expect(
-          src.contains(
-              'final compact = MediaQuery.of(context).size.height < 900'),
+          ctrl.contains('if (mounted && _showPickupOverlay) '
+              'unawaited(_acquireMapSurface());'),
           isTrue,
-          reason: 'the compact tier must trigger on the small iPhones '
-              '(852/874 pt) but stay off on Plus/Max');
-      final ring = src.indexOf('flex: 4');
-      expect(ring, isNonNegative,
-          reason: 'at flex 1:1 the Spacer stole half the slack — the arrow/'
-              'check rendered tiny on iPhone 16/16 Pro');
-      expect(src.indexOf('const Spacer()'), greaterThan(ring),
-          reason: 'the Spacer (flex 1) comes after the ring block — the '
-              'ring takes 80% of the free room');
+          reason: 'the trip map mounts under the page during the beat, so '
+              'it is drawn when the page goes — not a beat of empty map');
+    });
+    test('the green beat blurs the whole page, outside any Opacity', () {
+      final from = src.indexOf('Widget _buildDepartOverlay() {');
+      final overlay =
+          src.substring(from, src.indexOf('/// Best-effort tier inference', from));
+      expect(overlay.contains('BackdropFilter'), isFalse,
+          reason: 'the blur lives in build, grown by its own tween');
+      expect(src.contains('sigmaX: 16 * t, sigmaY: 16 * t'), isTrue,
+          reason: 'owner: "no se nubla cuando sale el check verde"');
     });
 
     test('Ft close by, miles when far (km in Spanish)', () {

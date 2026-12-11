@@ -96,24 +96,24 @@ extension _RiderTrackingPhaseIndicator on _RiderTrackingScreenState {
         children: [
           content,
           const SizedBox(height: 10),
-          Container(
+          // Just the words and a small clock, no box (owner 2026-12-11:
+          // "quítale ese fondo amarillo").
+          Row(
             key: const ValueKey('guide-reservation-pickup'),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: const Color(0xFFE8C547).withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                  color: const Color(0xFFE8C547).withValues(alpha: 0.45)),
-            ),
-            child: Text(
-              S.of(context).pickupAtClock(
-                  TimeOfDay.fromDateTime(resAt).format(context)),
-              style: const TextStyle(
-                color: Color(0xFFE8C547),
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.schedule_rounded,
+                  size: 15, color: Color(0xFFE8C547)),
+              const SizedBox(width: 6),
+              Text(
+                S.of(context).pickupAtClock(S.of(context).bookedClock(resAt)),
+                style: const TextStyle(
+                  color: Color(0xFFE8C547),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
+            ],
           ),
         ],
       );
@@ -144,9 +144,11 @@ extension _RiderTrackingPhaseIndicator on _RiderTrackingScreenState {
 
   /// The clock time the ETA lands on, in the phone's own format ("3:42 PM",
   /// "15:42").
-  String get _etaClockText => TimeOfDay.fromDateTime(
-          DateTime.now().add(Duration(minutes: _etaMinutes)))
-      .format(context);
+  /// "9:40 AM" — the app's own clock everywhere (TimeOfDay.format gave a
+  /// Spanish phone "9:40" / "21:40", owner 2026-12-11).
+  String get _etaClockText => S
+      .of(context)
+      .bookedClock(DateTime.now().add(Duration(minutes: _etaMinutes)));
 
   /// The two-sided guide: "<lead> / 7 min" on the left, "<clockLead> /
   /// 3:42 PM" in gold on the right. The minutes roll in place as they count

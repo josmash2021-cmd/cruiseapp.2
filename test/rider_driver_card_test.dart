@@ -41,7 +41,11 @@ void main() {
     expect(label, contains("key: const ValueKey('vehicle-color-swatch'),"));
     expect(label, contains('if (swatch == null) colorWord,'));
     expect(card, contains('maxWidth: Responsive.w(165),'));
-    expect(label, contains('fit: BoxFit.scaleDown,'));
+    // The plate is drawn as a plate (owner 2026-12-11); a long one still
+    // scales down rather than being cut.
+    expect(label, contains('LicensePlate('));
+    expect(read('lib/widgets/license_plate.dart'),
+        contains('fit: BoxFit.scaleDown,'));
     expect(card, isNot(contains('width: Responsive.w(92),\n                child: Column(')));
   });
 

@@ -156,28 +156,17 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
         renderHeight: Responsive.h(34),
       );
 
-  /// The driver's public card (owner 2026-12-11): tapping the photo opens
-  /// "Tu conductor" — rating, trips, level, compliments, About you.
-  void _openDriverProfile() {
-    final id = widget.tripId;
-    if (id == null) return;
-    Navigator.maybeOf(context)?.push(slideFromRightRoute(DriverPublicProfilePage(tripId: id)));
-  }
-
   /// Photo · "Eduardo R." · ★ 4.9 (· [sub]) · the car.
   Widget _sheetDriverRow({required double avatar, String? sub}) {
     return Row(
       children: [
-        GestureDetector(
-          onTap: _openDriverProfile,
-          child: VerifiedAvatar(
-            photoUrl: _driverPhotoUrl,
-            radius: avatar / 2,
-            fallbackName: widget.driverName,
-            uid: widget.driverId,
-            role: 'driver',
-            isVerified: true,
-          ),
+        VerifiedAvatar(
+          photoUrl: _driverPhotoUrl,
+          radius: avatar / 2,
+          fallbackName: widget.driverName,
+          uid: widget.driverId,
+          role: 'driver',
+          isVerified: true,
         ),
         const SizedBox(width: 12),
         Expanded(

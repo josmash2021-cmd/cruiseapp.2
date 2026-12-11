@@ -2399,6 +2399,7 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
               ),
           dropoffAddr: dropoffAddr,
           stopAddr: _offerStopLabel(offer),
+          note: riderNoteFrom(offer['notes']),
           dropoffAirline: airlineFromAddress(dropoffAddr),
         ),
 
@@ -2548,6 +2549,7 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
     required String dropoffAddr,
     String? stopAddr,
     String? dropoffAirline,
+    String note = '',
   }) {
     const goldAccent = Color(0xFFE8C547);
     // The markers are centred on the stops by arithmetic: half the typical
@@ -2556,6 +2558,11 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
     // so the centre can drift a point or two — invisible next to an 11-pt
     // dot, and nothing overflows.
     const halfPad = (_kOfferStopH - 11) / 2;
+    // A business's stop has a third line (its street): its marker centres
+    // on the taller block (meta 14 + name 17 + street 15 ≈ 48).
+    const namedPad = (48 - 11) / 2;
+    final topPad = mapLabelLines(pickupAddr).named ? namedPad : halfPad;
+    final bottomPad = mapLabelLines(dropoffAddr).named ? namedPad : halfPad;
     const goldRingDot = BoxDecoration(
       shape: BoxShape.circle,
       border: Border.fromBorderSide(BorderSide(color: goldAccent, width: 1.5)),
@@ -2574,7 +2581,11 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
-      child: IntrinsicHeight(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+      IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2582,7 +2593,7 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
               width: 16,
               child: Column(
                 children: [
-                  const SizedBox(height: halfPad),
+                  SizedBox(height: topPad),
                   // Pickup: double concentric gold circle — an outer ring
                   // with a solid dot inside.
                   Container(
@@ -2619,7 +2630,7 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
                     height: 11,
                     decoration: whiteRing,
                   ),
-                  const SizedBox(height: halfPad),
+                  SizedBox(height: bottomPad),
                 ],
               ),
             ),
@@ -2650,6 +2661,42 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
           ],
         ),
       ),
+          // The rider's note, so the driver knows before accepting (owner
+          // 2026-12-10): "Estoy en la puerta principal".
+          if (note.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              key: const ValueKey('offer-rider-note'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: goldAccent.withValues(alpha: 0.45)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.sticky_note_2_rounded,
+                      color: goldAccent, size: 15),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '“$note”',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -2663,6 +2710,7 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
     // stop takes what the font takes. A hard 34-pt box is what painted the
     // "BOTTOM OVERFLOWED" stripes on web fonts, whose line heights run a
     // few points taller than the Roboto this was tuned for.
+    final lines = mapLabelLines(address);
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisAlignment: MainAxisAlignment.center,
@@ -2676,16 +2724,42 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
           ),
         ),
         const SizedBox(height: 2),
-        Text(
-          address,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.4),
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
+        // A business reads its name, then its street (owner 2026-12-10,
+        // drawing https://claude.ai/artifact/JMvGjssTAPDZTEvQJ7G1Jc): one
+        // grey line cut it at "Crunch Fitness - Hallandale, 1761 E Hall…".
+        if (lines.named) ...[
+          Text(
+            lines.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
           ),
-        ),
+          if (lines.subtitle.isNotEmpty)
+            Text(
+              lines.subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.4),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+        ] else
+          Text(
+            address,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.4),
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
       ],
     );
     if (trailing == null) return text;

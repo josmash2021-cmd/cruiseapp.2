@@ -49,6 +49,8 @@ import '../../services/trip_firestore_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/map_cache_service.dart';
 import '../../utils/mapbox_safe.dart';
+import '../../utils/place_label.dart';
+import '../../utils/trip_notes.dart';
 import '../../utils/trip_stops.dart';
 import '../../utils/route_splice.dart';
 import '../../services/local_cache.dart';

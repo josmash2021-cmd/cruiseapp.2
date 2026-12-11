@@ -52,7 +52,9 @@ class _RiderWelcomeScreenState extends State<RiderWelcomeScreen> {
   /// directly (a review device cannot receive our texts). '098765432' is
   /// the Google Play account declared in the Play Console; the input mask
   /// strips a leading country-code 1, so '1098765432' arrives as 9 digits.
-  static const _reviewDigits = {'1234567890', '098765432'};
+  /// '0123456789' is the owner's test rider (free trips, see
+  /// TEST_RIDER_PHONE in backend/routers/auth.py).
+  static const _reviewDigits = {'1234567890', '098765432', '0123456789'};
 
   /// Result of the successful phone-login, captured by the customVerify
   /// closure so the success callback can route by `is_new_user`.

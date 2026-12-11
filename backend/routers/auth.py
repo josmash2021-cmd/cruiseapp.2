@@ -569,6 +569,12 @@ async def send_otp(body: SendOtpIn, request: Request, db: AsyncSession = Depends
     if channel not in ("sms", "call"):
         raise HTTPException(400, "Invalid channel — must be 'sms' or 'call'")
 
+    # Test rider: nothing to send (not a real number); phone-login takes
+    # any code for it, so an app without the digits in _reviewDigits still
+    # gets through its code screen.
+    if phone == TEST_RIDER_PHONE:
+        return {"ok": True, "method": "review"}
+
     # Use phone as key for OTP store (or email if no phone)
     otp_key = phone if phone else email
 
@@ -1014,6 +1020,15 @@ APPLE_REVIEW_PHONE = "+11234567890"
 GOOGLE_REVIEW_PHONE_DIGITS = "098765432"
 GOOGLE_REVIEW_PHONE = "+1098765432"
 
+# Owner's test rider (2026-12-10, "otra cuenta igual que la de apple
+# review"): same bypass as Apple, its id goes in TEST_MODE_RIDER_IDS so its
+# trips are free. Starts with 0 on purpose: no US area code does, so it is
+# never a real number, and the app's phone mask drops a leading 1 (Apple's
+# 1234567890 cannot be typed there). Builds without it in _reviewDigits
+# still get the code screen: send-otp sends nothing and any code works.
+TEST_RIDER_PHONE_DIGITS = "0123456789"
+TEST_RIDER_PHONE = "+10123456789"
+
 
 async def _review_phone_login(db: AsyncSession, request: Request, phone: str, first_name: str):
     """Session for a store review account — find-or-create, no OTP.
@@ -1059,6 +1074,11 @@ async def _review_phone_login(db: AsyncSession, request: Request, phone: str, fi
             await db.refresh(user)
         except Exception as e:
             logging.warning("[ReviewLogin] referral code mint failed: %s", e)
+        try:
+            from services.web_account_mirror import mirror_account
+            mirror_account(user)
+        except Exception as e:
+            logging.warning("[ReviewLogin] panel record for %s failed: %s", user.id, e)
 
     await _record_login_activity(db, request, user.id)
 
@@ -1101,6 +1121,8 @@ async def phone_login(body: PhoneLoginIn, request: Request, db: AsyncSession = D
             return await _apple_review_login(db, request)
         if digits in (GOOGLE_REVIEW_PHONE_DIGITS, "1" + GOOGLE_REVIEW_PHONE_DIGITS):
             return await _review_phone_login(db, request, GOOGLE_REVIEW_PHONE, "Google")
+        if digits == TEST_RIDER_PHONE_DIGITS:
+            return await _review_phone_login(db, request, TEST_RIDER_PHONE, "Test")
 
     if len(digits) != 10:
         raise HTTPException(400, "A valid 10-digit US phone number is required")

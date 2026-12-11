@@ -3413,8 +3413,9 @@ _WEB_REVIEW_OTP_SENTINEL = "apple_review"
 
 
 def _web_is_apple_review_phone(identifier_e164: str) -> bool:
-    from routers.auth import APPLE_REVIEW_PHONE
-    return identifier_e164 == APPLE_REVIEW_PHONE
+    # + the owner's test rider (2026-12-10, "igual que la de apple review").
+    from routers.auth import APPLE_REVIEW_PHONE, TEST_RIDER_PHONE
+    return identifier_e164 in (APPLE_REVIEW_PHONE, TEST_RIDER_PHONE)
 
 
 def _web_mask_email(addr: str) -> str:

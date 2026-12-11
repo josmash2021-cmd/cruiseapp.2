@@ -1231,9 +1231,12 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
         : Geolocator.distanceBetween(
             prev.latitude, prev.longitude, d.latitude, d.longitude);
     if (movedM > 2) {
+      // First fix: no previous one (Crashlytics 9c095e, a null crash).
       brg = bearing ??
-          Geolocator.bearingBetween(
-              prev!.latitude, prev.longitude, d.latitude, d.longitude);
+          (prev == null
+              ? null
+              : Geolocator.bearingBetween(
+                  prev.latitude, prev.longitude, d.latitude, d.longitude));
     }
     _prevDriverFix = d;
 

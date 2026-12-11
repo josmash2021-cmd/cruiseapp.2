@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import '../../services/haptic_service.dart';
 import '../../config/page_transitions.dart';
 import '../../l10n/app_localizations.dart';
+import '../../l10n/levels_strings.dart';
+import '../../widgets/level_badge.dart';
 import '../../services/api_service.dart';
 import '../../services/local_data_service.dart';
 import '../../services/user_session.dart';
@@ -30,8 +32,10 @@ class _DriverProfileScreenState extends State<DriverProfileScreen> {
   static const _surface = Color(0xFF141414);
 
   String _name = 'Driver';
-  String _tierLabel = 'Bronze';
-  Color _tierColor = const Color(0xFFCD7F32);
+  String _tierLabel = '';
+  Color _tierColor = const Color(0xFFE8C547);
+  /// The monthly level, 0 Plata .. 3 Élite; -1 until the server says.
+  int _levelIndex = -1;
   String? _photoUrl;
   String? _dispatchPassword;
   bool _showPassword = false;
@@ -155,35 +159,14 @@ class _DriverProfileScreenState extends State<DriverProfileScreen> {
         _acceptanceRate = (stats['acceptance_rate'] as num?)?.toDouble() ?? 100;
         _onTimeRate = (stats['on_time_rate'] as num?)?.toDouble() ?? 100;
 
-        // Determine cruise level tier — use backend authoritative value,
-        // fall back to client-side computation matching cruise_level_screen.dart
-        final backendLevel = stats['cruise_level'] as String?;
-        // New drivers have no trips → no rating. Don't show fake 5.0 stars.
-        final rawRating = stats['avg_rating'];
-        final avgRating = rawRating == null ? 0.0 : (rawRating as num).toDouble();
-        String tierName;
-        if (backendLevel != null && backendLevel.isNotEmpty) {
-          tierName = backendLevel.toLowerCase();
-        } else if (completed >= 500 && avgRating >= 4.9) {
-          tierName = 'diamond';
-        } else if (completed >= 300 && avgRating >= 4.8) {
-          tierName = 'platinum';
-        } else if (completed >= 150 && avgRating >= 4.7) {
-          tierName = 'gold';
-        } else if (completed >= 50 && avgRating >= 4.5) {
-          tierName = 'silver';
-        } else {
-          tierName = 'bronze';
+        // The monthly level (Plata/Oro/Platino/Élite) from the server
+        // (backend/services/driver_levels.py); unknown = not shown.
+        final level = levelIndexOf(stats['level'] as String?);
+        if (level >= 0) {
+          _levelIndex = level;
+          _tierLabel = kLevelKeys[level];
+          _tierColor = kLevelColors[level];
         }
-        const tierColors = {
-          'diamond':  Color(0xFF80DEEA),
-          'platinum': Color(0xFF90CAF9),
-          'gold':     Color(0xFFE8C547),
-          'silver':   Color(0xFFB0BEC5),
-          'bronze':   Color(0xFFCD7F32),
-        };
-        _tierLabel = tierName[0].toUpperCase() + tierName.substring(1);
-        _tierColor = tierColors[tierName] ?? const Color(0xFFCD7F32);
 
         // Journey duration
         if (me != null && me['created_at'] != null) {
@@ -530,7 +513,7 @@ class _DriverProfileScreenState extends State<DriverProfileScreen> {
                 uid: UserSession.currentUid,
                 role: 'driver',
               ),
-              Positioned(
+              if (_levelIndex >= 0) Positioned(
                 bottom: -2,
                 left: 0,
                 right: 0,
@@ -545,7 +528,7 @@ class _DriverProfileScreenState extends State<DriverProfileScreen> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      _tierLabel,
+                      S.of(context).levelName(_levelIndex),
                       style: const TextStyle(
                         color: Colors.black,
                         fontSize: 9,
@@ -626,18 +609,21 @@ class _DriverProfileScreenState extends State<DriverProfileScreen> {
       decoration: neuBox(radius: 16),
       child: Row(
         children: [
-          Icon(
-            Icons.emoji_events_rounded,
-            color: _tierColor,
-            size: 24,
-          ),
+          if (_levelIndex >= 0)
+            LevelBadge(level: _levelIndex, size: 28)
+          else
+            Icon(
+              Icons.emoji_events_rounded,
+              color: _tierColor,
+              size: 24,
+            ),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  S.of(context).cruiseLevel,
+                  S.of(context).levelsTitle,
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.5),
                     fontSize: 12,
@@ -645,7 +631,7 @@ class _DriverProfileScreenState extends State<DriverProfileScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '$_tierLabel Level',
+                  _levelIndex >= 0 ? S.of(context).levelName(_levelIndex) : '—',
                   style: TextStyle(
                     color: _tierColor,
                     fontSize: 16,

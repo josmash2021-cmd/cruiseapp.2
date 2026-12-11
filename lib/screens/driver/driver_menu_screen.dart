@@ -29,6 +29,8 @@ import 'payout_methods_screen.dart';
 import 'scheduled_rides_map_screen.dart';
 import '../about_screen.dart';
 import '../../l10n/app_localizations.dart';
+import '../../l10n/levels_strings.dart';
+import '../../widgets/level_badge.dart';
 import '../../utils/responsive.dart';
 
 // ═══════════════════════════════════════════════════════════════
@@ -273,21 +275,11 @@ class _DriverMenuScreenState extends State<DriverMenuScreen>
               _avgRating = avgRating;
               // Show '—' for new drivers instead of '0.0'
               _rating = avgRating <= 0 ? '—' : avgRating.toStringAsFixed(1);
-              // Use backend authoritative cruise_level, fall back to client-side
-              final backendLevel = stats['cruise_level'] as String?;
-              if (backendLevel != null && backendLevel.isNotEmpty) {
-                _tierName = backendLevel[0].toUpperCase() + backendLevel.substring(1);
-              } else if (completed >= 500 && avgRating >= 4.9) {
-                _tierName = 'Diamond';
-              } else if (completed >= 300 && avgRating >= 4.8) {
-                _tierName = 'Platinum';
-              } else if (completed >= 150 && avgRating >= 4.7) {
-                _tierName = 'Gold';
-              } else if (completed >= 50 && avgRating >= 4.5) {
-                _tierName = 'Silver';
-              } else {
-                _tierName = 'Bronze';
-              }
+              // The monthly level (Plata/Oro/Platino/Élite) from the server
+              // (backend/services/driver_levels.py). A server without it
+              // yet shows no pill rather than an old Bronze..Diamond name.
+              final level = stats['level'] as String?;
+              _tierName = levelIndexOf(level) >= 0 ? level! : '';
             });
             // Written after the server has spoken, so the next open starts
             // where this one ended.
@@ -300,7 +292,6 @@ class _DriverMenuScreenState extends State<DriverMenuScreen>
     if (mounted && !_profileLoaded) {
       setState(() {
         if (_driverName.isEmpty) _driverName = 'Driver';
-        if (_tierName.isEmpty) _tierName = 'Bronze';
         _profileLoaded = true;
       });
     }
@@ -390,7 +381,7 @@ class _DriverMenuScreenState extends State<DriverMenuScreen>
                     _item(
                       Icons.workspace_premium_rounded,
                       s.cruiseLevelLabel,
-                      s.cruiseLevelTiers,
+                      s.levelsTierList,
                       () => Navigator.of(context)
                           .push(slideFromRightRoute(const CruiseLevelScreen())),
                     ),
@@ -681,29 +672,25 @@ class _DriverMenuScreenState extends State<DriverMenuScreen>
     );
   }
 
-  /// Cruise Level badge with per-tier gradient and icon.
+  /// The driver's level: its animated badge and name (Plata/Oro/
+  /// Platino/Élite). Nothing until the level is known.
   Widget _tierBadgeWidget() {
-    final (List<Color> gradient, IconData icon, Color textColor) = switch (_tierName) {
-      'Diamond'  => (const [Color(0xFF80DEEA), Color(0xFF4DD0E1)], Icons.auto_awesome_rounded, Colors.black),
-      'Platinum' => (const [Color(0xFF90CAF9), Color(0xFF64B5F6)], Icons.diamond_rounded,      Colors.black),
-      'Gold'     => (const [Color(0xFFE8C547), Color(0xFFF5D990)], Icons.star_rounded,         Colors.black),
-      'Silver'   => (const [Color(0xFFB0BEC5), Color(0xFF90A4AE)], Icons.workspace_premium_rounded, Colors.black),
-      _          => (const [Color(0xFFCD7F32), Color(0xFFB8722E)], Icons.emoji_events_rounded, Colors.white),
-    };
+    final i = levelIndexOf(_tierName);
+    if (i < 0) return const SizedBox.shrink();
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.fromLTRB(3, 3, 9, 3),
       decoration: BoxDecoration(
-        gradient: LinearGradient(colors: gradient),
-        borderRadius: BorderRadius.circular(10),
+        color: Colors.white.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: textColor, size: 12),
-          const SizedBox(width: 3),
+          LevelBadge(level: i, size: 18),
+          const SizedBox(width: 5),
           Text(
-            _tierName,
-            style: TextStyle(color: textColor, fontSize: 11, fontWeight: FontWeight.w800),
+            S.of(context).levelName(i),
+            style: TextStyle(color: kLevelColors[i], fontSize: 11, fontWeight: FontWeight.w800),
           ),
         ],
       ),

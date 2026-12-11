@@ -3061,6 +3061,23 @@ class ApiService {
     return {};
   }
 
+  /// The driver's monthly level for the Levels page (GET /levels/me,
+  /// backend/services/driver_levels.py). Null when it could not be read.
+  static Future<Map<String, dynamic>?> getDriverLevel() async {
+    try {
+      final h = await _authHeaders();
+      final res = await _cachedGet(Uri.parse('$_baseUrl/levels/me'), headers: h)
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final body = jsonDecode(res.body);
+        return body is Map<String, dynamic> ? body : null;
+      }
+    } catch (e) {
+      debugPrint('[ApiService] getDriverLevel failed: $e');
+    }
+    return null;
+  }
+
   // ═══════════════════════════════════════════════════════
   //  USER ID HELPERS
   // ═══════════════════════════════════════════════════════

@@ -3531,8 +3531,8 @@ class S {
       : 'Are you sure you want to sign out?';
   String get signOutButton => _es ? 'Cerrar sesión' : 'Sign Out';
   String get cruiseLevelTiers => _es
-      ? 'Bronce → Plata → Oro → Platino → Diamante'
-      : 'Bronze → Silver → Gold → Platinum → Diamond';
+      ? 'Plata → Oro → Platino → Élite'
+      : 'Silver → Gold → Platinum → Elite';
 
   // ── Driver Login ──
   String get accountIsRider => _es

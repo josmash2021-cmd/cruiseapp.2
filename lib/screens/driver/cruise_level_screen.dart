@@ -1,1528 +1,861 @@
-import 'package:flutter/material.dart';
-import '../../services/haptic_service.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../../l10n/app_localizations.dart';
-import '../../widgets/neu_style.dart';
-import '../../services/api_service.dart';
-import 'cruise_level_info_screen.dart';
+import 'dart:async';
 import 'dart:math' as math;
 
-/// Cruise Level – Bronze → Silver → Gold → Platinum → Diamond
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../l10n/app_localizations.dart';
+import '../../l10n/levels_strings.dart';
+import '../../services/api_service.dart';
+import '../../services/haptic_service.dart';
+import '../../widgets/level_badge.dart';
+import '../../widgets/neu_style.dart';
+
+/// The driver's Levels page, monthly points (owner 2026-12-11; drawing and real
+/// captures https://claude.ai/artifact/FGATyNVc5wJKP86KVSK9Zy).
+///
+/// Points of the month decide the level (backend/services/driver_levels.py,
+/// read through GET /levels/me); the page only shows what the server says.
+/// Perks listed are only the ones the server really applies.
 class CruiseLevelScreen extends StatefulWidget {
-  const CruiseLevelScreen({super.key});
+  const CruiseLevelScreen({super.key, this.loader});
+
+  /// Test seam: where the page reads its data. Defaults to the server.
+  final Future<Map<String, dynamic>?> Function()? loader;
 
   @override
   State<CruiseLevelScreen> createState() => _CruiseLevelScreenState();
 }
 
+const _gold = Color(0xFFE8C547);
+const _ink = Color(0xFF14141A);
+const _ok = Color(0xFF7BE0A6);
+const _warn = Color(0xFFFF9A7A);
+const _spring = Cubic(.2, .85, .25, 1);
+const _fallbackPoints = [0, 600, 1500, 3000];
+const _fallbackRatings = <double?>[null, 4.80, 4.85, 4.90];
+
+String _fmt(int n) {
+  final s = n.abs().toString();
+  final b = StringBuffer(n < 0 ? '-' : '');
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) b.write(',');
+    b.write(s[i]);
+  }
+  return b.toString();
+}
+
+class _Levels {
+  _Levels({
+    required this.driverId,
+    required this.level,
+    required this.month,
+    required this.daysLeft,
+    required this.points,
+    required this.nextLevel,
+    required this.nextPoints,
+    required this.pointsToNext,
+    required this.rating,
+    required this.nextRating,
+    required this.nextRatingOk,
+    required this.acceptance,
+    required this.nextMonthLevel,
+    required this.keptThrough,
+    required this.week,
+    required this.levelPoints,
+    required this.levelRatings,
+  });
+
+  final int driverId;
+  final int level;
+  final int month;
+  final int daysLeft;
+  final int points;
+  final int? nextLevel;
+  final int? nextPoints;
+  final int pointsToNext;
+  final double? rating;
+  final double? nextRating;
+  final bool nextRatingOk;
+  final double? acceptance;
+  final int nextMonthLevel;
+  final DateTime? keptThrough;
+  final List<int> week;
+  final List<int> levelPoints;
+  final List<double?> levelRatings;
+
+  int get floor => levelPoints[level];
+
+  static int _i(Object? v, [int d = 0]) => v is num ? v.toInt() : d;
+  static double? _d(Object? v) => v is num ? v.toDouble() : null;
+
+  static _Levels? fromJson(Map<String, dynamic>? j) {
+    if (j == null) return null;
+    final level = levelIndexOf(j['level'] as String?);
+    if (level < 0) return null;
+    final month = int.tryParse('${j['month'] ?? ''}'.split('-').last) ?? DateTime.now().month;
+    final next = levelIndexOf(j['next_level'] as String?);
+    final levels = (j['levels'] as List?)?.whereType<Map>().toList() ?? const [];
+    final pts = <int>[..._fallbackPoints];
+    final rts = <double?>[..._fallbackRatings];
+    for (final l in levels) {
+      final i = levelIndexOf(l['key'] as String?);
+      if (i < 0) continue;
+      pts[i] = _i(l['points'], pts[i]);
+      rts[i] = _d(l['rating']);
+    }
+    final week = ((j['week'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((d) => _i(d['points']))
+        .take(7)
+        .toList();
+    while (week.length < 7) {
+      week.add(0);
+    }
+    final nml = levelIndexOf(j['next_month_level'] as String?);
+    return _Levels(
+      driverId: _i(j['driver_id']),
+      level: level,
+      month: month.clamp(1, 12).toInt(),
+      daysLeft: _i(j['days_left']),
+      points: _i(j['points']),
+      nextLevel: next < 0 ? null : next,
+      nextPoints: next < 0 ? null : _i(j['next_points'], pts[next]),
+      pointsToNext: _i(j['points_to_next']),
+      rating: _d(j['rating']),
+      nextRating: _d(j['next_rating']),
+      nextRatingOk: j['next_rating_ok'] != false,
+      acceptance: _d(j['acceptance_rate']),
+      nextMonthLevel: nml < 0 ? level : nml,
+      keptThrough: DateTime.tryParse('${j['kept_through'] ?? ''}'),
+      week: week,
+      levelPoints: pts,
+      levelRatings: rts,
+    );
+  }
+}
+
 class _CruiseLevelScreenState extends State<CruiseLevelScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  static const _gold = Color(0xFFE8C547);
-
-  static const _card = Color(0xFF1C1C1E);
-
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  final _pc = PageController(viewportFraction: .8);
+  late final AnimationController _fill =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 950));
+  late final AnimationController _up =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
+  _Levels? _data;
   bool _loading = true;
+  bool _failed = false;
+  double _page = 0;
+  int _upLevel = 2;
+  Timer? _fillDelay;
 
-  // Level-up celebration
-  bool _showLevelUp = false;
-  int _previousTierIndex = -1;
-  late AnimationController _celebrationCtrl;
-  late Animation<double> _celebrationAnim;
-  final List<_Particle> _particles = [];
-
-  // Driver stats
-  double _acceptanceRate = 0;
-  double _cancellationRate = 0;
-  double _satisfactionRate = 0;
-  double _onTimeRate = 0;
-  int _completedTrips = 0;
-
-  // Current tier
-  // 0=Bronze, 1=Silver, 2=Gold, 3=Platinum, 4=Diamond
-  int _currentTierIndex = 0;
-  double _avgRating = 0;
-
-  List<_Tier> _buildTiers() {
-    final s = S.of(context);
-    return <_Tier>[
-      _Tier(
-        name: 'Bronze',
-        color: const Color(0xFFCD7F32),
-        icon: Icons.emoji_events_rounded,
-        minTrips: 0,
-        minRating: 0.0,
-        rewards: [
-          s.rewardBasicSupport,
-          s.rewardStandardAccess,
-        ],
-      ),
-      _Tier(
-        name: 'Silver',
-        color: const Color(0xFFB0BEC5),
-        icon: Icons.workspace_premium_rounded,
-        minTrips: 50,
-        minRating: 4.5,
-        rewards: [
-          s.rewardPriorityAccess,
-          s.rewardPremiumSupport,
-        ],
-      ),
-      _Tier(
-        name: 'Gold',
-        color: const Color(0xFFE8C547),
-        icon: Icons.star_rounded,
-        minTrips: 150,
-        minRating: 4.7,
-        rewards: [
-          s.rewardAllGold,
-          s.rewardAirportQueue,
-          s.rewardExclusivePromos,
-        ],
-      ),
-      _Tier(
-        name: 'Platinum',
-        color: const Color(0xFF90CAF9),
-        // Swapped with Diamond below. The gem belongs on the tier named
-        // after it; Platinum takes the sparkles, so the five stay distinct.
-        icon: Icons.auto_awesome_rounded,
-        minTrips: 300,
-        minRating: 4.8,
-        rewards: [
-          s.rewardAllPlatinum,
-          s.rewardConcierge,
-          s.rewardEarningsMultiplier,
-        ],
-      ),
-      _Tier(
-        name: 'Diamond',
-        color: const Color(0xFF80DEEA),
-        icon: Icons.diamond_rounded,
-        minTrips: 500,
-        minRating: 4.9,
-        rewards: [
-          s.rewardAllPlatinum,
-          s.rewardConcierge,
-          s.rewardEarningsMultiplier,
-          s.rewardDiamondEvents,
-        ],
-      ),
-    ];
+  void _setState(VoidCallback fn) {
+    if (mounted) setState(fn);
   }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _celebrationCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2500),
-    );
-    _celebrationAnim = CurvedAnimation(
-      parent: _celebrationCtrl,
-      curve: Curves.easeOut,
-    );
-    _loadData();
+    _pc.addListener(() {
+      final p = _pc.hasClients ? _pc.page : null;
+      if (p != null && p != _page) _setState(() => _page = p);
+    });
+    _load();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
-      _celebrationCtrl.stop();
-    } else if (state == AppLifecycleState.resumed) {
-      if (_showLevelUp) _celebrationCtrl.forward();
-    }
+    // Points move while the app is away (rule 93: nothing stays stale).
+    if (state == AppLifecycleState.resumed) _load(quiet: true);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _celebrationCtrl.dispose();
+    _fillDelay?.cancel();
+    _fill.dispose();
+    _up.dispose();
+    _pc.dispose();
     super.dispose();
   }
 
-  Future<SharedPreferences> _getPrefs() => SharedPreferences.getInstance();
-
-  void _triggerLevelUp() {
-    if (!mounted) return;
-    final rng = math.Random();
-    _particles.clear();
-    for (int i = 0; i < 60; i++) {
-      _particles.add(_Particle(
-        x: rng.nextDouble(),
-        y: rng.nextDouble() * 0.5,
-        vx: (rng.nextDouble() - 0.5) * 0.6,
-        vy: rng.nextDouble() * 0.8 + 0.2,
-        color: [
-          const Color(0xFFE8C547),
-          const Color(0xFFF5D990),
-          const Color(0xFF4CAF50),
-          Colors.white,
-        ][rng.nextInt(4)],
-        size: rng.nextDouble() * 8 + 4,
-      ));
-    }
-    setState(() => _showLevelUp = true);
-    _celebrationCtrl.forward(from: 0).then((_) {
-      if (mounted) setState(() => _showLevelUp = false);
-    });
-  }
-
-  Future<void> _loadData() async {
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) _setState(() => _failed = false);
+    Map<String, dynamic>? raw;
     try {
-      // Load previously saved tier to detect level-up
-      final prefs = await _getPrefs();
-      _previousTierIndex = prefs.getInt('cruise_tier_index') ?? -1;
-
-      final userId = await ApiService.getCurrentUserId()
-          .timeout(const Duration(seconds: 15));
-      if (userId != null) {
-        final stats = await ApiService.getDriverStats(userId)
-            .timeout(const Duration(seconds: 15));
-        final completed = (stats['completed_trips'] as num?)?.toInt() ?? 0;
-        final total = (stats['total_trips'] as num?)?.toInt() ?? 0;
-        // New drivers have no trips → no rating. Don't show fake 5.0 stars.
-        final rawRating = stats['avg_rating'];
-        final avgRating =
-            rawRating == null ? 0.0 : (rawRating as num).toDouble();
-
-        _completedTrips = completed;
-        _avgRating = avgRating;
-        _satisfactionRate = total > 0 ? (completed / total * 100) : 0;
-        // Backend count rule: 1 point per cancellation, matching the
-        // per-rejection acceptance and per-late on-time rules.
-        _cancellationRate =
-            (stats['cancellation_rate'] as num?)?.toDouble() ?? 0;
-        _acceptanceRate = (stats['acceptance_rate'] as num?)?.toDouble() ?? 100;
-        _onTimeRate = (stats['on_time_rate'] as num?)?.toDouble() ?? 100;
-
-        // Use backend authoritative cruise_level if available,
-        // otherwise fall back to client-side computation
-        final backendLevel = stats['cruise_level'] as String?;
-        if (backendLevel != null && backendLevel.isNotEmpty) {
-          const tierMap = {
-            'bronze': 0,
-            'silver': 1,
-            'gold': 2,
-            'platinum': 3,
-            'diamond': 4
-          };
-          _currentTierIndex = tierMap[backendLevel.toLowerCase()] ?? 0;
-        } else {
-          // Fallback: compute client-side
-          if (completed >= 500 && avgRating >= 4.9) {
-            _currentTierIndex = 4; // Diamond
-          } else if (completed >= 300 && avgRating >= 4.8) {
-            _currentTierIndex = 3; // Platinum
-          } else if (completed >= 150 && avgRating >= 4.7) {
-            _currentTierIndex = 2; // Gold
-          } else if (completed >= 50 && avgRating >= 4.5) {
-            _currentTierIndex = 1; // Silver
-          } else {
-            _currentTierIndex = 0; // Bronze
-          }
-        }
-        // Persist new tier index
-        prefs.setInt('cruise_tier_index', _currentTierIndex);
+      raw = await (widget.loader ?? ApiService.getDriverLevel)();
+    } catch (e) {
+      debugPrint('[CruiseLevelScreen] load failed: $e');
+    }
+    if (!mounted) return;
+    final data = _Levels.fromJson(raw);
+    if (data == null) {
+      if (_data == null) {
+        _setState(() {
+          _loading = false;
+          _failed = true;
+        });
       }
-    } catch (_) {}
-    if (mounted) {
-      setState(() => _loading = false);
-      // Trigger level-up animation if tier improved since last visit
-      if (_previousTierIndex >= 0 && _currentTierIndex > _previousTierIndex) {
-        Future.delayed(const Duration(milliseconds: 400), _triggerLevelUp);
+      return;
+    }
+    final first = _data == null;
+    _setState(() {
+      _data = data;
+      _loading = false;
+      _failed = false;
+      if (first) _page = data.level.toDouble();
+    });
+    if (first) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_pc.hasClients) _pc.jumpToPage(data.level);
+      });
+      _fillDelay = Timer(const Duration(milliseconds: 380), () {
+        if (mounted) _fill.forward(from: 0);
+      });
+    }
+    unawaited(_celebrateIfUp(data.driverId, data.level));
+  }
+
+  /// "¡Subiste a …!" once, the first time the page sees a higher level.
+  Future<void> _celebrateIfUp(int driverId, int level) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      final key = 'levels_seen_${driverId}_v1';
+      final seen = prefs.getInt(key);
+      await prefs.setInt(key, level);
+      if (!mounted) return;
+      if (seen != null && level > seen) {
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        if (!mounted) return;
+        _setState(() => _upLevel = level);
+        HapticService.mediumImpact();
+        unawaited(_up.forward(from: 0));
       }
+    } catch (e) {
+      debugPrint('[CruiseLevelScreen] level-up check failed: $e');
     }
   }
+
+  Color get _tint {
+    final i = math.min(3, math.max(0, _page.floor()));
+    final j = math.min(3, i + 1);
+    return Color.lerp(kLevelColors[i], kLevelColors[j], (_page - i).clamp(0.0, 1.0).toDouble())!;
+  }
+
+  int get _focus => math.min(3, math.max(0, _page.round()));
 
   @override
   Widget build(BuildContext context) {
+    final s = S.of(context);
+    final top = MediaQuery.paddingOf(context).top;
+    final tint = _data == null ? _gold : _tint;
     return Scaffold(
       backgroundColor: neuBase,
-      body: Stack(
-        children: [
-          const Positioned.fill(child: NeuDotsBackdrop()),
-          _loading
-              ? const Center(
-                  child:
-                      CircularProgressIndicator(color: _gold, strokeWidth: 2),
-                )
-              : CustomScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  slivers: [
-                    // The band starts at the top of the screen and the header
-                    // sits inside it, so the tier's colour is behind the title
-                    // rather than beginning under it. A coloured strip that
-                    // starts halfway down reads as a card; one that starts at
-                    // the top reads as the page.
-                    SliverToBoxAdapter(child: _buildTierBanner()),
-
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const SizedBox(height: 8),
-
-                            _buildNextTierPitch(),
-                            const SizedBox(height: 26),
-
-                            // ── Progress requirements ──
-                            _buildUnlockSection(),
-                            const SizedBox(height: 26),
-                            _buildMetricsSection(),
-                            const SizedBox(height: 28),
-
-                            // ── All tiers ──
-                            Text(
-                              S.of(context).allLevels,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            ..._buildTiers().asMap().entries.map(
-                                  (e) => _buildTierCard(e.key, e.value),
-                                ),
-                            const SizedBox(height: 40),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-          // Level-up celebration overlay
-          if (_showLevelUp) _buildCelebrationOverlay(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCelebrationOverlay() {
-    final tier = _buildTiers()[_currentTierIndex];
-    return AnimatedBuilder(
-      animation: _celebrationAnim,
-      builder: (context, _) {
-        return IgnorePointer(
-          child: Stack(
-            children: [
-              // Semi-transparent flash
-              if (_celebrationAnim.value < 0.3)
-                Positioned.fill(
-                  child: Container(
-                    color: tier.color.withValues(
-                      alpha: (0.3 - _celebrationAnim.value) * 2,
-                    ),
-                  ),
-                ),
-              // Confetti particles
-              ..._particles.map((p) {
-                final progress = _celebrationAnim.value;
-                final x = p.x + p.vx * progress;
-                final y = p.y + p.vy * progress * 1.5;
-                final opacity = (1.0 - progress).clamp(0.0, 1.0);
-                return Positioned(
-                  left: x * MediaQuery.of(context).size.width,
-                  top: y * MediaQuery.of(context).size.height,
-                  child: Opacity(
-                    opacity: opacity,
-                    child: Transform.rotate(
-                      angle: progress * math.pi * 4,
-                      child: Container(
-                        width: p.size,
-                        height: p.size,
-                        decoration: BoxDecoration(
-                          color: p.color,
-                          borderRadius: BorderRadius.circular(p.size / 4),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }),
-              // Level-up banner
-              Positioned(
-                top: MediaQuery.of(context).size.height * 0.3,
-                left: 40,
-                right: 40,
-                child: Opacity(
-                  opacity: (_celebrationAnim.value < 0.7
-                      ? _celebrationAnim.value / 0.7
-                      : (1.0 - _celebrationAnim.value) / 0.3),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 24,
-                      horizontal: 32,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tier.color,
-                      borderRadius: BorderRadius.circular(24),
-                      boxShadow: [
-                        BoxShadow(
-                          color: tier.color.withValues(alpha: 0.5),
-                          blurRadius: 40,
-                          spreadRadius: 8,
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.auto_awesome_rounded,
-                          color: Colors.black,
-                          size: 36,
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Level Up!',
-                          style: TextStyle(
-                            color: Colors.black,
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'You reached ${tier.name}!',
-                          style: const TextStyle(
-                            color: Colors.black87,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _metricRow(IconData icon, String label, String value) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: _card,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: Colors.white.withValues(alpha: 0.3), size: 20),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.6),
-                fontSize: 14,
-              ),
-            ),
-          ),
-          Text(
-            value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// A tier emblem with weight to it.
-  ///
-  /// A Material glyph is a flat silhouette in one colour, which on a trophy
-  /// reads as a sticker. Three passes give it a body: a cast shadow on the
-  /// ground beneath, a darkened copy offset down behind — the thickness you
-  /// would see from slightly above — and the face itself filled with a
-  /// metal gradient, lit from the top left and falling to shadow at the
-  /// bottom right.
-  ///
-  /// The three tones are derived from the tier's own colour rather than
-  /// written down, so silver stays silver and diamond stays blue without a
-  /// palette per tier. Bronze becomes a warm highlight over #CD7F32 into a
-  /// deep brown, which is what makes it look struck rather than printed.
-  Widget _tierEmblem(_Tier tier, {double size = 40}) {
-    final light = Color.lerp(tier.color, Colors.white, 0.5)!;
-    final dark = Color.lerp(tier.color, Colors.black, 0.55)!;
-    final box = size * 1.4;
-    return SizedBox(
-      width: box,
-      height: box,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          // The glow the metal throws onto whatever is behind it.
-          Container(
-            width: size * 1.1,
-            height: size * 1.1,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: tier.color.withValues(alpha: 0.28),
-                  blurRadius: size * 0.5,
-                  spreadRadius: size * 0.04,
-                ),
-              ],
-            ),
-          ),
-          // Ground shadow: an ellipse, because a trophy standing on a
-          // surface does not cast a circle.
-          Positioned(
-            bottom: box * 0.06,
-            child: Container(
-              width: size * 0.68,
-              height: size * 0.16,
+      body: Stack(children: [
+        const Positioned.fill(child: NeuDotsBackdrop()),
+        Positioned(
+          top: 0,
+          left: -60,
+          right: -60,
+          height: 460,
+          child: IgnorePointer(
+            child: DecoratedBox(
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.all(
-                  Radius.elliptical(size * 0.34, size * 0.08),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.5),
-                    blurRadius: size * 0.18,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          // The thickness, sitting a little below and behind the face.
-          Transform.translate(
-            offset: Offset(size * 0.045, size * 0.06),
-            child: Icon(tier.icon, size: size, color: dark),
-          ),
-          // The lit face.
-          ShaderMask(
-            blendMode: BlendMode.srcIn,
-            shaderCallback: (rect) => LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [light, tier.color, dark],
-              stops: const [0.0, 0.52, 1.0],
-            ).createShader(rect),
-            child: Icon(tier.icon, size: size, color: Colors.white),
-          ),
-          // A specular catch on the upper left, where the light is.
-          Positioned(
-            left: box * 0.24,
-            top: box * 0.2,
-            child: Container(
-              width: size * 0.16,
-              height: size * 0.16,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
                 gradient: RadialGradient(
-                  colors: [
-                    Colors.white.withValues(alpha: 0.45),
-                    Colors.white.withValues(alpha: 0.0),
-                  ],
+                  center: const Alignment(0, -1.15),
+                  radius: .95,
+                  colors: [tint.withValues(alpha: .24), tint.withValues(alpha: 0)],
                 ),
               ),
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  /// The tier the driver is in, as a full-bleed band of its own colour.
-  ///
-  /// The reference opens on the tier and nothing else: a wash of its colour,
-  /// its emblem, its name, and one way in to what it earns you. The card
-  /// this replaces held the same facts in a bordered box halfway down a
-  /// scroll, where a status is something you look up rather than something
-  /// you are told.
-  ///
-  /// Neumorphic surfaces do not work on a coloured ground — the shadows that
-  /// define them are tuned to #14141A — so the band is flat by design and
-  /// every raised card below it sits on the app's own base.
-  Widget _buildTierBanner() {
-    final tier = _buildTiers()[_currentTierIndex];
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            tier.color.withValues(alpha: 0.55),
-            tier.color.withValues(alpha: 0.10),
-            neuBase,
-          ],
-          stops: const [0.0, 0.55, 1.0],
         ),
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            // Back on the left, Learn more on the right, both over the band.
-            Row(
-              children: [
-                GestureDetector(
-                  onTap: () => Navigator.pop(context),
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.28),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.arrow_back_rounded,
-                      color: Colors.white,
-                      size: 20,
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                GestureDetector(
-                  onTap: () {
-                    HapticService.selectionClick();
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => CruiseLevelInfoScreen(
-                          completedTrips: _completedTrips,
-                          avgRating: _avgRating,
-                        ),
-                      ),
-                    );
-                  },
-                  child: Text(
-                    S.of(context).cruiseLearnMore,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Container(
-              width: 76,
-              height: 76,
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.28),
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: _tierEmblem(tier, size: 42),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              S.of(context).cruiseLevel,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.55),
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              tier.name,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 28,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.6,
-              ),
-            ),
-            const SizedBox(height: 16),
-            // The rewards this tier already pays, one tap away. It is the
-            // answer to "so what?", which a level with no reward attached
-            // never gives.
-            GestureDetector(
-              onTap: () {
-                HapticService.selectionClick();
-                _showRewardsSheet(tier);
-              },
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(22),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.card_giftcard_rounded,
-                        color: tier.color, size: 17),
-                    const SizedBox(width: 9),
-                    Text(
-                      S.of(context).cruiseYourRewards(tier.name),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    const Icon(Icons.arrow_forward_rounded,
-                        color: Colors.white, size: 15),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// What the next tier is worth, before what it costs.
-  ///
-  /// The order matters. A list of requirements with no reward at the top of
-  /// it is a list of chores; the reference leads with the reward and puts
-  /// the requirements under it, and that is the difference between a target
-  /// and a rebuke.
-  Widget _buildNextTierPitch() {
-    final tiers = _buildTiers();
-    if (_currentTierIndex >= tiers.length - 1) return const SizedBox.shrink();
-    final next = tiers[_currentTierIndex + 1];
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(18),
-      decoration: neuBox(radius: 22),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+        RefreshIndicator(
+          color: _gold,
+          backgroundColor: neuSurface,
+          edgeOffset: top,
+          onRefresh: () => _load(quiet: true),
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+            padding: EdgeInsets.only(top: top, bottom: 34 + MediaQuery.paddingOf(context).bottom),
             children: [
-              Icon(next.icon, color: next.color, size: 17),
-              const SizedBox(width: 8),
-              Text(
-                next.name,
-                style: TextStyle(
-                  color: next.color,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            S.of(context).cruiseEarnMore,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.2,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            next.rewards.isEmpty
-                ? S.of(context).cruiseKeepDriving
-                : next.rewards.first,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.45),
-              fontSize: 13,
-              height: 1.4,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Requirements for the next tier, each with where the driver stands.
-  ///
-  /// Every row carries its own goal, so the number beside it means
-  /// something without a legend. A row that is already met says so in green
-  /// and gets out of the way; the heading counts only the ones left, which
-  /// is the number a driver actually wants.
-  Widget _buildUnlockSection() {
-    final tiers = _buildTiers();
-    if (_currentTierIndex >= tiers.length - 1) return const SizedBox.shrink();
-    final next = tiers[_currentTierIndex + 1];
-    final s = S.of(context);
-
-    final reqs = <_Requirement>[
-      _Requirement(
-        icon: Icons.local_taxi_rounded,
-        label: s.completedTrips,
-        value: '$_completedTrips',
-        goal: '≥ ${next.minTrips}',
-        met: _completedTrips >= next.minTrips,
-      ),
-      _Requirement(
-        icon: Icons.star_rounded,
-        label: s.cruiseAverageRating,
-        value: _avgRating.toStringAsFixed(1),
-        goal: '≥ ${next.minRating}',
-        met: _avgRating >= next.minRating,
-      ),
-    ];
-    final remaining = reqs.where((r) => !r.met).length;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          s.cruiseUnlock(next.name),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 19,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.3,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          remaining == 0
-              ? s.cruiseAllRequirementsMet
-              : s.cruiseFocusOn(remaining, reqs.length),
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.45),
-            fontSize: 13,
-          ),
-        ),
-        const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          decoration: neuBox(radius: 20),
-          child: Column(
-            children: [
-              for (var i = 0; i < reqs.length; i++) ...[
-                if (i > 0)
-                  Divider(
-                    height: 1,
-                    color: Colors.white.withValues(alpha: 0.05),
+              _header(s),
+              if (_data != null) ...[
+                _hero(s, _data!),
+                _section(s.levelsAllLevels, s.levelsSwipe),
+                SizedBox(
+                  height: 262,
+                  child: PageView.builder(
+                    controller: _pc,
+                    itemCount: 4,
+                    itemBuilder: (_, i) {
+                      final d = (_page - i).abs().clamp(0.0, 1.0).toDouble();
+                      return Transform.scale(
+                        scale: 1 - .07 * d,
+                        child: Opacity(opacity: 1 - .4 * d, child: _tierCard(s, _data!, i, d < .5)),
+                      );
+                    },
                   ),
-                _unlockRow(reqs[i]),
-              ],
-              Divider(height: 1, color: Colors.white.withValues(alpha: 0.05)),
-              _buildLevelTrack(),
+                ),
+                const SizedBox(height: 4),
+                _dots(tint),
+                _section(s.levelsHowToEarn, s.levelsThisWeek),
+                _earn(s, _data!),
+              ] else if (_loading)
+                ..._skeleton()
+              else if (_failed)
+                _error(s),
             ],
           ),
         ),
-      ],
+        Positioned.fill(child: _LevelUpOverlay(anim: _up, level: _upLevel)),
+      ]),
     );
   }
 
-  Widget _unlockRow(_Requirement r) {
-    final s = S.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 15),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            r.icon,
-            size: 20,
-            color: r.met ? _gold : Colors.white.withValues(alpha: 0.45),
-          ),
-          const SizedBox(width: 14),
-          // Name over its chip on the left, figure over its goal on the
-          // right. Two columns, so the eye reads down the values without
-          // stepping over the labels — and the goal sits directly beneath
-          // the number it judges.
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  r.label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                _chip(
-                  r.met ? s.cruiseGoalMet : s.cruiseFocusArea,
-                  _gold,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                r.value,
-                style: TextStyle(
-                  color: r.met ? _gold : Colors.white,
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                s.cruiseGoal(r.goal),
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.45),
-                  fontSize: 12,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _chip(String label, Color c) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: c.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(7),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: c,
-            fontSize: 10.5,
-            fontWeight: FontWeight.w700,
+  Widget _round(IconData icon, String label, VoidCallback onTap) => Semantics(
+        button: true,
+        label: label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: neuBox(radius: 20),
+            child: Icon(icon, color: Colors.white, size: 22),
           ),
         ),
       );
 
-  /// The whole ladder on one rail, with the driver's place on it.
-  ///
-  /// The five emblems sit at even intervals rather than at their true trip
-  /// counts. Spaced truthfully — 0, 50, 150, 300, 500 — Bronze and Silver
-  /// would huddle in the first tenth of the rail and Diamond would own half
-  /// of it, which says more about the shape of the thresholds than about
-  /// the driver. Even stops make each tier one step, and the marker moves
-  /// across a step in proportion to the trips that step actually takes.
-  Widget _buildLevelTrack() {
-    final tiers = _buildTiers();
-    final s = S.of(context);
-
-    // Where the driver sits, as a fraction of the whole rail.
-    double progress;
-    if (_currentTierIndex >= tiers.length - 1) {
-      progress = 1.0;
-    } else {
-      final here = tiers[_currentTierIndex];
-      final next = tiers[_currentTierIndex + 1];
-      final span = (next.minTrips - here.minTrips).clamp(1, 1 << 30);
-      final within = ((_completedTrips - here.minTrips) / span).clamp(0.0, 1.0);
-      progress = (_currentTierIndex + within) / (tiers.length - 1);
-    }
-    progress = progress.clamp(0.0, 1.0);
-
-    final nextGoal = _currentTierIndex >= tiers.length - 1
-        ? tiers.last.minTrips
-        : tiers[_currentTierIndex + 1].minTrips;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.military_tech_rounded,
-                size: 20,
-                color: Colors.white.withValues(alpha: 0.45),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Text(
-                  s.completedTrips,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              Text(
-                '$_completedTrips',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
+  Widget _header(S s) => Padding(
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
+        child: Row(children: [
+          _round(Icons.chevron_left_rounded, MaterialLocalizations.of(context).backButtonTooltip,
+              () => Navigator.maybeOf(context)?.maybePop()),
+          Expanded(
+            child: Text(s.levelsTitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w700)),
           ),
-          const SizedBox(height: 14),
-          LayoutBuilder(
-            builder: (context, box) {
-              final w = box.maxWidth;
-              const emblem = 26.0;
-              // The rail runs between the centres of the first and last
-              // emblems, so a marker at 0 sits under Bronze and one at 1
-              // sits under Diamond rather than off the ends.
-              final inset = emblem / 2;
-              final railW = (w - emblem).clamp(1.0, double.infinity);
-              return SizedBox(
-                height: emblem + 8,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Positioned(
-                      left: inset,
-                      right: inset,
-                      top: emblem / 2 - 2,
-                      child: Container(
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    // The travelled part, in the tier the driver is in.
-                    Positioned(
-                      left: inset,
-                      top: emblem / 2 - 2,
-                      child: Container(
-                        height: 4,
-                        width: railW * progress,
-                        decoration: BoxDecoration(
-                          color: tiers[_currentTierIndex].color,
-                          borderRadius: BorderRadius.circular(2),
-                          boxShadow: [
-                            BoxShadow(
-                              color: tiers[_currentTierIndex]
-                                  .color
-                                  .withValues(alpha: 0.4),
-                              blurRadius: 8,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    for (var i = 0; i < tiers.length; i++)
-                      Positioned(
-                        left: railW * (i / (tiers.length - 1)),
-                        top: 0,
-                        child: Opacity(
-                          // Tiers still ahead are dimmed rather than hidden:
-                          // the ladder is the point, and a driver should see
-                          // where it goes.
-                          opacity: i <= _currentTierIndex ? 1.0 : 0.4,
-                          child: _tierEmblem(tiers[i], size: emblem * 0.72),
-                        ),
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _chip(s.cruiseFocusArea, _gold),
-              const Spacer(),
-              Text(
-                s.cruiseGoal('≥ $nextGoal'),
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.45),
-                  fontSize: 12,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // No date range under this one, unlike the reference. Cruise
-          // levels are cumulative — nothing resets on the first of the
-          // month — so a period here would be a promise the ladder does not
-          // make.
-          Text(
-            s.cruiseAllTime,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.3),
-              fontSize: 12,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+          _round(Icons.info_outline_rounded, s.levelsHowItWorks, _openHow),
+        ]),
+      );
 
-  /// The four rates, as a block of plain figures.
-  ///
-  /// Kept, and kept quiet. None of them gates a tier — only trips and rating
-  /// do — so drawing them like requirements would say they count when they
-  /// do not.
-  Widget _buildMetricsSection() {
-    final s = S.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          s.cruisePerformanceMetrics,
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.45),
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.6,
+  Widget _hero(S s, _Levels d) {
+    final mute = Colors.white.withValues(alpha: .62);
+    final dim = Colors.white.withValues(alpha: .40);
+    final name = s.levelName(d.level);
+    final chips = <Widget>[
+      if (d.rating == null)
+        _chip(s.levelsNoRating, Colors.white)
+      else
+        _chip(
+          s.levelsRatingChip(d.rating!.toStringAsFixed(2), d.nextRating?.toStringAsFixed(2), d.nextRatingOk),
+          d.nextRating == null || d.nextRatingOk ? _ok : _warn,
+        ),
+      if (d.acceptance != null)
+        _chip(s.levelsAcceptChip((d.acceptance! * 100).round()), d.acceptance! >= .85 ? _ok : Colors.white),
+      if (d.level > 0)
+        d.nextMonthLevel >= d.level && d.keptThrough != null
+            ? _chip(s.levelsKeptThrough(name, d.keptThrough!), Colors.white)
+            : _chip(s.levelsKeepHint(name, _fmt(d.floor)), _warn),
+    ];
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      padding: const EdgeInsets.all(18),
+      decoration: neuBox(radius: 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          LevelBadge(level: d.level, size: 64),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(name,
+                  style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800, height: 1)),
+              const SizedBox(height: 6),
+              Text.rich(TextSpan(style: TextStyle(color: mute, fontSize: 13), children: [
+                TextSpan(text: s.levelsMonth(d.month)),
+                TextSpan(
+                    text: s.levelsDaysLeft(d.daysLeft),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+              ])),
+            ]),
           ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          decoration: neuBox(radius: 20),
-          child: Column(
-            children: [
-              _metricRow(Icons.thumb_up_outlined, s.satisfactionRate,
-                  '${_satisfactionRate.toStringAsFixed(0)}%'),
-              Divider(height: 1, color: Colors.white.withValues(alpha: 0.05)),
-              _metricRow(Icons.cancel_outlined, s.cancellationRate,
-                  '${_cancellationRate.toStringAsFixed(0)}%'),
-              Divider(height: 1, color: Colors.white.withValues(alpha: 0.05)),
-              _metricRow(Icons.check_circle_outline, s.acceptanceRate,
-                  '${_acceptanceRate.toStringAsFixed(0)}%'),
-              Divider(height: 1, color: Colors.white.withValues(alpha: 0.05)),
-              _metricRow(Icons.schedule_rounded, s.onTimeRate,
-                  '${_onTimeRate.toStringAsFixed(0)}%'),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// What a tier pays, on request.
-  void _showRewardsSheet(_Tier tier) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: EdgeInsets.fromLTRB(
-          24,
-          14,
-          24,
-          24 + MediaQuery.of(ctx).padding.bottom,
-        ),
-        decoration: const BoxDecoration(
-          color: neuBase,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white12,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                Icon(tier.icon, color: tier.color, size: 22),
-                const SizedBox(width: 10),
-                Text(
-                  S.of(context).cruiseYourRewards(tier.name),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            for (final r in tier.rewards)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(Icons.check_rounded, color: tier.color, size: 17),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        r,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.75),
-                          fontSize: 14,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTierCard(int index, _Tier tier) {
-    final isCurrent = index == _currentTierIndex;
-    final isLocked = index > _currentTierIndex;
-
-    return GestureDetector(
-      onTap: () {
-        HapticService.selectionClick();
-        _showTierDetail(tier, isCurrent, isLocked);
-      },
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: isCurrent ? tier.color.withValues(alpha: 0.1) : _card,
-          borderRadius: BorderRadius.circular(18),
-          border: isCurrent
-              ? Border.all(color: tier.color.withValues(alpha: 0.3))
-              : null,
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 50,
-              height: 50,
-              decoration: BoxDecoration(
-                color: tier.color.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Icon(
-                tier.icon,
-                color:
-                    isLocked ? tier.color.withValues(alpha: 0.4) : tier.color,
-                size: 26,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        ]),
+        const SizedBox(height: 16),
+        AnimatedBuilder(
+          animation: _fill,
+          builder: (context, _) {
+            final k = Curves.easeOutCubic.transform(_fill.value);
+            final span = (d.nextPoints ?? d.floor) - d.floor;
+            final frac = span <= 0 ? 1.0 : ((d.points - d.floor) / span).clamp(0.0, 1.0).toDouble();
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        tier.name,
-                        style: TextStyle(
-                          color: isLocked
-                              ? Colors.white.withValues(alpha: 0.4)
-                              : Colors.white,
-                          fontSize: 17,
+                  Text(_fmt((d.points * k).round()),
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 34,
                           fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (isCurrent)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tier.color.withValues(alpha: 0.2),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            S.of(context).currentLabel,
-                            style: TextStyle(
-                              color: tier.color,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      if (isLocked)
-                        Icon(
-                          Icons.lock_rounded,
-                          color: Colors.white.withValues(alpha: 0.2),
-                          size: 14,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    tier.minTrips == 0
-                        ? '${tier.rewards.length} rewards'
-                        : tier.minRating > 0
-                            ? '${tier.minTrips}+ trips · ★ ${tier.minRating.toStringAsFixed(1)}+'
-                            : '${tier.minTrips}+ trips',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.35),
-                      fontSize: 12,
-                    ),
-                  ),
+                          height: 1,
+                          fontFeatures: [FontFeature.tabularFigures()])),
+                  const SizedBox(width: 6),
+                  Flexible(child: Text(s.levelsPointsThisMonth, style: TextStyle(color: mute, fontSize: 14))),
                 ],
               ),
-            ),
-            Icon(
-              Icons.chevron_right_rounded,
-              color: Colors.white.withValues(alpha: 0.2),
-              size: 22,
-            ),
-          ],
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: SizedBox(
+                  height: 10,
+                  child: Stack(children: [
+                    Positioned.fill(child: ColoredBox(color: Colors.white.withValues(alpha: .08))),
+                    FractionallySizedBox(
+                      widthFactor: frac * _spring.transform(_fill.value),
+                      child: Container(
+                          decoration: BoxDecoration(color: _gold, borderRadius: BorderRadius.circular(99))),
+                    ),
+                  ]),
+                ),
+              ),
+            ]);
+          },
         ),
-      ),
+        const SizedBox(height: 6),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text('$name ${_fmt(d.floor)}', style: TextStyle(color: dim, fontSize: 11.5)),
+          if (d.nextLevel != null)
+            Text('${s.levelName(d.nextLevel!)} ${_fmt(d.nextPoints ?? 0)}',
+                style: TextStyle(color: dim, fontSize: 11.5)),
+        ]),
+        const SizedBox(height: 12),
+        if (d.nextLevel == null)
+          Text(s.levelsAtTop, style: TextStyle(color: mute, fontSize: 13.5))
+        else
+          Builder(builder: (_) {
+            final (a, b, c, lvl, e) = s.levelsToNext(_fmt(d.pointsToNext), s.levelName(d.nextLevel!));
+            const bold = TextStyle(color: Colors.white, fontWeight: FontWeight.w700);
+            return Text.rich(TextSpan(style: TextStyle(color: mute, fontSize: 13.5), children: [
+              TextSpan(text: a),
+              TextSpan(text: b, style: bold),
+              TextSpan(text: c),
+              TextSpan(text: lvl, style: bold),
+              TextSpan(text: e),
+            ]));
+          }),
+        const SizedBox(height: 12),
+        Wrap(spacing: 6, runSpacing: 6, children: chips),
+      ]),
     );
   }
 
-  void _showTierDetail(_Tier tier, bool isCurrent, bool isLocked) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(ctx).size.height * 0.7,
-        ),
-        padding: const EdgeInsets.all(28),
-        decoration: const BoxDecoration(
-          color: _card,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+  Widget _chip(String text, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(color: Colors.white.withValues(alpha: .07), borderRadius: BorderRadius.circular(99)),
+        child: Text(text, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600)),
+      );
+
+  Widget _section(String title, String hint) => Padding(
+        padding: const EdgeInsets.fromLTRB(18, 24, 18, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
           children: [
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white12,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 24),
-            Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                color: tier.color.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: _tierEmblem(tier, size: 30),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              tier.name,
-              style: TextStyle(
-                color: tier.color,
-                fontSize: 24,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            if (isCurrent) ...[
-              const SizedBox(height: 4),
-              Text(
-                S.of(context).yourCurrentLevel,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.4),
-                  fontSize: 13,
-                ),
-              ),
-            ],
-            const SizedBox(height: 20),
-
-            // Requirements
-            if (!isCurrent) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.04),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      S.of(context).requirements,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.5),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    _reqLine('${tier.minTrips}+ completed trips'),
-                    if (tier.minRating > 0)
-                      _reqLine(
-                          'Average rating ≥ ${tier.minRating.toStringAsFixed(1)}'),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
-
-            // Rewards
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        S.of(context).rewards,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    ...tier.rewards.map(
-                      (r) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 28,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                color: tier.color.withValues(alpha: 0.12),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                Icons.check_rounded,
-                                color: tier.color,
-                                size: 16,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                r,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton(
-                onPressed: () => Navigator.pop(ctx),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: tier.color,
-                  foregroundColor: Colors.black,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                child: Text(
-                  isCurrent
-                      ? S.of(context).gotIt
-                      : (isLocked
-                          ? S.of(context).keepGoing
-                          : S.of(context).viewRewards),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
+            Expanded(
+                child: Text(title,
+                    style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700))),
+            Text(hint, style: TextStyle(color: Colors.white.withValues(alpha: .40), fontSize: 12.5)),
           ],
         ),
+      );
+
+  Widget _tierCard(S s, _Levels d, int i, bool focused) {
+    final mute = Colors.white.withValues(alpha: .62);
+    final mine = i == d.level, passed = i < d.level;
+    final rating = d.levelRatings[i];
+    final pill = mine
+        ? Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(color: _gold, borderRadius: BorderRadius.circular(99)),
+            child: Text(s.levelsYours, style: const TextStyle(color: _ink, fontSize: 11, fontWeight: FontWeight.w700)))
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+                border: Border.all(color: Colors.white.withValues(alpha: .15)), borderRadius: BorderRadius.circular(99)),
+            child: Text(passed ? s.levelsPassed : s.levelsLocked,
+                style: TextStyle(color: mute, fontSize: 11, fontWeight: FontWeight.w600)));
+    final perks = s.levelPerks(i);
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      padding: const EdgeInsets.all(16),
+      decoration: neuBox(
+        radius: 22,
+        borderColor: focused ? kLevelColors[i].withValues(alpha: .55) : null,
+        borderWidth: focused ? 1.2 : 1,
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          LevelBadge(level: i, size: 42),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(
+                  child: Text(s.levelName(i),
+                      style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800, height: 1)),
+                ),
+                pill,
+              ]),
+              const SizedBox(height: 5),
+              Text(
+                  i == 0
+                      ? s.levelsTierStart
+                      : s.levelsTierPoints(_fmt(d.levelPoints[i]), rating?.toStringAsFixed(2)),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: mute, fontSize: 12.5)),
+            ]),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        for (final (k, (title, body)) in perks.indexed) _perk(s, d, i, title, body, first: k == 0),
+      ]),
+    );
+  }
+
+  Widget _perk(S s, _Levels d, int i, String title, String body, {required bool first}) {
+    final got = i <= d.level;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _openPerk(s, d, i, title, body),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+            border: first ? null : Border(top: BorderSide(color: Colors.white.withValues(alpha: .06)))),
+        child: Row(children: [
+          Container(
+            width: 22,
+            height: 22,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+                color: got ? _gold.withValues(alpha: .22) : Colors.white.withValues(alpha: .07),
+                borderRadius: BorderRadius.circular(7)),
+            child: Icon(got ? Icons.check_rounded : Icons.lock_rounded,
+                size: 14, color: got ? _gold : Colors.white.withValues(alpha: .55)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 13.5)),
+          ),
+        ]),
       ),
     );
   }
 
-  Widget _reqLine(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Row(
+  Widget _dots(Color tint) => Row(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            Icons.circle,
-            color: Colors.white.withValues(alpha: 0.2),
-            size: 6,
-          ),
-          const SizedBox(width: 8),
-          Text(
-            text,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.6),
-              fontSize: 13,
+          for (var i = 0; i < 4; i++)
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              curve: _spring,
+              margin: const EdgeInsets.symmetric(horizontal: 3.5),
+              width: i == _focus ? 20 : 7,
+              height: 7,
+              decoration: BoxDecoration(
+                  color: i == _focus ? tint : Colors.white.withValues(alpha: .22),
+                  borderRadius: BorderRadius.circular(99)),
             ),
-          ),
         ],
-      ),
+      );
+
+  Widget _earn(S s, _Levels d) {
+    final dim = Colors.white.withValues(alpha: .40);
+    final rows = s.levelsEarnRows;
+    final top = math.max(1, d.week.fold<int>(0, math.max));
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+      decoration: neuBox(radius: 22),
+      child: Column(children: [
+        for (final (k, (x, a, b)) in rows.indexed)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+                border: k == 0 ? null : Border(top: BorderSide(color: Colors.white.withValues(alpha: .06)))),
+            child: Row(children: [
+              Container(
+                constraints: const BoxConstraints(minWidth: 40),
+                padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 6),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: _gold, borderRadius: BorderRadius.circular(10)),
+                child: Text(x, style: const TextStyle(color: _ink, fontSize: 15, fontWeight: FontWeight.w800)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(a, style: const TextStyle(color: Colors.white, fontSize: 13.5)),
+                  Text(b, style: TextStyle(color: dim, fontSize: 12)),
+                ]),
+              ),
+            ]),
+          ),
+        const SizedBox(height: 8),
+        AnimatedBuilder(
+          animation: _fill,
+          builder: (context, _) => SizedBox(
+            height: 84,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              for (var i = 0; i < 7; i++)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      Container(
+                        height: math.max(d.week[i] > 0 ? 3.0 : 0.0,
+                            d.week[i] / top * 60 * _spring.transform(_fill.value)),
+                        decoration: BoxDecoration(color: _gold, borderRadius: BorderRadius.circular(6)),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(s.levelsWeekDays[i], style: TextStyle(color: dim, fontSize: 10.5)),
+                    ]),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ]),
     );
+  }
+
+  List<Widget> _skeleton() => [
+        Container(margin: const EdgeInsets.fromLTRB(16, 10, 16, 0), height: 236, decoration: neuBox(radius: 24)),
+        const SizedBox(height: 58),
+        Container(margin: const EdgeInsets.symmetric(horizontal: 40), height: 200, decoration: neuBox(radius: 22)),
+      ];
+
+  Widget _error(S s) => Padding(
+        padding: const EdgeInsets.fromLTRB(32, 80, 32, 0),
+        child: Column(children: [
+          Icon(Icons.cloud_off_rounded, color: Colors.white.withValues(alpha: .5), size: 40),
+          const SizedBox(height: 12),
+          Text(s.levelsLoadError,
+              textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 15)),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: () {
+              _setState(() => _loading = true);
+              _load();
+            },
+            style: FilledButton.styleFrom(backgroundColor: _gold, foregroundColor: _ink),
+            child: Text(s.retry),
+          ),
+        ]),
+      );
+
+  Future<void> _sheet(Widget child) => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: neuBase,
+        barrierColor: Colors.black.withValues(alpha: .55),
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+        sheetAnimationStyle: const AnimationStyle(
+            duration: Duration(milliseconds: 420), reverseDuration: Duration(milliseconds: 300)),
+        builder: (ctx) => SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Center(
+                child: Container(
+                    width: 40,
+                    height: 5,
+                    decoration:
+                        BoxDecoration(color: Colors.white.withValues(alpha: .25), borderRadius: BorderRadius.circular(99))),
+              ),
+              const SizedBox(height: 14),
+              child,
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.maybeOf(ctx)?.pop(),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _gold,
+                    foregroundColor: _ink,
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  child: Text(S.of(ctx).gotIt, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
+
+  void _openPerk(S s, _Levels d, int i, String title, String body) {
+    final mute = Colors.white.withValues(alpha: .62);
+    final rating = d.levelRatings[i];
+    _sheet(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      LevelBadge(level: i, size: 48),
+      const SizedBox(height: 12),
+      Text(title, style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 6),
+      Text(body, style: TextStyle(color: mute, fontSize: 14)),
+      const SizedBox(height: 10),
+      Text(
+          i <= d.level
+              ? s.levelsPerkYours(s.levelName(d.level))
+              : s.levelsPerkUnlock(s.levelName(i), _fmt(d.levelPoints[i]), rating?.toStringAsFixed(2)),
+          style: TextStyle(color: mute, fontSize: 14)),
+    ]));
+  }
+
+  void _openHow() {
+    final s = S.of(context);
+    final mute = Colors.white.withValues(alpha: .62);
+    _sheet(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(s.levelsHowItWorks, style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 6),
+      Text(s.levelsHowBody, style: TextStyle(color: mute, fontSize: 14)),
+      const SizedBox(height: 8),
+      for (final (a, b) in s.levelsHowRows)
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          decoration:
+              BoxDecoration(border: Border(top: BorderSide(color: Colors.white.withValues(alpha: .07)))),
+          child: Row(children: [
+            Expanded(child: Text(a, style: TextStyle(color: mute, fontSize: 13.5))),
+            Text(b, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      const SizedBox(height: 10),
+      Text(s.levelsHowFooter, style: TextStyle(color: mute, fontSize: 14)),
+    ]));
   }
 }
 
-/// One line of "here is where you stand against the next tier".
-class _Requirement {
-  const _Requirement({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.goal,
-    required this.met,
-  });
+/// "¡Subiste a …!": the new badge lands flat, two thin rings open, flat
+/// confetti bursts out. Draws nothing when idle.
+class _LevelUpOverlay extends StatelessWidget {
+  const _LevelUpOverlay({required this.anim, required this.level});
+  final AnimationController anim;
+  final int level;
 
-  final IconData icon;
-  final String label;
+  static final _bits = () {
+    final rng = math.Random(7);
+    return List.generate(26, (i) {
+      final a = rng.nextDouble() * 2 * math.pi, r = 120 + rng.nextDouble() * 120;
+      return (Offset(math.cos(a) * r, math.sin(a) * r), rng.nextDouble() * 9.4, i % 4, rng.nextDouble() * .15);
+    });
+  }();
 
-  /// Where the driver is, as they should read it.
-  final String value;
+  static double _c01(num x) => x < 0 ? 0.0 : (x > 1 ? 1.0 : x.toDouble());
 
-  /// Where they need to be, already formatted with its comparator.
-  final String goal;
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: anim,
+        builder: (context, _) {
+          if (anim.value == 0 || anim.value == 1) return const SizedBox.shrink();
+          final s = S.of(context);
+          final color = kLevelColors[level];
+          final ms = anim.value * 2600;
+          final fade = ms < 300 ? ms / 300 : (ms > 2300 ? (2600 - ms) / 300 : 1.0);
+          final land = _c01(ms / 700);
+          final ls = land < .6
+              ? .35 + (1.07 - .35) * _spring.transform(land / .6)
+              : 1.07 - .07 * Curves.easeOut.transform((land - .6) / .4);
+          final lo = _c01(land / .6);
+          Widget ring(double delayMs) {
+            final u = _c01((ms - 250 - delayMs) / 1000);
+            final e = Curves.easeOut.transform(u);
+            return Opacity(
+              opacity: u <= 0 ? 0 : .8 * (1 - e),
+              child: Transform.scale(
+                scale: 1 + .9 * e,
+                child: Container(
+                  width: 120,
+                  height: 120,
+                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: color, width: 2)),
+                ),
+              ),
+            );
+          }
 
-  final bool met;
-}
-
-class _Tier {
-  final String name;
-  final Color color;
-  final IconData icon;
-  final int minTrips;
-  final double minRating;
-  final List<String> rewards;
-
-  const _Tier({
-    required this.name,
-    required this.color,
-    required this.icon,
-    required this.minTrips,
-    required this.minRating,
-    required this.rewards,
-  });
-}
-
-class _Particle {
-  double x, y, vx, vy, size;
-  Color color;
-  _Particle({
-    required this.x,
-    required this.y,
-    required this.vx,
-    required this.vy,
-    required this.color,
-    required this.size,
-  });
+          final confetti = [_gold, kLevelColors[2], Colors.white, kLevelColors[3]];
+          return GestureDetector(
+            onTap: () => anim.value = 1,
+            child: Opacity(
+              opacity: _c01(fade),
+              child: Container(
+                color: const Color(0xF20B0B0F),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0, -.16),
+                      radius: .7,
+                      colors: [color.withValues(alpha: .30), color.withValues(alpha: 0)],
+                    ),
+                  ),
+                  child: Center(
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      SizedBox(
+                        width: 120,
+                        height: 120,
+                        child: Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+                          for (final b in _bits)
+                            Builder(builder: (_) {
+                              final u = _c01((ms / 1000 - b.$4) / 1.3);
+                              final e = const Cubic(.15, .7, .3, 1).transform(u);
+                              return Transform.translate(
+                                offset: b.$1 * e,
+                                child: Transform.rotate(
+                                  angle: b.$2 * e,
+                                  child: Opacity(
+                                    opacity: u <= 0 ? 0 : 1 - u,
+                                    child: Container(
+                                        width: 8,
+                                        height: 12,
+                                        decoration: BoxDecoration(
+                                            color: confetti[b.$3], borderRadius: BorderRadius.circular(2))),
+                                  ),
+                                ),
+                              );
+                            }),
+                          ring(0),
+                          ring(200),
+                          Opacity(
+                              opacity: lo,
+                              child: Transform.scale(scale: ls, child: LevelBadge(level: level, size: 120))),
+                        ]),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(s.levelsLevelUp(s.levelName(level)),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 6),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 32),
+                        child: Text(s.levelsLevelUpPerk(s.levelPerks(level).first.$1),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.white.withValues(alpha: .62), fontSize: 15)),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
 }

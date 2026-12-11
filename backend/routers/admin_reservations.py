@@ -22,9 +22,10 @@ The times the page promises are the server's own rules, not guesses:
   * a reservation nobody took is offered by the dispatcher 1 h before the
     pickup, 2 h when it was booked 3 h or more ahead (main.py
     _scheduled_ride_dispatcher);
-  * the driver who took one gets the confirm offer 1 h before and has to be
-    online then, or it goes back to the others (rule #44,
-    RESERVATION_GO_ONLINE_LEAD_MIN);
+  * the driver who took one has to be online 30 min before, or it goes back
+    to the others, and gets the confirm offer when it is time to leave — his
+    drive + 5 min, 15 to 60 min before (rule #44, owner 2026-12-10 "como
+    Lyft", main.RESERVATION_GO_ONLINE_LEAD_MIN / reservation_leave_lead);
   * booking it already told the nearby drivers (trips.py create_trip ->
     notify_new_scheduled_ride).
 """
@@ -61,8 +62,9 @@ _CANCELLED = ("cancelled", "canceled")
 _BEHIND = timedelta(hours=3)           # an overdue reservation stays in sight
 _HISTORY = timedelta(days=30)          # Completadas / Canceladas
 _SOON = timedelta(hours=3)             # "sale en menos de 3 h"
-_PILL_AHEAD = timedelta(hours=6)       # "Confirma a las …" only this close
-_CONFIRM_LEAD = timedelta(minutes=60)  # main.py RESERVATION_GO_ONLINE_LEAD_MIN
+_PILL_AHEAD = timedelta(hours=6)       # "Debe conectarse antes de …" only this close
+_ONLINE_LEAD = timedelta(minutes=30)   # main.py RESERVATION_GO_ONLINE_LEAD_MIN
+_CONFIRM_WINDOW = timedelta(minutes=61)  # routers.dispatch.RESERVATION_CONFIRM_LEAD_MIN
 _ROWS_MAX = 300
 
 _DOW_FULL = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
@@ -296,13 +298,25 @@ async def reservations_board(tab: str = Query("proximas"), state: str = Query("a
                 .where(DispatchOffer.trip_id.in_(trip_ids), DispatchOffer.status == "accepted")
                 .group_by(DispatchOffer.trip_id, DispatchOffer.driver_id))).all():
             taken[(tid, did)] = _aware(first)
+    # Rides whose holder already has the confirm offer on his screen: a
+    # pending offer to the trip's own driver from the last hour.
+    confirming: set[int] = set()
+    if trip_ids:
+        sched_of = {t.id: (_aware(t.scheduled_at), t.driver_id) for t, _ in rows_src}
+        for tid, did, made in (await db.execute(
+                select(DispatchOffer.trip_id, DispatchOffer.driver_id, DispatchOffer.created_at)
+                .where(DispatchOffer.trip_id.in_(trip_ids), DispatchOffer.status == "pending"))).all():
+            sched, holder = sched_of.get(tid, (None, None))
+            made = _aware(made)
+            if sched is not None and did == holder and made is not None and made >= sched - _CONFIRM_WINDOW:
+                confirming.add(tid)
 
     from services.reservation_all_tiers import open_ids as _all_tier_ids
     all_tiers = await _all_tier_ids(db, trip_ids) if trip_ids else set()
 
     groups: list[dict] = []
     for t, kind in rows_src:
-        row = _row(t, kind, now, zones, users, done_trips, cards, taken, history)
+        row = _row(t, kind, now, zones, users, done_trips, cards, taken, history, confirming)
         row["all_tiers"] = t.id in all_tiers
         if not groups or groups[-1]["key"] != row["day_key"]:
             groups.append({"key": row["day_key"], "day": row["day_label"], "rows": []})
@@ -313,7 +327,7 @@ async def reservations_board(tab: str = Query("proximas"), state: str = Query("a
 
 
 def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips: dict,
-         cards: dict, taken: dict, history: bool) -> dict:
+         cards: dict, taken: dict, history: bool, confirming: frozenset | set = frozenset()) -> dict:
     sched = _aware(t.scheduled_at)
     zone = _zone(t, zones)
     local = sched.astimezone(zone)
@@ -365,7 +379,7 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
 
     # The pill and its note: only what the server will really do.
     pill, tone, note = "", "gray", None
-    confirm_at = sched - _CONFIRM_LEAD
+    online_by = sched - _ONLINE_LEAD
     if kind == "sin_conductor":
         if t.status == "requested":
             pill, tone, note = "Buscando conductor", "red", "Se está ofreciendo a los conductores en línea"
@@ -381,13 +395,14 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
                     else "Se está ofreciendo a los conductores en línea")
     elif kind == "con_conductor":
         online = driver is not None and driver["online"]
-        if now >= confirm_at:
-            pill, tone, note = "Esperando que confirme", "gold", "Ya le llegó la oferta de confirmar"
-        elif confirm_at - now <= _PILL_AHEAD:
+        if t.id in confirming:
+            pill, tone, note = "Esperando que confirme", "gold", "Ya le llegó la oferta para salir a recogerlo"
+        elif online_by - now <= _PILL_AHEAD:
             if online:
-                pill, tone = f"Confirma a las {_clock(confirm_at.astimezone(zone))}", "gold"
+                pill, tone = "Sale cuando le toque", "gold"
+                note = "La oferta le llega con el tiempo justo para llegar (15 a 60 min antes)"
             else:
-                pill, tone = f"Debe conectarse antes de las {_clock(confirm_at.astimezone(zone))}", "gray"
+                pill, tone = f"Debe conectarse antes de las {_clock(online_by.astimezone(zone))}", "gray"
                 note = "Si no se conecta, vuelve a los demás conductores"
         else:
             pill, tone = "Conductor asignado", "green"
@@ -419,9 +434,12 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
                       "w": at(when), "state": "done" if when <= now else "next",
                       "sub": "1 h antes" if sched - when <= timedelta(minutes=60) else "2 h antes"})
     elif kind == "con_conductor":
-        steps.append({"t": f"Oferta de confirmar a {driver['name'] if driver else 'su conductor'}",
-                      "w": at(confirm_at), "state": "done" if now >= confirm_at else "next",
-                      "sub": "1 h antes · tiene que estar conectado"})
+        steps.append({"t": f"{driver['name'] if driver else 'Su conductor'} tiene que estar en línea",
+                      "w": at(online_by), "state": "done" if now >= online_by else "next",
+                      "sub": "30 min antes"})
+        steps.append({"t": "Oferta para salir a recogerlo",
+                      "w": None, "state": "done" if t.id in confirming else "later",
+                      "sub": "cuando le toca salir · 15 a 60 min antes"})
     if kind == "en_curso":
         if t.arrived_at:
             steps.append({"t": "Llegó a la recogida", "w": at(t.arrived_at), "state": "done"})

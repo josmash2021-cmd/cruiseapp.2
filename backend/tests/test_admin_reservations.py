@@ -1,10 +1,11 @@
 """The panel's Reservas page, Lyft-style (owner 2026-11-18, drawing
 https://claude.ai/artifact/3PRGKiMqbLtYVhYC8DdG5H).
 
-The page promises times ("Se ofrece sola a las…", "Confirma a las…",
-"Debe conectarse antes de las…"); they must be the server's own rules:
-an untaken reservation is offered 1 h before (2 h when booked ≥ 3 h ahead),
-the driver who took it confirms 1 h before and has to be online then.
+The page promises times ("Se ofrece sola a las…", "Debe conectarse antes
+de las…"); they must be the server's own rules: an untaken reservation is
+offered 1 h before (2 h when booked ≥ 3 h ahead); the driver who took it
+has to be online 30 min before and gets the offer when it is his time to
+leave (owner 2026-12-10, "como Lyft").
 """
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -136,7 +137,11 @@ async def test_board_tiles_tabs_and_pills(client, db):
     assert by[open_soon.id]["to"] == "Aeropuerto BHM"
     assert by[open_soon.id]["rider"]["name"] == "Maria G."
     assert by[open_soon.id]["rider"]["female"] is True
-    assert by[confirm.id]["pill"]["text"].startswith("Confirma a las ")
+    # Online: the offer comes when it is his time to leave (owner 2026-12-10,
+    # "como Lyft") — no fixed hour to promise.
+    assert by[confirm.id]["pill"] == {"text": "Sale cuando le toque", "tone": "gold"}
+    assert any(s["t"] == "Oferta para salir a recogerlo" and s["w"] is None
+               for s in by[confirm.id]["steps"])
     assert by[confirm.id]["driver"] == {"id": on.id, "name": "Luis P.", "online": True, "phone": None}
     assert any(s["t"] == "La tomó Luis P." for s in by[confirm.id]["steps"])
     assert by[must_go.id]["pill"]["text"].startswith("Debe conectarse antes de las ")
@@ -240,3 +245,34 @@ def test_reservations_chunk_contract():
     # Spanish copy, never dispatch/driver/rider words on screen (rule #45).
     for word in ("Sin driver", "Con driver", "Driver asignado", "dispatch", "Dispatch"):
         assert f'"{word}' not in src and f">{word}" not in src, word
+
+
+@pytest.mark.asyncio
+async def test_must_be_online_30_min_before_and_a_sent_offer_shows(client, db):
+    """"Debe conectarse antes de las …" is 30 min before the pickup (owner
+    2026-12-10, "como Lyft"; it was 1 hour), and a confirm offer already on
+    his screen reads "Esperando que confirme"."""
+    from models.database import DispatchOffer
+    from routers.admin_reservations import _clock
+    from services import local_zone
+    rider = await _user(db, "rv-l1@test.com", first="Ana", last="Ruiz")
+    off = await _user(db, "rv-l2@test.com", role="driver", first="Pedro", last="Soto",
+                      is_online=False, verification_status="approved")
+    on = await _user(db, "rv-l3@test.com", role="driver", first="Luis", last="Mora",
+                     is_online=True, verification_status="approved")
+    sched = (NOW + timedelta(hours=2)).replace(second=0, microsecond=0)
+    must_go = _trip(rider.id, "scheduled_accepted", driver_id=off.id, scheduled_at=sched)
+    asked = _trip(rider.id, "scheduled_accepted", driver_id=on.id,
+                  scheduled_at=NOW + timedelta(minutes=25))
+    db.add_all([must_go, asked])
+    await db.commit()
+    db.add(DispatchOffer(trip_id=asked.id, driver_id=on.id, status="pending",
+                         created_at=NOW - timedelta(seconds=10)))
+    await db.commit()
+
+    d = (await client.get("/admin/reservations/board", headers=_panel())).json()
+    by = {x["id"]: x for x in _rows(d)}
+    zone = local_zone.zone_for(must_go.pickup_lat, must_go.pickup_lng)
+    deadline = (sched - timedelta(minutes=30)).astimezone(zone)
+    assert by[must_go.id]["pill"]["text"] == f"Debe conectarse antes de las {_clock(deadline)}"
+    assert by[asked.id]["pill"]["text"] == "Esperando que confirme"

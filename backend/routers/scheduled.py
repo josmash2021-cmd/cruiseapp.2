@@ -22,17 +22,21 @@ from config import _HAS_FIRESTORE, firestore_sync
 router = APIRouter(tags=["scheduled"])
 
 DRIVER_SHARE_RATE = vehicle_tiers.DRIVER_SHARE_RATE
-# Lockout kicks in this many minutes before scheduled pickup
-# User spec 2026-09-30: no new offers in the hour before a claimed
-# scheduled pickup. The candidate-level enforcement lives in
+# Lockout kicks in this many minutes before scheduled pickup: no new offers
+# in the 30 minutes before a claimed pickup (owner 2026-12-10, "como Lyft";
+# the hour of 2026-09-30 before). The candidate-level enforcement lives in
 # routers/dispatch._find_nearest_drivers (upcoming_scheduled); this constant
 # is the poll/UI mirror of the same rule.
-LOCKOUT_MINUTES = 60
+LOCKOUT_MINUTES = 30
 # Minimum advance for marketplace (rides closer than this go through auto-dispatch)
 MIN_ADVANCE_MINUTES = 30
 # A holder must be online by this many minutes before pickup or the ride
 # goes back to the board — mirror of main.RESERVATION_GO_ONLINE_LEAD_MIN.
-GO_ONLINE_LEAD_MINUTES = 60
+GO_ONLINE_LEAD_MINUTES = 30
+# Inside this window only an ONLINE driver may claim: offline, the deadline
+# would hand it back within minutes. Same moment as the "go online" reminder
+# (main.py, 15 min before the deadline).
+CLAIM_ONLINE_MINUTES = GO_ONLINE_LEAD_MINUTES + 15
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -428,12 +432,13 @@ async def claim_scheduled_trip(
     minutes_until = (sched_at - now).total_seconds() / 60 if sched_at else 0
     if minutes_until < MIN_ADVANCE_MINUTES:
         raise HTTPException(400, "This ride is too close to pickup time — it will be dispatched automatically")
-    # Inside the last hour a reservation is only kept by a driver who is
+    # Inside the last 30 minutes a reservation is only kept by a driver who is
     # online: the dispatcher hands an offline holder's ride back on its next
     # tick, silently (main._dispatch_reserved_scheduled_rides, owner spec
-    # 2026-10-31). An offline claim there was gone within a minute
-    # (2026-11-03 review). A code, not a sentence: the app words it.
-    if minutes_until <= GO_ONLINE_LEAD_MINUTES and not user.is_online:
+    # 2026-10-31). An offline claim close to that was gone within minutes
+    # (2026-11-03 review), so inside CLAIM_ONLINE_MINUTES it needs him online.
+    # A code, not a sentence: the app words it.
+    if minutes_until <= CLAIM_ONLINE_MINUTES and not user.is_online:
         raise HTTPException(409, "go_online_first")
 
     # Check for overlapping scheduled trip (within 2 hours)
@@ -592,7 +597,7 @@ async def claim_scheduled_trip(
         "scheduled_at": trip.scheduled_at.isoformat() if trip.scheduled_at else None,
         "pickup_address": trip.pickup_address or "",
         "dropoff_address": trip.dropoff_address or "",
-        "message": "Viaje confirmado. Te avisaremos 1 hora antes de la recogida para que lo confirmes.",
+        "message": "Viaje confirmado. Conéctate 30 minutos antes; cuando te toque salir hacia la recogida te llega la oferta para confirmarlo.",
     }
 
 

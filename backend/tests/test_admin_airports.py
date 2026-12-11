@@ -146,7 +146,8 @@ def test_reservation_pushes_say_where_it_goes():
     assert '_airport_es = f" Va a {_to}." if _to else ""' in dispatch
     main = (BACKEND / "main.py").read_text(encoding="utf-8")
     assert 'title_en="Reserved ride in 1 hour",' in main
-    assert "Te avisaremos 1 hora antes de la recogida" in (BACKEND / "routers" / "scheduled.py").read_text(encoding="utf-8")
+    # "como Lyft" (owner 2026-12-10): online 30 min before, the offer when it is time to leave.
+    assert "Conéctate 30 minutos antes; cuando te toque salir hacia la recogida te llega la oferta" in (BACKEND / "routers" / "scheduled.py").read_text(encoding="utf-8")
     assert "Tu driver" not in (BACKEND / "services" / "approach_notifications.py").read_text(encoding="utf-8")
 
 

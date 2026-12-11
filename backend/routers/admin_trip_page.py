@@ -14,7 +14,7 @@ is never shown).
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -192,6 +192,22 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
         )).scalar()
     taken_at = (taken if reservation else None) or trip.driver_assigned_at or taken
 
+    # When the holder got the offer to leave for the pickup (owner
+    # 2026-12-10: it goes out when it is his time to leave, not at a fixed
+    # hour, so the page shows the real one): his own offer from the last hour.
+    confirm_offer_at = None
+    if reservation and trip.driver_id and trip.scheduled_at is not None:
+        from routers.dispatch import RESERVATION_CONFIRM_LEAD_MIN
+        sched = trip.scheduled_at if trip.scheduled_at.tzinfo else trip.scheduled_at.replace(tzinfo=timezone.utc)
+        confirm_offer_at = (await db.execute(
+            select(func.max(DispatchOffer.created_at)).where(
+                DispatchOffer.trip_id == trip.id,
+                DispatchOffer.driver_id == trip.driver_id,
+                DispatchOffer.status != "canceled",
+                DispatchOffer.created_at >= sched - timedelta(minutes=RESERVATION_CONFIRM_LEAD_MIN),
+            )
+        )).scalar()
+
     card = None
     if rider_user is not None and not is_guest and (trip.funding_source or "rider") == "rider":
         pm = (await db.execute(
@@ -207,6 +223,7 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
         "id": trip.id,
         "status": trip.status,
         "reservation": reservation,
+        "confirm_offer_at": _iso(confirm_offer_at),
         "vehicle_type": trip.vehicle_type,
         # Dispatch opened this reservation to every car category (2026-11-30).
         "all_tiers": await _all_tiers_open(db, trip.id),

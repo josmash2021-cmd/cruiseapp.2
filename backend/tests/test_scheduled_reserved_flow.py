@@ -68,8 +68,9 @@ async def test_reserved_online_driver_gets_direct_assignment(
     db, test_rider, test_driver, fcm_spy, monkeypatch
 ):
     """(a) reserved + online -> assigned directly, no pending offer — now
-    only the FALLBACK when the 1-hour confirm offer could not be sent (owner
-    2026-11-03; the confirm flow is test_reservation_confirm_offer.py)."""
+    only the FALLBACK when the confirm offer could not be sent (owner
+    2026-11-03; the confirm flow is test_reservation_confirm_offer.py). 14 min
+    out the offer is due whatever his drive (never later than 15 min)."""
     from routers import dispatch as D
 
     async def _send_fails(*_a, **_k):
@@ -81,7 +82,7 @@ async def test_reserved_online_driver_gets_direct_assignment(
     driver.is_online = True
     driver.last_active_at = datetime.now(timezone.utc)
 
-    trip = _reserved_trip(rider.id, driver.id, minutes_out=20)
+    trip = _reserved_trip(rider.id, driver.id, minutes_out=14)
     db.add(trip)
     await db.commit()
     await db.refresh(trip)
@@ -210,8 +211,9 @@ async def test_reserved_offline_driver_releases_to_cascade(
 async def test_go_online_reminder_sent_exactly_once(
     db, test_rider, test_driver, fcm_spy
 ):
-    """(c) The go-online reminder fires once — 15 min BEFORE the 1-hour
-    deadline (75 min out, 2026-10-31) — and a second pass does not re-send."""
+    """(c) The go-online reminder fires once — 15 min BEFORE the 30-minute
+    deadline (45 min out; owner 2026-12-10, "como Lyft") — and a second pass
+    does not re-send."""
     rider, _ = test_rider
     driver, _ = test_driver
     driver.is_online = False
@@ -222,8 +224,8 @@ async def test_go_online_reminder_sent_exactly_once(
     await db.commit()
     await db.refresh(trip)
 
-    # 75 min out -> reminder window (deadline at 60).
-    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=75)
+    # 45 min out -> reminder window (deadline at 30).
+    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=45)
     await db.commit()
 
     await _run_pass(db)
@@ -285,16 +287,17 @@ async def test_unclaimed_scheduled_ride_untouched(
 
 # ── 2026-10-31 owner rules: online by 1 hour before, or it is gone ──────
 
-async def test_offline_at_the_one_hour_deadline_releases_silently(
+async def test_offline_at_the_30_minute_deadline_releases_silently(
     db, test_rider, test_driver, fcm_spy
 ):
-    """Not online 1 h before pickup → back on the board, NOT for this driver,
-    and the driver hears nothing (no push of any kind)."""
+    """Not online 30 min before pickup (owner 2026-12-10, "como Lyft"; it was
+    1 hour) → back on the board, NOT for this driver, and the driver hears
+    nothing (no push of any kind)."""
     rider, _ = test_rider
     driver, _ = test_driver
     driver.fcm_token = "driver-fcm-token"
     driver.is_online = False
-    trip = _reserved_trip(rider.id, driver.id, minutes_out=55)
+    trip = _reserved_trip(rider.id, driver.id, minutes_out=29)
     db.add(trip)
     await db.commit()
     await db.refresh(trip)
@@ -348,7 +351,27 @@ async def test_more_than_an_hour_out_offline_is_left_alone(
     await _run_pass(db)
 
     await db.refresh(trip)
-    assert trip.driver_id == driver.id, "the deadline is 60 min, not earlier"
+    assert trip.driver_id == driver.id, "the deadline is 30 min, not earlier"
+
+
+async def test_offline_45_minutes_out_still_has_time(
+    db, test_rider, test_driver, fcm_spy
+):
+    """Between 1 hour and the 30-minute deadline an offline holder keeps it
+    (owner 2026-12-10: the deadline moved from 60 to 30)."""
+    rider, _ = test_rider
+    driver, _ = test_driver
+    driver.is_online = False
+    trip = _reserved_trip(rider.id, driver.id, minutes_out=45)
+    db.add(trip)
+    await db.commit()
+    await db.refresh(trip)
+
+    await _run_pass(db)
+
+    await db.refresh(trip)
+    assert trip.driver_id == driver.id
+    assert trip.status in ("scheduled_accepted", "scheduled_active")
 
 
 async def test_a_lost_reservation_never_comes_back_to_that_driver(
@@ -397,12 +420,13 @@ async def test_a_lost_reservation_never_comes_back_to_that_driver(
     assert res.status_code == 409, res.text
 
 
-async def test_an_offline_claim_inside_the_last_hour_is_refused(
+async def test_an_offline_claim_inside_the_last_45_minutes_is_refused(
     client, db, test_rider, test_driver, monkeypatch
 ):
-    """2026-11-03 review: claims open 30 min before pickup, but inside the
-    last hour an offline holder is released on the next tick — silently. So
-    an offline claim there is refused with a code the app words itself."""
+    """2026-11-03 review: claims open 30 min before pickup, but an offline
+    holder is released at the 30-minute deadline — silently. So inside 45 min
+    (the reminder's moment, owner 2026-12-10) an offline claim is refused with
+    a code the app words itself."""
     from tests.conftest import _make_auth_headers
     from main import Vehicle
     from routers import dispatch as D
@@ -416,7 +440,7 @@ async def test_an_offline_claim_inside_the_last_hour_is_refused(
     db.add(Vehicle(user_id=driver.id, make="Toyota", model="Camry", year=2022,
                    plate="LATE1", vehicle_type="standard", is_active=True,
                    approval_status="approved"))
-    trip = _reserved_trip(rider.id, None, minutes_out=45, status="scheduled")
+    trip = _reserved_trip(rider.id, None, minutes_out=40, status="scheduled")
     db.add(trip)
     await db.commit()
     await db.refresh(trip)

@@ -1,10 +1,15 @@
-"""The 1-hour confirm offer (owner 2026-11-03).
+"""The confirm offer (owner 2026-11-03), sent when it is time to leave
+(owner 2026-12-10, "como Lyft").
 
 "Cuando se conecte antes de 1 hora le saldrá la oferta de viaje para
 confirmar si hará el viaje o no, y debe de aceptarlo; si lo rechaza está
-confirmando cancelar." Decisions: the offer goes out at the go-online
-deadline (1 hour before pickup) to the online driver; accept starts the ride
-right away; reject or no answer releases it the moment the countdown ends.
+confirmando cancelar." Decisions: the holder has to be online 30 min before
+pickup; the offer reaches him when he has to leave — his drive + 5 min, 15
+to 60 min out; accept starts the ride right away; reject or no answer
+releases it the moment the countdown ends.
+
+Most tests below give him a 55-minute drive, so the offer is due 59 min out
+as it always was; the timing itself is tested at the end.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -35,6 +40,19 @@ def _trip(rider_id, driver_id, minutes_out):
         scheduled_at=now + timedelta(minutes=minutes_out),
         created_at=now - timedelta(hours=3),
     )
+
+
+@pytest.fixture(autouse=True)
+def long_drive(monkeypatch):
+    """55 minutes to the pickup: the offer is due 59 min out (the old hour).
+    A test sets drive["min"] to try another distance."""
+    drive = {"min": 55.0}
+
+    async def _minutes(driver, trip):
+        return drive["min"]
+
+    monkeypatch.setattr(main, "_minutes_to_pickup", _minutes)
+    return drive
 
 
 @pytest.fixture
@@ -772,3 +790,50 @@ async def test_a_failed_send_leaves_no_live_row_behind(
     assert trip.status == "scheduled_accepted" and trip.driver_id == driver.id
     offer = await _confirm_offer(db, trip, driver)
     assert no_expiry_timer == [(trip.id, offer.id)]
+
+
+
+# ── When the offer goes out: when he has to leave (owner 2026-12-10) ──
+
+def test_the_leave_time_is_his_drive_plus_5_between_15_and_60():
+    assert main.reservation_leave_lead(5) == 15, "never later than 15 min before"
+    assert main.reservation_leave_lead(20) == 25
+    assert main.reservation_leave_lead(70) == 60, "never earlier than 1 hour"
+    assert main.reservation_leave_lead(None) == 30, "drive unknown: the go-online deadline"
+
+
+async def test_a_driver_5_minutes_away_waits_until_15_minutes_out(
+        db, test_rider, test_driver, no_expiry_timer, long_drive):
+    rider, _ = test_rider
+    driver, _ = test_driver
+    long_drive["min"] = 5.0
+    trip = await _held(db, rider, driver, minutes_out=40)
+    await _run_pass(db)
+    pending = (await db.execute(select(DispatchOffer).where(
+        DispatchOffer.trip_id == trip.id, DispatchOffer.status == "pending"))).scalars().all()
+    assert pending == [], "40 min out, 5 min away: not his time to leave yet"
+    await db.refresh(trip)
+    assert trip.status == "scheduled_accepted" and trip.driver_id == driver.id
+
+    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=14)
+    await db.commit()
+    await _run_pass(db)
+    offer = await _confirm_offer(db, trip, driver)
+    assert offer.status == "pending"
+
+
+async def test_a_driver_20_minutes_away_gets_it_25_minutes_out(
+        db, test_rider, test_driver, no_expiry_timer, long_drive):
+    rider, _ = test_rider
+    driver, _ = test_driver
+    long_drive["min"] = 20.0
+    trip = await _held(db, rider, driver, minutes_out=27)
+    await _run_pass(db)
+    pending = (await db.execute(select(DispatchOffer).where(
+        DispatchOffer.trip_id == trip.id, DispatchOffer.status == "pending"))).scalars().all()
+    assert pending == []
+
+    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=24)
+    await db.commit()
+    await _run_pass(db)
+    await _confirm_offer(db, trip, driver)

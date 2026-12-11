@@ -7,8 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 ///   1. The countdown coin keeps its numbers INSIDE, on one centred line.
 ///   2. The pickup/dropoff rail is the booking one: gold dot → line → white
 ///      dot, never the generic green/red bullets.
-///   3. Start opens at T-30 min; no new offers from T-60 min until ~1 min
-///      from the dropoff (the chained unlock every trip already had).
+///   3. Start opens at T-30 min; no new offers from T-30 min (owner
+///      2026-12-10, "como Lyft"; T-60 before) until ~1 min from the dropoff
+///      (the chained unlock every trip already had).
 void main() {
   final screen = File('lib/screens/driver/scheduled_ride_details_screen.dart')
       .readAsStringSync().replaceAll('\r\n', '\n');
@@ -48,14 +49,14 @@ void main() {
           reason: 'the "available in" label counts to the 30-min window');
     });
 
-    test('candidates are excluded from T-60 min before the claimed pickup', () {
+    test('candidates are excluded from T-30 min before the claimed pickup', () {
       expect(dispatch, contains('upcoming_scheduled = ('));
       expect(dispatch,
-          contains('_sched_lock_until = utc_now() + timedelta(minutes=60)'));
+          contains('_sched_lock_until = utc_now() + timedelta(minutes=30)'));
       expect(dispatch, contains('~upcoming_scheduled'),
           reason: 'the filter must live in the one candidate choke point, '
               'not only in the poll (the old cosmetic lock)');
-      expect(scheduled, contains('LOCKOUT_MINUTES = 60'));
+      expect(scheduled, contains('LOCKOUT_MINUTES = 30'));
     });
 
     test('the dropoff unlock is the shared chained window, not its own',

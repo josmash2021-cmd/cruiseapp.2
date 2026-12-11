@@ -2354,13 +2354,49 @@ async def create_schema(x_api_key: str = Header(default="")):
 #  SCHEDULED RIDE AUTO-DISPATCH (background task)
 # -------------------------------------------------------
 
-# A reserving driver must be ONLINE by one hour before pickup (owner spec
-# 2026-10-31: "deben de activarse en la app 1 hora antes; si a la hora no se
-# conectaron el ride desaparece y se coloca nuevamente disponible … ya para
-# él no"). The offer row is marked with this status so the board and the
-# claim endpoint keep the ride away from that driver from then on.
-RESERVATION_GO_ONLINE_LEAD_MIN = 60
+# A reserving driver must be ONLINE by 30 minutes before pickup, and the
+# confirm offer reaches him when it is time to leave — "como Lyft" (owner
+# 2026-12-10; before that: online 1 hour before and the offer at that same
+# hour, so a driver 5 minutes away arrived ~50 minutes early). Lyft: online
+# 30 min before, the request at least 15 min before. Offline at the deadline
+# the ride goes back to the board, "ya para él no" (owner 2026-10-31): the
+# offer row is marked RELEASED_OFFLINE so the board and the claim endpoint
+# keep it away from that driver from then on.
+RESERVATION_GO_ONLINE_LEAD_MIN = 30
+# The confirm offer goes out when he has to leave: his drive to the pickup +
+# RESERVATION_LEAVE_MARGIN_MIN, never later than RESERVATION_OFFER_LATEST_MIN
+# before the pickup and never earlier than RESERVATION_OFFER_EARLIEST_MIN
+# (routers.dispatch.RESERVATION_CONFIRM_LEAD_MIN is that hour + 1 tick).
+RESERVATION_OFFER_EARLIEST_MIN = 60
+RESERVATION_OFFER_LATEST_MIN = 15
+RESERVATION_LEAVE_MARGIN_MIN = 5
 RELEASED_OFFLINE = "released_offline"
+
+
+def reservation_leave_lead(eta_min) -> float:
+    """Minutes before the pickup that the confirm offer goes out. No drive
+    time known (no position, no routing answer): the go-online deadline."""
+    if eta_min is None:
+        return float(RESERVATION_GO_ONLINE_LEAD_MIN)
+    return min(float(RESERVATION_OFFER_EARLIEST_MIN),
+               max(float(RESERVATION_OFFER_LATEST_MIN),
+                   float(eta_min) + RESERVATION_LEAVE_MARGIN_MIN))
+
+
+async def _minutes_to_pickup(driver, trip):
+    """The holder's drive to the pickup in minutes (traffic when Mapbox
+    answers, OSRM otherwise; cached 60 s), or None."""
+    if trip.pickup_lat is None or trip.pickup_lng is None:
+        return None
+    try:
+        from services.pickup_eta import pickup_minutes_for
+        eta = await pickup_minutes_for(driver, trip.pickup_lat, trip.pickup_lng,
+                                       low_priority=True)
+    except Exception as e:
+        logging.warning("[Reserved] trip=%s: drive time unknown: %s",
+                        getattr(trip, "id", "?"), type(e).__name__)
+        return None
+    return eta.minutes if eta is not None else None
 
 
 # The confirm offer's own countdown is the app's (OFFER_TIMEOUT_SECONDS from
@@ -2447,13 +2483,16 @@ async def _lock_out_reserved_driver(db, trip, driver_id) -> bool:
     return True
 
 
-async def _reservation_confirm_step(db, trip, driver, now, minutes_until) -> bool:
-    """The 1-hour confirm offer (owner 2026-11-03), for an ONLINE driver at
-    the go-online deadline. True when this tick is handled:
+async def _reservation_confirm_step(db, trip, driver, now, minutes_until,
+                                    due: bool = True) -> bool:
+    """The confirm offer (owner 2026-11-03), for an ONLINE driver, sent when
+    it is time for him to leave (`due`, reservation_leave_lead — owner
+    2026-12-10, "como Lyft"). True when this tick is handled:
 
-      * no confirm offer yet  -> send it (the normal offer card) and arm its
-        expiry, so silence releases the ride the moment the countdown ends;
-        held while he is still driving another ride;
+      * no confirm offer yet  -> not due: wait for the next tick; due: send
+        it (the normal offer card) and arm its expiry, so silence releases
+        the ride the moment the countdown ends; held while he is still
+        driving another ride;
       * still pending         -> wait, or release once the countdown (plus
         grace) is over — the backstop for a restart that lost the timer;
       * rejected / expired    -> release (reject_offer normally already did).
@@ -2489,6 +2528,9 @@ async def _reservation_confirm_step(db, trip, driver, now, minutes_until) -> boo
          and _aware(o.created_at) >= window_start),
         None,
     )
+    if confirm is None and not due:
+        await db.commit()  # drops the lock; not his time to leave yet
+        return True
     if confirm is None:
         # Still driving another ride (2026-11-03 review): he can take a trip
         # at 61 min and be on it at 60, and accepting the confirm then would
@@ -2754,9 +2796,8 @@ async def _dispatch_reserved_scheduled_rides(db, now):
             continue
 
         # --------------------------------------------------
-        # "Go online" reminder — 15 min BEFORE the 1-hour deadline, once,
-        # and only to a driver who is not online yet (2026-10-31: the old
-        # 30-min reminder would now land after the ride was gone).
+        # "Go online" reminder — 15 min BEFORE the 30-minute deadline (45 min
+        # out), once, and only to a driver who is not online yet.
         # --------------------------------------------------
         lead = RESERVATION_GO_ONLINE_LEAD_MIN
         if (lead + 13 <= minutes_until <= lead + 17
@@ -2770,9 +2811,9 @@ async def _dispatch_reserved_scheduled_rides(db, now):
                     _send_fcm_push(
                         token=driver.fcm_token,
                         title="Conéctate para mantener tu reserva",
-                        body="Tu viaje reservado es en 1 hora y 15 minutos — conéctate en los próximos 15 minutos para conservarlo.",
+                        body="Tu viaje reservado es en 45 minutos — conéctate en los próximos 15 minutos para conservarlo.",
                         title_en="Go online to keep your reservation",
-                        body_en="Your reserved ride is in 1 hour 15 minutes — go online within the next 15 minutes to keep it.",
+                        body_en="Your reserved ride is in 45 minutes — go online within the next 15 minutes to keep it.",
                         locale=user_lang(driver),
                         data={
                             "type": "scheduled_reminder",
@@ -2791,25 +2832,30 @@ async def _dispatch_reserved_scheduled_rides(db, now):
             )
 
         # Past -5 the reminder loop's no-show cancel owns the trip.
-        if minutes_until > lead or minutes_until < -5:
+        if minutes_until > RESERVATION_OFFER_EARLIEST_MIN or minutes_until < -5:
             continue
 
         # --------------------------------------------------
-        # The 1-hour deadline: not online (GO tapped) by now → the
+        # The 30-minute deadline: not online (GO tapped) by now → the
         # reservation goes back to the board, silently for this driver.
         # is_online alone here — a locked phone's stale heartbeat must not
-        # cost a driver who did go online their reservation.
+        # cost a driver who did go online their reservation. Offline before
+        # the deadline: nothing yet.
         # --------------------------------------------------
         if not driver.is_online:
-            await _release_reservation(db, trip, now, minutes_until,
-                                       "not online by the 1-hour deadline")
+            if minutes_until <= lead:
+                await _release_reservation(db, trip, now, minutes_until,
+                                           "not online by the 30-minute deadline")
             continue
 
         # --------------------------------------------------
-        # Online at the deadline → the confirm offer (owner 2026-11-03):
-        # accept starts the ride now, reject or no answer hands it back.
+        # Online → the confirm offer when it is time to leave (his drive to
+        # the pickup + 5 min, 15 to 60 min out): accept starts the ride,
+        # reject or no answer hands it back.
         # --------------------------------------------------
-        if await _reservation_confirm_step(db, trip, driver, now, minutes_until):
+        leave_lead = reservation_leave_lead(await _minutes_to_pickup(driver, trip))
+        if await _reservation_confirm_step(db, trip, driver, now, minutes_until,
+                                           due=minutes_until <= leave_lead):
             continue
 
         # --------------------------------------------------

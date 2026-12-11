@@ -466,9 +466,9 @@ function TimelineCard({page,raw}){
  const st=raw||page.status;
  const taken=page.driver_taken_at||page.driver_assigned_at;
  const rows=[["Pedido",page.created_at,true],["Conductor asignado",taken,!!taken]];
+ /*! guard-pin reservation_leave_offer: la oferta de una reserva llega cuando le toca salir (dueño 2026-12-10, "como Lyft"): la hora real viene del servidor (confirm_offer_at) */
  if(page.reservation&&page.scheduled_at){
-  const confirm=new Date(new Date(page.scheduled_at).getTime()-3600e3).toISOString();
-  rows.push(["Oferta para confirmar (1 hora antes)",confirm,["driver_en_route","arrived","in_trip","completed"].includes(st)]);
+  rows.push(["Oferta para salir a recogerlo",page.confirm_offer_at||null,!!page.confirm_offer_at]);
  }
  rows.push(["Llegó a la recogida",page.arrived_at,!!page.arrived_at]);
  rows.push(["Empezó el viaje",page.started_at,!!page.started_at]);

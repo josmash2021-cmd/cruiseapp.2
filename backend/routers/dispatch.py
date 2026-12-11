@@ -75,9 +75,9 @@ _ACTIVE_TRIP_STATUSES = [
 # A reservation its driver holds, not started yet.
 _RESERVATION_HELD = ("scheduled_accepted", "scheduled_active")
 
-# The confirm offer goes out at the go-online deadline, 1 hour before pickup
-# (main._reservation_confirm_step), plus a minute for the dispatcher's
-# once-a-minute tick.
+# The confirm offer goes out when the holder has to leave, at most 1 hour
+# before pickup (main.reservation_leave_lead, owner 2026-12-10 "como Lyft"),
+# plus a minute for the dispatcher's once-a-minute tick.
 RESERVATION_CONFIRM_LEAD_MIN = 61
 
 
@@ -557,14 +557,15 @@ async def _find_nearest_drivers(
         .scalar_subquery()
     )
 
-    # User spec (2026-09-30): no offers in the HOUR before a claimed
-    # scheduled pickup. From that moment until the ride's dropoff the driver
-    # belongs to that rider — the "1 min from dropoff" unlock is the
-    # chained-trip mechanism in still_busy above (same ~1 mile window every
-    # other trip already gets). A pickup up to 5 min in the past still locks:
-    # the driver may be on the way to it right now.
+    # No offers in the 30 minutes before a claimed scheduled pickup (owner
+    # 2026-12-10, "como Lyft": until then he keeps taking rides; it was the
+    # whole hour since 2026-09-30) — scheduled.LOCKOUT_MINUTES. From that
+    # moment until the ride's dropoff the driver belongs to that rider — the
+    # "1 min from dropoff" unlock is the chained-trip mechanism in still_busy
+    # above. A pickup up to 5 min in the past still locks: the driver may be
+    # on the way to it right now.
     _sched_lock_from = utc_now() - timedelta(minutes=5)
-    _sched_lock_until = utc_now() + timedelta(minutes=60)
+    _sched_lock_until = utc_now() + timedelta(minutes=30)
     upcoming_scheduled = (
         select(Trip.id)
         .where(

@@ -187,14 +187,10 @@ async def _bump_offer_counter(db: AsyncSession, driver_id: int, kind: str) -> No
         logging.warning("[Dispatch] offer counter bump (%s) failed: %s", kind, exc)
 
 
-def _prioritize_by_acceptance(drivers: list, pickup_lat: float, pickup_lng: float) -> list:
-    """Acceptance rate as a tie-break AFTER distance/ETA, never before it:
-    the incoming order (haversine, possibly ETA-refined) is preserved except
-    that runs of CONSECUTIVE drivers falling in the same 1 km distance
-    bucket are re-sorted by acceptance rate, best first. Sorting the whole
-    list by (bucket, rate) would silently undo the ETA ordering — a driver
-    2 km out who arrives sooner must stay ahead of a closer, slower one."""
-    out: list = []
+def _tie_runs(drivers: list, pickup_lat: float, pickup_lng: float) -> list[list]:
+    """Runs of CONSECUTIVE drivers in the same 1 km distance bucket: the
+    "equally close" drivers a tie-break may reorder."""
+    runs: list[list] = []
     i = 0
     while i < len(drivers):
         bucket = int(
@@ -209,10 +205,46 @@ def _prioritize_by_acceptance(drivers: list, pickup_lat: float, pickup_lng: floa
             / _ACCEPTANCE_BUCKET_KM
         ) == bucket:
             j += 1
-        group = sorted(drivers[i:j], key=_acceptance_rate, reverse=True)
-        out.extend(group)
+        runs.append(drivers[i:j])
         i = j
+    return runs
+
+
+def _prioritize_by_acceptance(drivers: list, pickup_lat: float, pickup_lng: float,
+                              priority: dict[int, int] | None = None) -> list:
+    """Acceptance rate as a tie-break AFTER distance/ETA, never before it:
+    the incoming order (haversine, possibly ETA-refined) is preserved except
+    that runs of CONSECUTIVE drivers falling in the same 1 km distance
+    bucket are re-sorted by acceptance rate, best first. Sorting the whole
+    list by (bucket, rate) would silently undo the ETA ordering — a driver
+    2 km out who arrives sooner must stay ahead of a closer, slower one.
+
+    [priority] (driver id -> 1) puts a driver first inside its tie before
+    acceptance: the level perks (services/driver_levels.tie_priority)."""
+    prio = priority or {}
+    out: list = []
+    for run in _tie_runs(drivers, pickup_lat, pickup_lng):
+        out.extend(sorted(run, key=lambda d: (prio.get(d.id, 0), _acceptance_rate(d)), reverse=True))
     return out
+
+
+async def _level_tie_priority(drivers: list, pickup_lat: float, pickup_lng: float) -> dict[int, int]:
+    """Level perks for equally close drivers (owner 2026-12-11): Elite first
+    in any tie; Platino and Elite first at an airport pickup. Only drivers
+    who are actually tied are looked up; any failure = no priority."""
+    try:
+        tied = [d for run in _tie_runs(drivers, pickup_lat, pickup_lng) if len(run) > 1 for d in run]
+        if not tied:
+            return {}
+        from services import driver_levels
+        from services.airports import airport_near
+        airport = airport_near(pickup_lat, pickup_lng) is not None
+        levels = await driver_levels.levels_of(tied, timeout_s=1.5)
+        return {d_id: 1 for d_id, lvl in levels.items()
+                if driver_levels.tie_priority(lvl, airport)}
+    except Exception as exc:
+        logging.warning("[Dispatch] level tie-break skipped: %s", exc)
+        return {}
 
 
 def _filter_by_destination(drivers: list, dropoff_lat, dropoff_lng) -> list:
@@ -735,7 +767,10 @@ async def _find_nearest_drivers(
     # drivers heading the other way, and chained candidates are re-ordered
     # by how little the pickup detours their current leg.
     if len(drivers) > 1:
-        drivers = _prioritize_by_acceptance(drivers, pickup_lat, pickup_lng)
+        drivers = _prioritize_by_acceptance(
+            drivers, pickup_lat, pickup_lng,
+            await _level_tie_priority(drivers, pickup_lat, pickup_lng),
+        )
     drivers = _filter_by_destination(drivers, dropoff_lat, dropoff_lng)
     drivers = await _order_chained_by_detour(db, drivers, pickup_lat, pickup_lng)
 

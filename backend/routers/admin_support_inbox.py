@@ -166,6 +166,17 @@ async def support_inbox(db: AsyncSession = Depends(get_db)):
     for row in out:
         row["user_photo_face"] = faces.get(row["user_id"])
 
+    # Level perk (services/driver_levels.py): Oro and up go first among the
+    # people waiting; the panel sorts by "priority" and shows the level.
+    from services import driver_levels
+    open_drivers = {u.id: u for c, u in rows
+                    if u is not None and (u.role or "") == "driver" and (c.status or "open") != "closed"}
+    levels = await driver_levels.levels_of(open_drivers.values(), timeout_s=2.0)
+    for row in out:
+        lvl = levels.get(row["user_id"], 0)
+        row["level"] = driver_levels.LEVELS[lvl] if lvl >= driver_levels.ORO else None
+        row["priority"] = 1 if lvl >= driver_levels.ORO else 0
+
     # How long each waiting person has waited: since their first message
     # after the last reply (not their last one — three messages in 10 min
     # is a 10-min wait).

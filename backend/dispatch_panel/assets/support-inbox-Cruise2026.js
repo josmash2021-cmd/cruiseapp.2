@@ -209,6 +209,8 @@ const tripSt=s=>TRIP_ST[s]||String(s||"—");
 const LANG={es:"Español",en:"Inglés"};
 function appLabel(u){const os=String(u.platform||"").toLowerCase();const dev=os==="ios"?"iPhone":os==="android"?"Android":os==="web"?"Web":(u.platform||"");return[dev,u.app_version||""].filter(Boolean).join(" · ")||"—"}
 const roleLabel=r=>r==="driver"?"Conductor":"Pasajero";
+// Driver level (services/driver_levels.py): Oro and up wait first.
+const LEVEL_LABEL={oro:"Oro",platino:"Platino",elite:"Élite"};
 const isUserRole=r=>r==="rider"||r==="driver"||r==="user";
 function previewOf(c){const raw=String(c.last_message||"");const t=raw.startsWith(ATT)?(raw.split("?")[0].toLowerCase().endsWith(".pdf")?"📄 Documento":"📷 Foto"):raw.replace(/\s+/g," ");if(!t)return c.subject||"Sin mensajes";if(c.last_sender_role==="dispatch")return`Tú: ${t}`;if(c.last_sender_role==="bot")return`Robot: ${t}`;if(c.last_sender_role==="system")return t;return t}
 const FILTERS=[["wait","Esperan respuesta"],["person","Con una persona"],["bot","Con el robot"],["all","Todos"],["closed","Cerrados"]];
@@ -297,7 +299,7 @@ function Inbox({data,err,chatId,filter,setFilter,role,setRole,search,setSearch,o
  const match=c=>{const q=search.trim();if(!q)return true;const n=q.replace(/^#/,"");if(/^\d+$/.test(n)){if(String(c.id)===n||String(c.user_id)===n)return true;if(n.length>=3&&String(c.user_phone||"").replace(/\D/g,"").includes(n))return true;return!!(tripUsers&&tripUsers.has(c.user_id))}return fold(c.user_name).includes(fold(q))};
  const counts=Object.fromEntries(FILTERS.map(([f])=>[f,chats.filter(c=>inFilter(c,f)).length]));
  const list=chats.filter(c=>inFilter(c,filter)&&match(c));
- if(filter==="wait")list.sort((a,b)=>(toDate(a.waiting_since)||0)-(toDate(b.waiting_since)||0));
+ if(filter==="wait")list.sort((a,b)=>((b.priority||0)-(a.priority||0))||((toDate(a.waiting_since)||0)-(toDate(b.waiting_since)||0)));
  else list.sort((a,b)=>((toDate(b.last_message_at||b.updated_at)||0)-(toDate(a.last_message_at||a.updated_at)||0)));
  const botWaiting=bot&&Array.isArray(bot.waiting_on_answer)?bot.waiting_on_answer.length:0;
  return el("div",{className:"si-col si-inbox"},
@@ -312,7 +314,7 @@ function Inbox({data,err,chatId,filter,setFilter,role,setRole,search,setSearch,o
    list.map(c=>el("button",{type:"button",key:c.id,className:c.id===chatId?"si-item on":"si-item",onClick:()=>onPick(c.id)},
     el(Avatar,{name:c.user_name,role:c.user_role,photo:c.user_photo,face:c.user_photo_face}),
     el("span",{style:{display:"flex",flexDirection:"column",gap:3,minWidth:0}},
-     el("span",{className:"si-nm"},el("span",null,c.user_name),el("span",{className:"si-role"},roleLabel(c.user_role))),
+     el("span",{className:"si-nm"},el("span",null,c.user_name),el("span",{className:"si-role"},roleLabel(c.user_role)),c.level&&LEVEL_LABEL[c.level]?el("span",{className:"si-role",style:{color:"#E8C547",borderColor:"rgba(232,197,71,.45)"},title:"Nivel del conductor: va primero en la fila"},LEVEL_LABEL[c.level]):null),
      el("span",{className:"si-prev"},previewOf(c))),
     el("span",{className:"si-time"},listTime(c.last_message_at||c.updated_at),
      c.waiting&&c.waiting_since?el("span",{className:"si-wait"},waitText(c.waiting_since)):null,

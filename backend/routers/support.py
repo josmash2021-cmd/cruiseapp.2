@@ -1077,8 +1077,17 @@ THIS USER IS A DRIVER. What you know about their side:
   vehicle type (sedan, comfort, compact, premium, vip alike). This is
   the real number; you may state it.
 - Payouts and bank/card linking go through Stripe Connect.
-- Cruise Level is a tier earned on ratings: Bronze, Silver, Gold, Platinum,
-  Diamond.
+- Levels (Niveles): every month the driver earns points — 1 per $1 earned
+  on completed trips, x2 in peak hours (Mon-Fri 6-9 AM and 4-7 PM, Fri and
+  Sat 9 PM-2 AM), +1 per $1 when the month's acceptance is 85% or more.
+  Plata 0, Oro 600 (rating 4.80), Platino 1,500 (4.85), Elite 3,000 (4.90).
+  Reaching the points moves them up that same day and they keep the level
+  all next month; falling short drops ONE level the next month. Perks: Oro
+  and up get support priority; Platino and up go first between equally
+  close drivers at an airport pickup; Elite goes first in any such tie and
+  a person answers their support chat directly. They see it all in the
+  menu under Levels. There is no airport queue and no early access to
+  reservations — never promise either.
 - They upload documents (licence, insurance, registration) for review.
 - Offers cascade to the nearest drivers; declining is allowed.
 
@@ -2648,6 +2657,40 @@ async def _check_chat_inactivity(chat_id: int):
     finally:
         _inactivity_tasks.pop(chat_id, None)
 
+async def _is_elite_driver(db: AsyncSession, user: User) -> bool:
+    if (user.role or "") != "driver":
+        return False
+    try:
+        from services import driver_levels
+        return await driver_levels.level_of(db, user) >= driver_levels.ELITE
+    except Exception:
+        return False
+
+
+async def _open_elite_chat(db: AsyncSession, user: User, chat: SupportChat, locale: str) -> dict:
+    """An Elite driver's new chat: no bot greeting, a small note that a
+    person answers. Never says dispatch/operator (no_dispatch_wording)."""
+    note = ("Eres Élite: te atiende directamente una persona de soporte. Cuéntanos qué pasó."
+            if (locale or "").startswith("es") else
+            "You're Elite: a support person answers you directly. Tell us what happened.")
+    msg = SupportMessage(chat_id=chat.id, sender_id=None, sender_role="system", message=note)
+    db.add(msg)
+    await db.commit()
+    await db.refresh(msg)
+    if _HAS_FIRESTORE:
+        try:
+            firestore_sync.sync_support_chat(chat.id, user.id, user.first_name, user.last_name,
+                                              user.photo_url, user.role, chat.subject, chat.status)
+            firestore_sync.sync_support_message(chat.id, msg.id, 0, "Sistema", "system", note)
+        except Exception as e:
+            logging.error("Firestore support chat sync failed: %s", e)
+    return {"id": chat.id, "user_id": chat.user_id, "status": chat.status,
+            "subject": chat.subject, "agent_name": _shown_agent_name(chat),
+            "agent_avatar": (user.role or "rider").lower(),
+            "bot_phase": chat.bot_phase,
+            "created_at": chat.created_at.isoformat() if chat.created_at else None}
+
+
 @router.post("/support/chats", dependencies=[Depends(_verify_api_key)])
 async def create_or_get_support_chat(request: Request, user: User = Depends(_get_current_user), db: AsyncSession = Depends(get_db)):
     """Create a new support chat or return existing open one for this user."""
@@ -2765,11 +2808,19 @@ async def _get_or_create_support_chat(user: User, db: AsyncSession, subject: str
     # rider assistant and the driver assistant open with different names
     # and different welcomes, because what each one can settle is different.
     agent = _agent_for_role(user.role or "rider")
+    # Elite drivers talk to a person straight away, no bot (level perk,
+    # services/driver_levels.py): the chat opens with a person and the bot
+    # never answers it.
+    elite = await _is_elite_driver(db, user)
     chat = SupportChat(user_id=user.id, subject=subject or "Soporte general",
-                       bot_phase="welcome", locale=locale, agent_name=agent)
+                       bot_phase="dispatch_takeover" if elite else "welcome",
+                       locale=locale, agent_name=agent)
     db.add(chat)
     await db.commit()
     await db.refresh(chat)
+
+    if elite:
+        return await _open_elite_chat(db, user, chat, locale)
 
     # The opening line.
     #
@@ -3360,6 +3411,10 @@ async def send_support_message(chat_id: int, request: Request, user: User = Depe
     db.add(msg)
     chat.updated_at = datetime.now(timezone.utc)
     chat.last_user_message_at = datetime.now(timezone.utc)
+    # A chat the bot still has, from a driver who is Elite now: a person
+    # takes it from this message on (level perk).
+    if (chat.bot_phase or "") not in _HANDED_OVER_PHASES and await _is_elite_driver(db, user):
+        chat.bot_phase = "dispatch_takeover"
     await db.commit()
     await db.refresh(msg)
 

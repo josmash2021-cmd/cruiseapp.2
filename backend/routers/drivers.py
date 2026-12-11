@@ -3094,7 +3094,18 @@ async def get_driver_stats(driver_id: int, user: User = Depends(_get_current_use
         "avg_rating": effective_rating,
         "ratings_count": ratings_count,
         "cruise_level": correct_level,
+        # The monthly level (Plata/Oro/Platino/Elite, services/driver_levels):
+        # what the menu and profile show from the build that has the Levels
+        # page. cruise_level stays for older builds and the quests.
+        "level": await _monthly_level(db, driver_obj),
     }
+
+
+async def _monthly_level(db, driver) -> str | None:
+    if driver is None or (driver.role or "") != "driver":
+        return None
+    from services import driver_levels
+    return driver_levels.LEVELS[await driver_levels.level_of(db, driver)]
 
 
 # â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•

@@ -1013,10 +1013,13 @@ void main() {
       expect(tunnel.contains('_speedMps > 0 &&'), isTrue);
       expect(tunnel.contains('const Duration(seconds: 3)'), isTrue);
       expect(tunnel.contains('_speedStale = true'), isTrue);
-      final box = bodyOf(nav, 'Widget _buildSpeedBox() {', maxLen: 1600);
-      expect(box.contains("_speedStale ? '–' : '\$mph'"), isTrue);
+      // The box is NavSpeedCard now (2026-12-11, the limit on top).
+      expect(nav.contains('stale: _speedStale,'), isTrue);
+      final card = File('lib/screens/driver/nav_speed_card.dart')
+          .readAsStringSync().replaceAll('\r\n', '\n');
+      expect(card.contains("widget.stale ? '–' : '\${widget.mph}'"), isTrue);
       // Gold (owner 2026-11-04); red only over the posted limit (2026-12-11).
-      expect(box, contains('color: over ? _speedingRed : kNavGold,'),
+      expect(card, contains('color: over ? kSpeedingRed : kNavGold,'),
           reason: 'owner 2026-11-04: the speed number is gold');
     });
 

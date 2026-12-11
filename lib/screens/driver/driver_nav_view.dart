@@ -13,7 +13,6 @@ import '../../config/api_keys.dart';
 import '../../config/map_theme.dart';
 import '../../config/mapbox_config.dart';
 import '../../l10n/app_localizations.dart';
-import '../../l10n/nav_strings.dart';
 import '../../map/camera_action_gate.dart';
 import '../../map/dest_building.dart';
 import '../../map/driver_road_lock.dart';
@@ -22,6 +21,7 @@ import '../../map/nav_dest_markers.dart';
 import '../../map/nav_off_route.dart';
 import '../../map/route_follower.dart';
 import '../../map/speed_limits.dart';
+import 'nav_speed_card.dart';
 import '../../map/map_surface_coordinator.dart';
 import '../../map/web_map_view.dart';
 import '../../models/lat_lng.dart';
@@ -807,7 +807,7 @@ class DriverNavViewState extends State<DriverNavView>
   // car turns, never backwards. The same follower now draws the driver's
   // arrow on the route, ticked every frame before the camera writes; off
   // the line (or before its first fix) the dot's glide still draws it.
-  final RouteFollower _follower = RouteFollower();
+  final RouteFollower _follower = RouteFollower(sameClock: true);
   List<LatLng>? _followerRoute;
   LatLng? _prevFixLL;
   double? _courseDeg;
@@ -4983,77 +4983,13 @@ class DriverNavViewState extends State<DriverNavView>
     return Icons.straight_rounded;
   }
 
-  Widget _buildSpeedBox() {
-    final mph = (_speedMps * 2.23694).round();
-    final limit = _speedLimitMph;
-    final over = !_speedStale && SpeedLimits.speeding(mph, limit);
-    final speedBox = AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      width: 64,
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      decoration: BoxDecoration(
-        color: over
-            ? const Color(0xFF3A0D12).withValues(alpha: 0.94)
-            : _navyBar.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-            color: over
-                ? _speedingRed.withValues(alpha: 0.85)
-                : Colors.white.withValues(alpha: 0.10)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            _speedStale ? '–' : '$mph',
-            // The number in the nav gold (owner 2026-11-04); red over the
-            // limit, like Lyft and Google.
-            style: TextStyle(
-              color: over ? _speedingRed : kNavGold,
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              height: 1,
-            ),
-          ),
-          const SizedBox(height: 2),
-          const Text(
-            'mph',
-            style: TextStyle(
-              color: Colors.white54,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // The posted limit, above the speed (owner 2026-12-11): the white
-        // US sign, only where the map knows it. Grows in and folds away
-        // the same way (an unknown street has no sign at all).
-        AnimatedSize(
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.bottomCenter,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            child: limit == null
-                ? const SizedBox(key: ValueKey('no-limit'), width: 64)
-                : Padding(
-                    key: ValueKey('limit-$limit'),
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: _SpeedLimitSign(mph: limit),
-                  ),
-          ),
-        ),
-        speedBox,
-      ],
-    );
-  }
+  /// The speed with the posted limit on top, one card (owner 2026-12-11,
+  /// option 1): see NavSpeedCard.
+  Widget _buildSpeedBox() => NavSpeedCard(
+        mph: (_speedMps * 2.23694).round(),
+        limit: _speedLimitMph,
+        stale: _speedStale,
+      );
 
   Widget _roundMapBtn({
     required IconData icon,
@@ -5100,74 +5036,4 @@ class _NavSign {
   final double s;
   final NavFurniture f;
   mapbox.PointAnnotation? annot;
-}
-
-/// Red of the mph box over the limit.
-const Color _speedingRed = Color(0xFFFF5A5F);
-
-/// The US speed-limit sign above the mph box (owner 2026-12-11): white,
-/// a black rounded border inside, the words and the number in black — read
-/// at a glance like the one on the pole. Same width as the mph box.
-class _SpeedLimitSign extends StatelessWidget {
-  const _SpeedLimitSign({required this.mph});
-
-  final int mph;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = S.of(context);
-    final lines = s.speedLimitSignLines;
-    return Semantics(
-      label: s.speedLimitSemantics(mph),
-      excludeSemantics: true,
-      child: Container(
-        width: 64,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.35),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(2, 4, 2, 3),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: Colors.black, width: 1.6),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final l in lines)
-                Text(
-                  l,
-                  maxLines: 1,
-                  style: const TextStyle(
-                    color: Colors.black,
-                    fontSize: 8.5,
-                    fontWeight: FontWeight.w800,
-                    height: 1.1,
-                    letterSpacing: 0.3,
-                  ),
-                ),
-              Text(
-                '$mph',
-                style: const TextStyle(
-                  color: Colors.black,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  height: 1.05,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }

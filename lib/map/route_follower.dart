@@ -27,9 +27,23 @@ import '../models/lat_lng.dart';
 /// Pure (no Flutter, no map): the rider tracking controller feeds it fixes
 /// and ticks it every frame; it is tested on its own.
 class RouteFollower {
-  RouteFollower({DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+  RouteFollower({DateTime Function()? clock, this.sameClock = false})
+      : _now = clock ?? DateTime.now;
 
   final DateTime Function() _now;
+
+  /// The fixes come from THIS phone (the driver's own navigation, owner
+  /// 2026-12-11 "un conductor reportó que había como delay"): their capture
+  /// time is on our own clock, so its age is known exactly — the phone hands
+  /// a fix over a few tenths of a second after measuring it, and the arrow
+  /// is aimed that much further on. The rider's car (fixes from another
+  /// phone, another clock) keeps the estimate below. A capture time that
+  /// does not look like ours (older than 3 s, or in the future: a phone
+  /// whose clock is off) falls back to the estimate too.
+  final bool sameClock;
+
+  /// How old a same-clock fix may be and still be taken at its word.
+  static const double sameClockMaxAgeSec = 3.0;
 
   /// A fix farther than this from the route is the driver off it: the
   /// follower steps aside (the free glide takes the car).
@@ -87,6 +101,9 @@ class RouteFollower {
   double _fs = 0, _fv = 0;
   double _p00 = 0, _p01 = 0, _p11 = 0;
   DateTime? _fixAt;
+  // When the last fix reached us ([sameClock]): the guess's silence counts
+  // from here, its age from [_fixAt].
+  DateTime? _arrivedAt;
   double? _fixTsMs;
   final List<double> _offsetsMs = [];
   double _corr = 0;
@@ -187,6 +204,7 @@ class RouteFollower {
     _u = 0;
     _filtered = false;
     _fixAt = null;
+    _arrivedAt = null;
     _fixTsMs = null;
     _corr = 0;
     _corrAt = null;
@@ -216,7 +234,13 @@ class RouteFollower {
     // clocks' gap plus the trip over the network; its smallest recent value
     // is the gap plus the fastest trip.
     var cap = now;
-    if (ts != null) {
+    final ageMs = ts == null ? null : now.millisecondsSinceEpoch - ts;
+    if (sameClock &&
+        ageMs != null &&
+        ageMs >= 0 &&
+        ageMs <= sameClockMaxAgeSec * 1000) {
+      cap = DateTime.fromMillisecondsSinceEpoch(ts!.round());
+    } else if (ts != null) {
       _offsetsMs.add(now.millisecondsSinceEpoch - ts);
       if (_offsetsMs.length > 12) _offsetsMs.removeAt(0);
       final floor = _offsetsMs.reduce(math.min);
@@ -274,6 +298,7 @@ class RouteFollower {
     if (_fv < 0) _fv = 0;
     if (reported != null && reported < parkedMps) _fv = 0; // parked
     _fixAt = cap;
+    _arrivedAt = now;
     _fixTsMs = ts;
     _onRoute = true;
     // Keep the guess where it was this instant and ease the difference out.
@@ -357,7 +382,24 @@ class RouteFollower {
   double _lead(DateTime now) {
     final at = _fixAt;
     if (at == null) return 0;
+    final arrived = _arrivedAt;
+    if (sameClock && arrived != null) {
+      // Same clock: the hand-over delay is known and always counted; only
+      // the silence AFTER the fix arrived is eased (otherwise a fix that
+      // took 0.6 s to arrive reached the knee before the next one landed,
+      // and the arrow slowed and surged once a second).
+      final handOver =
+          math.max(0.0, arrived.difference(at).inMicroseconds / 1e6);
+      final since = math.max(0.0, now.difference(arrived).inMicroseconds / 1e6);
+      return handOver + _eased(since);
+    }
     final age = math.max(0.0, now.difference(at).inMicroseconds / 1e6);
+    return _eased(age);
+  }
+
+  /// Seconds of silence → seconds of guess: one for one up to the knee,
+  /// then easing to a stop at [maxLeadSec].
+  static double _eased(double age) {
     const knee = maxLeadSec * 0.6;
     if (age <= knee) return age;
     return knee +
@@ -370,7 +412,13 @@ class RouteFollower {
   double _aimSpeed(DateTime now) {
     final at = _fixAt;
     if (at == null) return 0;
-    final age = math.max(0.0, now.difference(at).inMicroseconds / 1e6);
+    final arrived = _arrivedAt;
+    final age = math.max(
+        0.0,
+        now
+                .difference(sameClock && arrived != null ? arrived : at)
+                .inMicroseconds /
+            1e6);
     const knee = maxLeadSec * 0.6;
     final grow =
         age <= knee ? 1.0 : math.exp(-(age - knee) / (maxLeadSec - knee));

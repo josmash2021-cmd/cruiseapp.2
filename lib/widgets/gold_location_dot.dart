@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart' show rootBundle;
 
 import '../utils/smooth_motion.dart';
 
@@ -33,7 +32,6 @@ class GoldLocationDot {
   final bool heading;
 
   static const Color _gold = Color(0xFFE8C547);
-  static const Color _body = Color(0xFF07070A);
   static const double _canvasSize = 160.0;
 
   /// Exposed so [GoldLocationDotOverlay] scales into the same coordinate
@@ -191,42 +189,10 @@ class GoldLocationDot {
   /// once per launch instead of once per screen.
   static final Map<bool, Uint8List> _frameCache = <bool, Uint8List>{};
 
-  // ── The driver badge artwork ──────────────────────────────────────────
-  //
-  // The badge used to be drawn with three circles and a four-point path.
-  // It is a supplied PNG now, decoded once and stamped into the same
-  // 40-unit circle those shapes filled — so every size downstream
-  // (driverIconSize, driverOverlaySize, the overlay's canvas scale) keeps
-  // working off the numbers it already had. Nothing about the marker's
-  // dimensions changed; only what is inside the circle.
-
-  /// Decoded once per process. Null until the load finishes, or forever if
-  /// it fails — [_paintHeadingBadge] draws the old vector badge in that case.
-  static ui.Image? _badgeImage;
-
-  /// Memoises the load, including a failed one. Retrying per frame would
-  /// hammer the asset bundle for a file that is not going to appear.
-  static Future<void>? _badgeLoad;
-
-  /// Bumped when the artwork lands, so a painter that already drew the
-  /// fallback has something to compare and knows to draw again.
-  static int _artworkGeneration = 0;
-
-  static Future<void> _ensureBadgeImage() {
-    if (_badgeImage != null) return Future<void>.value();
-    return _badgeLoad ??= () async {
-      try {
-        final data = await rootBundle.load('assets/markers/driver_arrow.png');
-        final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
-        _badgeImage = (await codec.getNextFrame()).image;
-        _artworkGeneration++;
-      } catch (e) {
-        // Not fatal. The vector badge below is a complete marker on its own,
-        // and a driver with no arrow at all is the failure that matters.
-        debugPrint('[GoldLocationDot] badge artwork failed to load: $e');
-      }
-    }();
-  }
+  /// Bumped if the badge artwork ever changes at runtime, so a painter
+  /// that already drew can tell it must draw again. The badge is painted
+  /// in code now (design D, 2026-12-11), so it stays 0.
+  static const int _artworkGeneration = 0;
 
   Uint8List? _frame;
   Uint8List? _frameHiRes;
@@ -345,12 +311,6 @@ class GoldLocationDot {
     // the pause could never come back — the arrow was simply gone for the
     // life of the screen. Calling build() is a request to run again.
     _isDisposing = false;
-
-    // The artwork before anything else, because the raster below bakes it in.
-    // A badge rasterised while the PNG was still loading would be cached as
-    // the vector fallback and stay that way for the rest of the process.
-    // Only the heading badge uses it; the plain dot is still all vectors.
-    if (heading) await _ensureBadgeImage();
 
     // Already rasterised once in this process — reuse it. This is the path
     // every screen after the first takes, and it cannot fail: no canvas, no
@@ -544,73 +504,47 @@ class GoldLocationDot {
 
   /// The driver badge: black disc, gold ring, white arrow pointing north.
   static void _paintHeadingBadge(Canvas canvas, Offset center) {
-    // No halo. A gold glow around the badge read as a light source under
-    // the car; the black shadow in paintHeadingShadow is what lifts it off
-    // the street, and two competing treatments cancelled each other out.
-    // The supplied badge, stamped into exactly the circle the vector one
-    // filled: a 40-unit square centred on the same point, which is what
-    // `drawCircle(center, _dotR)` covered. The asset is cropped to its own
-    // artwork and squared around its centre (see the marker build script),
-    // so its disc lands edge to edge in that square — same diameter, same
-    // centre of rotation.
-    final img = _badgeImage;
-    if (img != null) {
-      canvas.drawImageRect(
-        img,
-        Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
-        Rect.fromCircle(center: center, radius: _dotR),
-        Paint()
-          ..isAntiAlias = true
-          // The source is 512 px landing in a 40-unit box that is itself
-          // drawn at a few different scales — a 12:1 reduction, where
-          // anything below `high` shows the ring aliasing into a dashed
-          // line as the marker turns.
-          ..filterQuality = FilterQuality.high,
-      );
-      return;
-    }
-
-    // ── Fallback: the badge drawn by hand ──────────────────────────────
-    // Reached only when the asset fails to decode. Same shape, same sizes.
-
-    // Black body.
-    canvas.drawCircle(center, _dotR, Paint()..color = _body);
-
-    // Gold ring around it.
+    // Design D without its halo (owner 2026-12-11, options page
+    // https://claude.ai/artifact/DAQTGFCArLRANJXrvfptfu: "D pero sin esa luz
+    // que lo rodea"): a deep navy disc, a thin gold ring and a white
+    // navigation arrow. Painted here — not the old supplied PNG — so it
+    // ships in a patch (OTA cannot add or swap assets) and stays sharp at
+    // every size the marker is drawn. No glow: the black shadow in
+    // paintHeadingShadow is what lifts it off the street.
+    canvas.drawCircle(center, _dotR, Paint()..color = _badgeNavy);
     canvas.drawCircle(
       center,
-      _dotR - 1.75,
+      _dotR - _ringWidth / 2,
       Paint()
         ..color = _gold
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.5,
+        ..strokeWidth = _ringWidth,
     );
 
-    // White arrow, drawn pointing north — the map turns it.
-    //
-    // The notch in the base is what makes it read as a direction arrow
-    // rather than a triangle; it is the shape every navigation app uses,
-    // and the one the driver already knows from Google Maps.
-    const tipY = -11.5; // apex, relative to centre
-    const baseY = 9.5; // outer corners
-    const notchY = 4.0; // centre of the base, pulled up
-    const halfW = 8.6;
+    // White arrow, drawn pointing north — the map turns it. The notch in
+    // the base makes it read as a direction, not a triangle.
+    const tipY = -13.0; // apex, relative to centre
+    const baseY = 12.1; // outer corners
+    const notchY = 6.4; // centre of the base, pulled up
+    const halfW = 10.2;
     final arrow = Path()
       ..moveTo(center.dx, center.dy + tipY)
       ..lineTo(center.dx + halfW, center.dy + baseY)
       ..lineTo(center.dx, center.dy + notchY)
       ..lineTo(center.dx - halfW, center.dy + baseY)
       ..close();
-
-    // Shadow under the arrow so it survives against the gold ring.
     canvas.drawPath(
       arrow,
       Paint()
-        ..color = Colors.black.withValues(alpha: 0.55)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
+        ..color = Colors.black.withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5),
     );
     canvas.drawPath(arrow, Paint()..color = Colors.white);
   }
+
+  /// The badge's disc and the width of its gold ring (design D).
+  static const Color _badgeNavy = Color(0xFF0B1530);
+  static const double _ringWidth = 2.8;
 
   /// Restart the ticker if it was stopped (e.g. after app resume).
   /// Safe to call multiple times. No-op if [dispose] has already been called.

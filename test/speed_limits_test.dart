@@ -68,18 +68,14 @@ void main() {
     expect(SpeedLimits.speeding(80, null), isFalse);
   });
 
-  test('the nav shows the sign above the mph and reads the route answer', () {
+  test('the nav shows the speed card and reads the route answer', () {
     final v = File('lib/screens/driver/driver_nav_view.dart')
         .readAsStringSync()
         .replaceAll('\r\n', '\n');
-    final box = v.substring(v.indexOf('Widget _buildSpeedBox() {'));
-    final sign = box.indexOf('_SpeedLimitSign(mph: limit)');
-    final mph = box.indexOf('        speedBox,');
-    expect(sign, isNonNegative);
-    expect(mph, greaterThan(sign), reason: 'the sign sits ABOVE the speed');
+    expect(v, contains('Widget _buildSpeedBox() => NavSpeedCard('));
+    expect(v, contains('limit: _speedLimitMph,'));
     expect(v, contains('_limits = result.speedLimits;'));
     expect(v, contains('final limit = _limits.at(fixLL);'));
-    expect(v, contains('color: over ? _speedingRed : kNavGold,'));
     final dir = File('lib/services/directions_service.dart').readAsStringSync();
     expect(dir, contains('speedLimits: SpeedLimits.fromMapboxRoute(route),'));
     expect(dir, contains('annotations=maxspeed'));

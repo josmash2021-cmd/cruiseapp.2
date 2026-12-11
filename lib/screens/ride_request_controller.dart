@@ -1596,7 +1596,7 @@ extension _RideRequestController on _RideRequestScreenState {
           }
           if (!mounted) return false;
           if (!hasChargeable) {
-            final saved = await _saveCardViaWalletSheet();
+            final saved = await _saveCardViaWalletSheet(_holdAmountCents(option));
             if (!mounted) return false;
             if (!saved) {
               _stuckPaymentFuse?.cancel();
@@ -2209,17 +2209,38 @@ extension _RideRequestController on _RideRequestScreenState {
   /// needs a chargeable card on file for the off-session authorisation.
   /// A wallet-only rider has none until they pay once — so the first
   /// scheduled booking with Apple/Google Pay opens the wallet sheet on a
-  /// $0 SetupIntent that saves the card, then books (2026-08-29).
-  Future<bool> _saveCardViaWalletSheet() async {
+  /// SetupIntent that saves the card, then books (2026-08-29).
+  ///
+  /// 2026-12-10: not one wallet save had ever succeeded at Stripe (47
+  /// SetupIntents: 10 cards, 0 wallets; the wallet ones never reached Stripe
+  /// — no error on the intent). The sheet was a single $0.00 FINAL item,
+  /// which no Stripe example uses. Now: the reservation's price as a
+  /// PENDING item (Apple's shape for "charged later, final amount not yet
+  /// known"); nothing is charged here — Stripe only validates the card. A
+  /// wallet that is not set up says so, and any other failure is SHOWN
+  /// (it used to return silently, so nobody ever saw the reason).
+  Future<bool> _saveCardViaWalletSheet(int amountCents) async {
     if (kIsWeb) return true;
+    final s = S.of(context);
+    final isApple = _selectedPaymentMethod == 'apple_pay';
     try {
+      final supported = await stripe.Stripe.instance.isPlatformPaySupported();
+      if (!mounted) return false;
+      if (!supported) {
+        _messenger?.showSnackBar(SnackBar(
+            content: Text(isApple
+                ? s.applePayNotSetUp
+                : s.googlePayError(s.googlePaySetUpInWallet))));
+        return false;
+      }
       final clientSecret = await ApiService.createSetupIntent();
+      if (!mounted) return false;
       if (clientSecret == null) return false;
       if (clientSecret.startsWith('seti_mock') ||
           clientSecret.startsWith('mock_')) {
         return true;
       }
-      final isApple = _selectedPaymentMethod == 'apple_pay';
+      final amount = (amountCents.clamp(100, 1000000) / 100).toStringAsFixed(2);
       final si = await stripe.Stripe.instance.confirmPlatformPaySetupIntent(
         clientSecret: clientSecret,
         confirmParams: isApple
@@ -2228,7 +2249,8 @@ extension _RideRequestController on _RideRequestScreenState {
                   cartItems: [
                     stripe.ApplePayCartSummaryItem.immediate(
                       label: 'Cruise',
-                      amount: '0.00',
+                      amount: amount,
+                      isPending: true,
                     ),
                   ],
                   merchantCountryCode: 'US',
@@ -2256,9 +2278,20 @@ extension _RideRequestController on _RideRequestScreenState {
     } on stripe.StripeException catch (e) {
       debugPrint('[Wallet] setup sheet: ${e.error.code} - ${e.error.message}');
       // Canceled means the rider backed out of the sheet — not an error.
+      if (e.error.code != stripe.FailureCode.Canceled && mounted) {
+        final why = e.error.localizedMessage ?? e.error.message ?? '${e.error.code}';
+        _messenger?.showSnackBar(SnackBar(
+            duration: const Duration(seconds: 8),
+            content: Text(isApple ? s.applePayError(why) : s.googlePayError(why))));
+      }
       return false;
     } catch (e) {
       debugPrint('[Wallet] setup sheet error: $e');
+      if (mounted) {
+        _messenger?.showSnackBar(SnackBar(
+            duration: const Duration(seconds: 8),
+            content: Text(isApple ? s.applePayError('$e') : s.googlePayError('$e'))));
+      }
       return false;
     }
   }

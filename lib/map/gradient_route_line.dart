@@ -4,13 +4,18 @@ import 'package:flutter/foundation.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 
 import '../models/lat_lng.dart';
+import 'route_label_shield.dart';
 
 /// The card rail's line on the map (owner 2026-11-04, "mismo diseño para la
 /// línea de ruta… la línea de la página de navegación hazla igual"): gold
 /// where the line starts, white where it ends. An annotation cannot carry a
 /// gradient, so this is a style layer: one GeoJSON source with
-/// `lineMetrics` (what makes `line-progress` exist) and one LineLayer under
-/// the street names. Annotations (pins, rings, the car) stay above it.
+/// `lineMetrics` (what makes `line-progress` exist) and one LineLayer OVER
+/// the street names, with a [RouteLabelShield] on the same source that
+/// keeps every name off the line (owner 2026-12-11: "letras de las calles
+/// no puede aparecer encima de la línea de ruta" — it used to go under
+/// them and the navigation's big street names sat on top of the route).
+/// Annotations (pins, rings, the car) stay above it.
 ///
 /// Writes are coalesced — one in flight, the latest pending — so a burst
 /// (the draw-on, the trim) never queues, and the LAST geometry always lands.
@@ -45,8 +50,11 @@ class GradientRouteLine {
     'rgba(255, 255, 255, 1)',
   ];
 
-  /// The layers the line goes under, first one the style has.
-  static const List<String> belowLayers = ['road-label-simple', 'road-label'];
+  /// The street-name layers the line goes OVER, first one the style has.
+  static const List<String> aboveLayers = ['road-label-simple', 'road-label'];
+
+  /// The shield that keeps the labels off this line.
+  String get shieldLayerId => '$layerId-shield';
 
   static String geoJson(List<LatLng> pts) => jsonEncode({
         'type': 'Feature',
@@ -111,17 +119,21 @@ class GradientRouteLine {
           lineGradientExpression: gradient,
         );
         var placed = false;
-        for (final below in belowLayers) {
-          if (!await style.styleLayerExists(below)) continue;
+        for (final above in aboveLayers) {
+          if (!await style.styleLayerExists(above)) continue;
           try {
-            await style.addLayerAt(layer, mapbox.LayerPosition(below: below));
+            await style.addLayerAt(layer, mapbox.LayerPosition(above: above));
             placed = true;
             break;
           } catch (_) {}
         }
         if (!placed) await style.addLayer(layer);
+        await RouteLabelShield.attach(style,
+            layerId: shieldLayerId, sourceId: sourceId);
       } else if (!_shown) {
         await style.setStyleLayerProperty(layerId, 'visibility', 'visible');
+        await RouteLabelShield.attach(style,
+            layerId: shieldLayerId, sourceId: sourceId);
       }
       _shown = true;
       return true;
@@ -149,6 +161,7 @@ class GradientRouteLine {
     try {
       if (await map.style.styleLayerExists(layerId)) {
         await map.style.setStyleLayerProperty(layerId, 'visibility', 'none');
+        await RouteLabelShield.setVisible(map.style, shieldLayerId, false);
         if (_faded) {
           _faded = false;
           await map.style.setStyleLayerProperty(layerId, 'line-opacity', 1.0);

@@ -3600,6 +3600,7 @@ void _showPaymentMethodPickerLegacy(AppColors c, RideOption? option) {
         _routeAnnot = null;
       }
     }
+    _shieldRoute(null);
     final ptMgr = _pointAnnotMgr;
     if (ptMgr != null) {
       if (_pickupAnnot != null) {

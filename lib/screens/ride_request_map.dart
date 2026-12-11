@@ -663,6 +663,21 @@ extension _RideRequestMap on _RideRequestScreenState {
       _routeAnnot = null;
       polyMgr.delete(annot).catchError((_) {});
     }
+    _shieldRoute(null);
+  }
+
+  /// Street names never on the gold line (owner 2026-12-11, "letras de las
+  /// calles no puede aparecer encima de la línea de ruta"): the line is an
+  /// annotation on top of the style, so a name under it came out sliced.
+  /// The shield takes the names off the whole route; null = the route left.
+  void _shieldRoute(List<LatLng>? points) {
+    final map = _mapCtrl;
+    if (map == null) return;
+    if (points == null || points.length < 2) {
+      unawaited(_routeShield.hide(map));
+      return;
+    }
+    unawaited(_routeShield.set(map, [List.of(points)]));
   }
 
   /// Ensure route polyline starts exactly at pickup pin and ends exactly at dropoff pin.
@@ -1551,6 +1566,7 @@ extension _RideRequestMap on _RideRequestScreenState {
       lineWidth: 2.5,
       lineJoin: mapbox.LineJoin.ROUND,
     ));
+    _shieldRoute(points);
 
     // ── Distance-based interpolation for ultra-smooth curves ──
     //
@@ -1687,6 +1703,7 @@ extension _RideRequestMap on _RideRequestScreenState {
   Future<void> _updateRouteAnnotation(List<LatLng> points) async {
     final mgr = _polylineAnnotMgr;
     if (mgr == null) return;
+    if (points.length >= 2) _shieldRoute(points);
     // Update single gold line if it exists
     if (_routeAnnot != null) {
       if (points.isEmpty) return;

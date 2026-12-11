@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 import '../models/lat_lng.dart';
 import '../utils/mapbox_safe.dart';
+import 'route_label_shield.dart';
 import 'tracking_route_glow.dart';
 
 /// ═══════════════════════════════════════════════════════════════════
@@ -66,6 +67,28 @@ class TrackingMapRoute {
   List<mapbox.Position>? _drawnCoords;
   bool _lineSettled = false;
 
+  // ── Street names off the line (owner 2026-12-11, "letras de las calles
+  // no puede aparecer encima de la línea de ruta") ──
+  //
+  // The gold lines are annotations, on top of the style, so a name under
+  // them came out sliced by the line. The shield covers the whole trip and
+  // the active leg; it moves only when the route itself changes (a swap, a
+  // reroute), never per frame with the erase. Written only while this map
+  // is the screen's map ([_isLive], the glow's gate): a handle kept past a
+  // revoke writes into whoever holds the surface next.
+  final RouteLabelShield _shield = RouteLabelShield('cruise-track-route');
+  bool Function()? _isLive;
+
+  void _syncShield() {
+    if (_isLive?.call() != true) return;
+    final lines = <List<LatLng>>[
+      if (_tripRoutePts.length >= 2) _tripRoutePts,
+      if (_routePts.length >= 2) _routePts,
+    ];
+    if (lines.isEmpty) return;
+    unawaited(_shield.set(map, lines));
+  }
+
   /// Create the glow for this map. The screen gates it per frame with
   /// [updateGlow]; [isLive] must turn false the moment the map surface is
   /// revoked or the screen goes away (the glow then stops for good and
@@ -84,6 +107,8 @@ class TrackingMapRoute {
           : null,
       anchorLayerId: () => _polylineAnnotMgr?.id,
     );
+    _isLive = isLive;
+    _syncShield();
   }
 
   /// Per frame: [allowed] = the phase rule (approach line before the
@@ -110,6 +135,8 @@ class TrackingMapRoute {
     _approachAnnot = null;
     _drawnCoords = null;
     _lineSettled = false;
+    // Style reload: the shield's source died with it.
+    _syncShield();
   }
 
   /// Inicializa la ruta del viaje
@@ -131,6 +158,7 @@ class TrackingMapRoute {
     _traveledM = 0;
     _tgtTraveledM = 0;
     _routeDrawDone = false;
+    _syncShield();
   }
 
   /// Point this component at a new active route.
@@ -154,6 +182,7 @@ class TrackingMapRoute {
       // glow on it (approach → trip swap at pickup).
       _lineSettled = false;
     }
+    _syncShield();
   }
 
   /// Cross-fade la línea brillante hacia [points] — el swap del re-routeo.
@@ -538,6 +567,8 @@ class TrackingMapRoute {
     // No line → the glow rests (hidden) on its next tick.
     _drawnCoords = null;
     _lineSettled = false;
+    // No line → the names come back.
+    if (_isLive?.call() == true) unawaited(_shield.hide(map));
 
     final mgr = _polylineAnnotMgr;
     if (mgr == null) return;
@@ -570,6 +601,7 @@ class TrackingMapRoute {
     // The glow's source and layer died with the style — rebuilt on the
     // first pass after the gold line is redrawn.
     _glow?.reset();
+    _shield.forget();
   }
 
   // ── Helpers privados ──

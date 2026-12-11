@@ -19,6 +19,7 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 import '../map/dest_building.dart';
 import '../map/map_features.dart';
 import '../map/place_door.dart';
+import '../map/route_label_shield.dart';
 import '../models/lat_lng.dart';
 import '../config/mapbox_config.dart';
 import '../config/map_theme.dart';
@@ -477,6 +478,9 @@ class _RideRequestScreenState extends State<RideRequestScreen>
   mapbox.PointAnnotation? _goldDotAnnot;
   mapbox.PointAnnotation? _userDotAnnot;
   mapbox.PolylineAnnotation? _routeAnnot;
+
+  /// Keeps the street names off the gold line (owner 2026-12-11).
+  final RouteLabelShield _routeShield = RouteLabelShield('cruise-ride-route');
 
   /// Newest camera frame waiting for the channel, and whether one is
   /// already travelling. The animation listeners produce frames faster than
@@ -1276,6 +1280,7 @@ class _RideRequestScreenState extends State<RideRequestScreen>
         _dropoffAnnot = null;
         _stopAnnot = null;
         _routeAnnot = null;
+        _routeShield.forget();
         // A dead surface takes any in-flight cinematic with it. Leaving
         // `_cinematicRunning` true blocked onMapCreated's redraw path, so
         // returning from the pickup pin page left the map bare (user report

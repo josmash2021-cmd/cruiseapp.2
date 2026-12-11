@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/foundation.dart';
@@ -48,6 +49,8 @@ extension type _JSMap._(JSObject _) implements JSObject {
   external void addLayer(JSObject layer, [JSAny? beforeId]);
   external void removeLayer(String id);
   external void removeSource(String id);
+  external bool hasImage(String id);
+  external void addImage(String id, JSObject image);
   external JSArray? queryRenderedFeatures(JSAny pointOrBox, JSAny? options);
   external void setPaintProperty(String layerId, String name, JSAny value);
   external void setLayoutProperty(String layerId, String name, JSAny value);
@@ -574,14 +577,62 @@ class WebMapControllerWeb extends WebMapController {
         if (_map.getLayer(sourceId) == null) {
           _map.addLayer(_lineLayerSpec(sourceId, spec), _lineBeforeId);
         }
+        _ensureShield(id, sourceId);
         return;
       }
       _map.addSource(
           sourceId,
           _js({'type': 'geojson', 'data': _feature(spec)}) as JSObject);
       _map.addLayer(_lineLayerSpec(sourceId, spec), _lineBeforeId);
+      _ensureShield(id, sourceId);
     } catch (e) {
       debugPrint('[WebMap] polyline upsert FAILED $sourceId: $e');
+    }
+  }
+
+  /// The route lines (not a building outline): street names never sit on
+  /// them (owner 2026-12-11) — same shield as native, RouteLabelShield.
+  static const Set<String> _routeLineIds = {
+    'route',
+    'dimmed',
+    'navRoute',
+    'offerSegOne',
+    'offerSegTwo',
+    'preview-route',
+  };
+  static const String _shieldImageId = 'cruise-route-label-shield';
+  static const int _shieldPx = 18;
+
+  /// An invisible symbol along the line, on top of every label: GL places
+  /// symbols top layer first, so a name that would touch the line is left
+  /// out. Markers here are HTML, never blocked by it.
+  void _ensureShield(String id, String sourceId) {
+    if (!_routeLineIds.contains(id)) return;
+    final shieldId = '$sourceId-shield';
+    try {
+      if (_map.getLayer(shieldId) != null) return;
+      if (!_map.hasImage(_shieldImageId)) {
+        final img = _js({'width': _shieldPx, 'height': _shieldPx}) as JSObject;
+        img.setProperty('data'.toJS, Uint8List(_shieldPx * _shieldPx * 4).toJS);
+        _map.addImage(_shieldImageId, img);
+      }
+      _map.addLayer(
+          _js({
+            'id': shieldId,
+            'type': 'symbol',
+            'source': sourceId,
+            'layout': {
+              'symbol-placement': 'line',
+              'symbol-spacing': _shieldPx / 2,
+              'icon-image': _shieldImageId,
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': false,
+              'icon-padding': 0,
+              'icon-rotation-alignment': 'map',
+            },
+          }) as JSObject);
+    } catch (e) {
+      debugPrint('[WebMap] route shield FAILED $shieldId: $e');
     }
   }
 
@@ -665,6 +716,10 @@ class WebMapControllerWeb extends WebMapController {
   void removePolyline(String id) {
     _polylines.remove(id);
     final sourceId = 'cruise-polyline-$id';
+    if (_styleReady && _map.getLayer('$sourceId-shield') != null) {
+      // Before its source: GL refuses to drop a source a layer still reads.
+      _map.removeLayer('$sourceId-shield');
+    }
     if (_styleReady && _map.getLayer(sourceId) != null) {
       _map.removeLayer(sourceId);
       _map.removeSource(sourceId);

@@ -156,17 +156,28 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
         renderHeight: Responsive.h(34),
       );
 
+  /// The driver's public card (owner 2026-12-11): tapping the photo opens
+  /// "Tu conductor" — rating, trips, level, compliments, About you.
+  void _openDriverProfile() {
+    final id = widget.tripId;
+    if (id == null) return;
+    Navigator.maybeOf(context)?.push(slideFromRightRoute(DriverPublicProfilePage(tripId: id)));
+  }
+
   /// Photo · "Eduardo R." · ★ 4.9 (· [sub]) · the car.
   Widget _sheetDriverRow({required double avatar, String? sub}) {
     return Row(
       children: [
-        VerifiedAvatar(
-          photoUrl: _driverPhotoUrl,
-          radius: avatar / 2,
-          fallbackName: widget.driverName,
-          uid: widget.driverId,
-          role: 'driver',
-          isVerified: true,
+        GestureDetector(
+          onTap: _openDriverProfile,
+          child: VerifiedAvatar(
+            photoUrl: _driverPhotoUrl,
+            radius: avatar / 2,
+            fallbackName: widget.driverName,
+            uid: widget.driverId,
+            role: 'driver',
+            isVerified: true,
+          ),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -486,7 +497,11 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
                   ),
                 ),
               ),
-              if (_sheetPickupPin != null) ...[
+              // Only until the pickup: aboard, the code has done its job
+              // (owner 2026-12-11 — it stayed on the trip's sheet).
+              if (_sheetPickupPin != null &&
+                  (_phase == _TrackPhase.arriving ||
+                      _phase == _TrackPhase.arrived)) ...[
                 const SizedBox(width: 8),
                 _sheetPinChip(_sheetPickupPin!),
               ],

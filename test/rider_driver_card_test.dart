@@ -28,6 +28,15 @@ void main() {
         isNot(contains('nh.displayName(widget.driverName')));
   });
 
+  // Owner 2026-12-11: the pickup code stayed on the trip's sheet after the
+  // rider got in — aboard, it has done its job.
+  test('the pickup code leaves the sheet once aboard', () {
+    final card = read('lib/widgets/tracking/driver_info_card.dart');
+    expect(card, contains('if (_sheetPickupPin != null &&\n'
+        '                  (_phase == _TrackPhase.arriving ||\n'
+        '                      _phase == _TrackPhase.arrived)) ...['));
+  });
+
   test('color, make, model and plate are never cut', () {
     final card = read('lib/widgets/tracking/driver_info_card.dart');
     expect(card, contains('Widget _sheetCarColumn() => VehicleIdentityColumn('));

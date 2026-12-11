@@ -497,7 +497,16 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
             ],
           ),
           const SizedBox(height: 14),
-          _sheetDriverRow(avatar: 56),
+          // In its own box, like the arrival page (owner 2026-12-11).
+          Container(
+            key: const ValueKey('sheet-driver-box'),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.035),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: _sheetDriverRow(avatar: 56),
+          ),
           const SizedBox(height: 16),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),

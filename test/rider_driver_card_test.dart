@@ -30,6 +30,14 @@ void main() {
 
   // Owner 2026-12-11: the pickup code stayed on the trip's sheet after the
   // rider got in — aboard, it has done its job.
+  // Owner 2026-12-11: the driver and the car in a box on the trip sheet,
+  // like the arrival page.
+  test('the trip sheet puts the driver and the car in a box', () {
+    final card = read('lib/widgets/tracking/driver_info_card.dart');
+    expect(card, contains("key: const ValueKey('sheet-driver-box'),"));
+    expect(card, contains('child: _sheetDriverRow(avatar: 56),'));
+  });
+
   test('the pickup code leaves the sheet once aboard', () {
     final card = read('lib/widgets/tracking/driver_info_card.dart');
     expect(card, contains('if (_sheetPickupPin != null &&\n'

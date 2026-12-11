@@ -3140,6 +3140,18 @@ async def _scheduled_ride_dispatcher():
                             and trip.rider_id in review_tester_ids()):
                         _needs_hold = False
                     if _needs_hold:
+                        # «Paga Cruise» (services/trip_cruise_pays.py) may have
+                        # released the hold after the list above was read: ask
+                        # the row again, never hold a Cruise-paid trip.
+                        _now_pay = (await db.execute(
+                            select(Trip.funding_source, Trip.payment_status)
+                            .where(Trip.id == trip.id)
+                        )).first()
+                        if _now_pay is not None and (
+                                _now_pay[0] == "dispatch_courtesy"
+                                or _now_pay[1] == "not_required"):
+                            _needs_hold = False
+                    if _needs_hold:
                         from config import _HAS_STRIPE, _stripe_mod
                         if _HAS_STRIPE:
                             _pi_ok = False

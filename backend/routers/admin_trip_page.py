@@ -8,9 +8,13 @@ driver while the trip is live.
                                saved position (users.lat/lng, written at
                                most every 3 s by the location heartbeat)
 
-Read-only. The panel asks every few seconds only while the page is open and
-the trip is live; never the rider's position (CLAUDE.md #67: a rider's GPS
-is never shown).
+  POST /admin/trips/{id}/cruise-pays → «Paga Cruise» on a trip the rider
+                               was going to pay, before it is charged
+                               (services/trip_cruise_pays.py, 2026-12-10)
+
+The two GETs are read-only. The panel asks every few seconds only while the
+page is open and the trip is live; never the rider's position (CLAUDE.md #67:
+a rider's GPS is never shown).
 """
 from __future__ import annotations
 
@@ -27,6 +31,11 @@ from utils.helpers import _resolve_rider_display, is_real_reservation
 from utils.security import _require_dispatch_auth
 from routers.admin_airports import airport_block as _airport_block
 from services.airports import airport_near as _airport_near
+from services.trip_cruise_pays import (
+    can_cruise_pay as _can_cruise_pay,
+    cruise_pay_driver_cents,
+    make_cruise_pay,
+)
 
 router = APIRouter()
 
@@ -87,6 +96,10 @@ def _card_label(display: str) -> str:
     return text
 
 
+def _cruise_pay_driver(trip: Trip) -> float:
+    return cruise_pay_driver_cents(trip) / 100.0
+
+
 def _money_block(trip: Trip) -> dict:
     """The page's Dinero card. Same rule as the close of a trip: the driver
     gets the collected fare x their rate + what Cruise puts in
@@ -125,6 +138,8 @@ def _money_block(trip: Trip) -> dict:
         "cruise_puts": gap if gap is not None and gap > 0 else 0.0,
         "cruise_keeps": -gap if gap is not None and gap < 0 else 0.0,
         "funding": trip.funding_source or "rider",
+        "can_cruise_pay": _can_cruise_pay(trip),
+        "cruise_pay_driver": _cruise_pay_driver(trip) if _can_cruise_pay(trip) else None,
         "payment_status": trip.payment_status or "unpaid",
         "refund_amount": _money(trip.refund_amount),
         "cancellation_fee": _money(trip.cancellation_fee),
@@ -251,3 +266,10 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
         "card": card,
         "money": _money_block(trip),
     }
+
+
+@router.post("/admin/trips/{trip_id}/cruise-pays", dependencies=[Depends(_require_dispatch_auth)])
+async def admin_trip_cruise_pays(trip_id: int, db: AsyncSession = Depends(get_db)):
+    """«Paga Cruise»: the rider pays nothing, the card hold is released and
+    Cruise pays the driver his share. Only before the fare is collected."""
+    return await make_cruise_pay(db, trip_id)

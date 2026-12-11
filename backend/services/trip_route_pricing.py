@@ -115,8 +115,15 @@ async def reprice_quoted_trip(db, trip, *, stop=None, destination=None) -> dict 
         grant = grant_result.scalar_one_or_none()
 
     courtesy = trip.funding_source == "platform_courtesy"
+    # Dispatch's «Paga Cruise» (created that way, or switched with
+    # services/trip_cruise_pays.py): Cruise pays the whole new route too —
+    # never a hold, never back to rider-funded (review 2026-12-10).
+    cruise_pays = trip.funding_source == "dispatch_courtesy"
     amount_off = 0
-    if courtesy:
+    if cruise_pays:
+        promo_total = 0
+        driver_fare = route_original_cents
+    elif courtesy:
         cap = int(redemption.original_fare_cents if redemption else trip.original_fare_cents)
         extra = max(0, route_original_cents - cap)
         promo_total = extra
@@ -146,7 +153,8 @@ async def reprice_quoted_trip(db, trip, *, stop=None, destination=None) -> dict 
         if trip.started_at is not None else 0
     )
     original_cents = route_original_cents + stop_fee_cents + wait_cents
-    promo_total += stop_fee_cents + wait_cents
+    if not cruise_pays:
+        promo_total += stop_fee_cents + wait_cents
     driver_fare += stop_fee_cents + wait_cents
 
     cruise_cash = min(int(trip.cruise_cash_cents or 0), promo_total)
@@ -200,25 +208,32 @@ async def reprice_quoted_trip(db, trip, *, stop=None, destination=None) -> dict 
             if released != "cancelled":
                 trip.payment_status = "pending_refund"
             else:
-                trip.payment_status = "not_required" if courtesy else "paid"
+                trip.payment_status = "not_required" if (courtesy or cruise_pays) else "paid"
         else:
-            trip.payment_status = "not_required" if courtesy else "paid"
+            trip.payment_status = "not_required" if (courtesy or cruise_pays) else "paid"
 
     trip.original_fare_cents = original_cents
     trip.rider_promo_total_cents = promo_total
     trip.driver_fare_cents = driver_fare
     trip.cruise_cash_cents = cruise_cash
-    trip.platform_credit_cents = (
-        int(trip.platform_credit_cents or 0) if courtesy
-        else int(round((cruise_cash + amount_off) * vehicle_tiers.driver_share_for_trip(trip)))
-    )
+    if cruise_pays:
+        try:
+            _share = vehicle_tiers.driver_share_for_trip(trip)
+        except ValueError:
+            _share = vehicle_tiers.DRIVER_SHARE_RATE
+        trip.platform_credit_cents = int(round(driver_fare * _share))
+    elif courtesy:
+        trip.platform_credit_cents = int(trip.platform_credit_cents or 0)
+    else:
+        trip.platform_credit_cents = int(round(
+            (cruise_cash + amount_off) * vehicle_tiers.driver_share_for_trip(trip)))
     trip.fare = fare_cents / 100.0
     trip.quoted_distance_miles = route["distance_miles"]
     trip.scheduled_surcharge = components["scheduled_surcharge_cents"] / 100.0
     trip.airport_fee_applied = components["airport_fee_cents"] / 100.0
     trip.meet_greet_fee = components["meet_greet_fee_cents"] / 100.0
     trip.surge_multiplier = surge
-    if not courtesy:
+    if not (courtesy or cruise_pays):
         trip.funding_source = "cruise_cash" if cruise_cash else "rider"
     await db.flush()
     return {

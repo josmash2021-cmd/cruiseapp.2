@@ -341,7 +341,7 @@ function usePage(id,raw,mirror){
  React.useEffect(()=>{if(!(id>0))return;let off=false,t=0;
   apiGet(`/admin/trips/${id}/page`,{retry:{maxAttempts:2}}).then(d=>{if(!off){fails.current=0;setPage(d);setErr(null)}}).catch(e=>{if(off)return;fails.current++;if(fails.current>=3)setErr(e instanceof Error?e.message:String(e));t=setTimeout(()=>setTick(x=>x+1),Math.min(15e3,2e3*fails.current))});
   return()=>{off=true;clearTimeout(t)}},[id,raw,mirror,tick]);
- return{page,err};
+ return{page,err,reload:()=>setTick(x=>x+1)};
 }
 
 const Card=({title,right,children})=>el("section",{className:"tp-card"},title?el("h3",{className:"tp-h3"},title,right||null):null,children);
@@ -367,7 +367,35 @@ function PersonCard({title,p,line,live,onCall,onChat,onProfile,empty}){
   p?el("div",{className:"tp-row"},p.phone?el("button",{type:"button",className:"tp-btn sm",onClick:onCall},"Llamar"):null,onChat?el("button",{type:"button",className:"tp-btn sm",onClick:onChat},"Chat"):null):null);
 }
 
-function MoneyCard({page}){
+// guard-pin trip_cruise_pays (owner 2026-12-10): «Paga Cruise» on a trip the
+// rider was going to pay, before it is charged — the card hold is released
+// and Cruise pays the driver his share (POST /admin/trips/{id}/cruise-pays,
+// services/trip_cruise_pays.py). Already charged = Reembolso, not this.
+function CruisePaysDialog({page,rFirst,dFirst,onClose,onDone}){
+ const[busy,setBusy]=React.useState(false),[error,setError]=React.useState(null);
+ React.useEffect(()=>{const k=e=>{if(e.key==="Escape"&&!busy)onClose()};window.addEventListener("keydown",k);return()=>window.removeEventListener("keydown",k)},[onClose,busy]);
+ const m=page.money,done=page.status==="completed";
+ const go=async()=>{setBusy(true);setError(null);try{const r=await apiPost(`/admin/trips/${page.id}/cruise-pays`,{},{retry:{maxAttempts:1}});onDone(r&&r.message||"Listo: Cruise paga este viaje.")}catch(e){setError((e&&e.message)||"No se pudo cambiar. Reintenta.");setBusy(false)}};
+ return el("div",{className:"tp-ov",onMouseDown:e=>{if(e.target===e.currentTarget&&!busy)onClose()}},
+  el("div",{className:"tp-dlg",role:"dialog","aria-modal":"true","aria-label":"Que pague Cruise"},
+   el("div",{className:"tp-dh"},el("h2",null,"¿Que pague Cruise este viaje?"),el("button",{type:"button",className:"tp-x","aria-label":"Cerrar",disabled:busy,onClick:onClose},"×")),
+   el("div",null,
+    Row(`Paga ${rFirst}`,money(0),"tot"),
+    m.cruise_pay_driver!=null?Row(`Cruise le paga a ${dFirst}`,money(m.cruise_pay_driver),"gold"):null),
+   el("div",{className:"tp-note"},[
+    `A ${rFirst} no se le cobra nada${page.card?` y se suelta la retención de su ${page.card}`:""}.`,
+    m.cruise_cash>0?` Su Cruise Cash (${money(m.cruise_cash)}) vuelve a su saldo.`:"",
+    m.discount>0?" Si usó una promoción, le queda para otro viaje.":"",
+    done?` A ${dFirst} se le acredita ahora.`:` A ${dFirst} se le acredita al terminar el viaje.`,
+    " No se puede deshacer."].join("")),
+   error?el("div",{className:"tp-note",style:{color:"#FF9A7A"}},error):null,
+   el("div",{className:"tp-row-end"},
+    el("button",{type:"button",className:"tp-btn",disabled:busy,onClick:onClose},"Cancelar"),
+    el("button",{type:"button",className:"tp-btn gold",disabled:busy,onClick:go},busy?"Guardando…":"Sí, que pague Cruise"))));
+}
+
+function MoneyCard({page,onChanged}){
+ const[ask,setAsk]=React.useState(false),[msg,setMsg]=React.useState(null);
  const m=page.money,tier=tierName(page.vehicle_type),rider=page.rider,driver=page.driver;
  const rFirst=firstName(rider&&rider.name)||"el pasajero",dFirst=firstName(driver&&driver.name)||"el conductor";
  const cancelled=page.status==="cancelled",done=page.status==="completed";
@@ -388,7 +416,10 @@ function MoneyCard({page}){
   cancelled?(m.cancellation_fee>0?`Se cobró el cargo de cancelación${card?" a la "+card:""}.`:"No se cobró el viaje."):
   done?`Cobrado${card?" a la "+card:""}.${m.tip>0?" La propina va completa al conductor.":""}`:
   `Se cobra${card?" a la "+card:""} al terminar el viaje${page.reservation?"; se retiene 1 hora antes de la recogida":""}.`;
- return el(Card,{title:"Dinero"},el("div",null,...rows),el("div",{className:"tp-note"},note));
+ return el(Card,{title:"Dinero"},el("div",null,...rows),el("div",{className:"tp-note"},note),
+  msg?el("div",{className:"tp-note",style:{color:"#7BE0A6"}},msg):null,
+  m.can_cruise_pay?el("div",null,el("button",{type:"button",className:"tp-btn",onClick:()=>setAsk(true)},"Que pague Cruise")):null,
+  ask?el(CruisePaysDialog,{page,rFirst,dFirst,onClose:()=>setAsk(false),onDone:t=>{setAsk(false);setMsg(t);onChanged&&onChanged()}}):null);
 }
 
 // The airport end (2026-11-16): the airport's name, the airline with its
@@ -486,7 +517,7 @@ function TripPageShell(props){
  const terminal=t.status==="completed"||t.status==="cancelled";
  const live=useLive(id,terminal);
  const raw=live?live.status:null;
- const{page,err}=usePage(id,raw,`${t.status}|${t.driverId||""}`);
+ const{page,err,reload}=usePage(id,raw,`${t.status}|${t.driverId||""}`);
  const[lead,setLead]=React.useState(null),[summary,setSummary]=React.useState(null),[call,setCall]=React.useState(null);
 
  // Old buttons, same elements: the contextual ones stay in sight, the rest
@@ -547,7 +578,7 @@ function TripPageShell(props){
     el(PersonCard,{title:"Pasajero",p:rider,line:riderLine,onCall:()=>setCall({name:rider.name,phone:rider.phone}),onChat:()=>navigate("/soporte",{state:{tripId:t.tripId}}),onProfile:rider&&rider.id?()=>navigate(`/personas/rider/sql_${rider.id}`):null,empty:"Sin datos del pasajero"}),
     el(PersonCard,{title:"Conductor",p:driver,line:driverLine,live:driverLive,onCall:()=>setCall({name:driver.name,phone:driver.phone}),onChat:driver?()=>navigate("/soporte",{state:{tripId:t.tripId,driverId:t.driverId}}):null,onProfile:driver?()=>navigate(`/personas/driver/sql_${driver.id}`):null,empty:"Sin conductor todavía"}),
     page.reservation&&["scheduled","scheduled_accepted","scheduled_active"].includes(page.status)?el(AllTiersCard,{page}):null,
-    el(MoneyCard,{page}),
+    el(MoneyCard,{page,onChanged:reload}),
     page.notes?el(Card,{title:"Nota del viaje"},el("div",{className:"tp-note"},page.notes)):null)),
   call?el(CallDialog,{name:call.name,phone:call.phone,onClose:()=>setCall(null)}):null,
   ...rest);

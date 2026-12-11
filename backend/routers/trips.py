@@ -1186,6 +1186,23 @@ async def _charge_fare_shortfall(
 
 async def _charge_trip(trip, db: AsyncSession) -> dict:
     """Collect the final fare and report the exact cumulative amount received."""
+    # Re-read under lock (review 2026-12-10): every caller hands over a copy
+    # read before its own commit, and dispatch's «Paga Cruise»
+    # (services/trip_cruise_pays.py) may have released the hold and made the
+    # trip Cruise-paid since. The lock also makes «Paga Cruise» wait until
+    # this charge is recorded. Same session = the same object, refreshed.
+    if getattr(trip, "id", None) is not None:
+        await db.flush()
+        fresh = (await db.execute(
+            select(Trip).where(Trip.id == trip.id).with_for_update()
+            .execution_options(populate_existing=True)
+        )).scalar_one_or_none()
+        if fresh is not None and fresh is not trip and (
+                fresh.funding_source == "dispatch_courtesy"
+                or fresh.payment_status in ("paid", "not_required")):
+            trip = fresh
+    if trip.funding_source == "dispatch_courtesy":
+        return {"status": "not_required", "payment_intent_id": None, "collected_cents": 0}
     if trip.payment_status == "paid":
         return {"status": "already_paid", "message": "Trip already charged"}
     # App Store review rider: never charged; the platform pays the driver.
@@ -2482,7 +2499,19 @@ async def update_trip_status(trip_id: int, request: Request, status: str = Query
             trip.wait_time_charge = wait_charge
             # Roll the wait fee into the fare so payment / earnings split
             # downstream see the full amount the rider pays.
-            if wait_charge > 0:
+            from services.platform_earnings import review_tester_ids
+            if wait_charge > 0 and trip.funding_source == "dispatch_courtesy":
+                # «Paga Cruise» (review 2026-12-10): Cruise pays the wait too.
+                # The fare stays 0 and no hold is made; the driver's fare and
+                # what Cruise owes him grow by the wait.
+                from services.trip_cruise_pays import driver_rate
+                wait_cents = int(round(wait_charge * 100))
+                trip.original_fare_cents = int(trip.original_fare_cents or 0) + wait_cents
+                trip.driver_fare_cents = int(trip.driver_fare_cents or 0) + wait_cents
+                trip.platform_credit_cents = (
+                    int(trip.platform_credit_cents or 0)
+                    + int(round(wait_cents * driver_rate(trip))))
+            elif wait_charge > 0:
                 if trip.pricing_quote_id and not trip.fare:
                     trip.payment_status = "unpaid"
                     trip.stripe_payment_intent_id = None
@@ -2496,7 +2525,11 @@ async def update_trip_status(trip_id: int, request: Request, status: str = Query
                         logging.warning(
                             "[WaitFee] increment_authorization failed for trip %s: %s",
                             trip.id, _inc_err)
-                elif trip.pricing_quote_id and _HAS_STRIPE:
+                elif (trip.pricing_quote_id and _HAS_STRIPE
+                        and trip.rider_id not in review_tester_ids()):
+                    # A test rider (TEST_MODE_RIDER_IDS) pays nothing: a hold
+                    # on a card they saved would turn the trip into a real
+                    # charge (apply_review_test_funding skips trips with one).
                     try:
                         rider_result = await db.execute(select(User).where(User.id == trip.rider_id))
                         rider_row = rider_result.scalar_one_or_none()
@@ -2783,6 +2816,15 @@ async def update_trip_status(trip_id: int, request: Request, status: str = Query
                         body="Tu viaje Free ha terminado. La cortesía cubrió el total; no se realizó ningún cargo.",
                         title_en="Trip Completed",
                         body_en="Your Free trip is complete. The courtesy covered everything; no charge was made.",
+                        locale=user_lang(rider),
+                        data={"type": "trip_completed", "trip_id": str(trip_id)})
+                elif trip.funding_source == "dispatch_courtesy":
+                    # «Paga Cruise» from the panel: nothing was charged. Never
+                    # "Pago fallido", never who decided it (CLAUDE.md #45).
+                    await _send_fcm_push_async(rider.fcm_token, title="Viaje completado",
+                        body="Tu viaje ha terminado. Cruise cubrió este viaje; no se realizó ningún cargo.",
+                        title_en="Trip Completed",
+                        body_en="Your trip is complete. Cruise covered this ride; no charge was made.",
                         locale=user_lang(rider),
                         data={"type": "trip_completed", "trip_id": str(trip_id)})
                 elif trip.funding_source == "review_test":

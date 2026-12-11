@@ -2066,6 +2066,9 @@ async def get_driver_pending(driver_id: int = Query(...), user: User = Depends(_
                 # the reservation's confirm offer (is_reservation_confirm)
                 and_(Trip.status.in_(_RESERVATION_HELD),
                      Trip.driver_id == driver_id),
+                # a reservation nobody took, offered to him by the scheduler
+                # as a reservation (owner 2026-12-10): accepting holds it.
+                and_(Trip.status == "scheduled", Trip.driver_id.is_(None)),
             ),
         ))
     )
@@ -2074,7 +2077,7 @@ async def get_driver_pending(driver_id: int = Query(...), user: User = Depends(_
     # list, as before the confirm existed.
     rows = [row for row in result.all()
             if is_reservation_confirm(row[1], driver_id, row[0])
-            or (not _locked and row[1].status == "requested")]
+            or (not _locked and row[1].status in ("requested", "scheduled"))]
 
     # Chaining: when this driver is still on another trip, any pending
     # offer is a chained one — the app shows it over the trip screen.

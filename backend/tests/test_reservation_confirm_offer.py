@@ -421,9 +421,13 @@ async def test_the_driver_who_said_no_is_not_handed_it_back(
 
     await _one_scheduler_tick(monkeypatch)
 
+    # 59 min out it goes to the next driver AS A RESERVATION (owner
+    # 2026-12-10): an offer to him, the trip still unheld.
     await db.refresh(trip)
-    assert trip.driver_id == other.id, "it went back to the driver who said no"
-    assert trip.status == "requested"
+    pending = (await db.execute(select(DispatchOffer).where(
+        DispatchOffer.trip_id == trip.id, DispatchOffer.status == "pending"))).scalars().all()
+    assert [o.driver_id for o in pending] == [other.id], "it went back to the driver who said no"
+    assert trip.status == "scheduled" and trip.driver_id is None
 
 
 async def test_the_board_pass_skips_a_driver_in_another_state(
@@ -451,8 +455,9 @@ async def test_the_board_pass_skips_a_driver_in_another_state(
 
     await _one_scheduler_tick(monkeypatch)
 
-    await db.refresh(trip)
-    assert trip.driver_id == other.id, "the pickup went across the state line"
+    pending = (await db.execute(select(DispatchOffer).where(
+        DispatchOffer.trip_id == trip.id, DispatchOffer.status == "pending"))).scalars().all()
+    assert [o.driver_id for o in pending] == [other.id], "the pickup went across the state line"
 
 
 async def test_a_reject_racing_a_rider_cancel_does_not_release_the_ride(
@@ -837,3 +842,99 @@ async def test_a_driver_20_minutes_away_gets_it_25_minutes_out(
     await db.commit()
     await _run_pass(db)
     await _confirm_offer(db, trip, driver)
+
+
+
+# ── A reservation nobody took (owner 2026-12-10, "como Lyft") ──
+# More than 30 min out the scheduler offers it AS A RESERVATION: accepting
+# holds it, and the drive starts with the confirm offer when it is his time
+# to leave. Before, accepting started the drive at once (#846: over an hour
+# early). Inside 30 min it is still a ride for now.
+
+async def _unclaimed(db, rider, minutes_out):
+    trip = _trip(rider.id, None, minutes_out)
+    trip.status = "scheduled"
+    db.add(trip)
+    await db.commit()
+    await db.refresh(trip)
+    return trip
+
+
+async def _pending(db, trip):
+    return (await db.execute(select(DispatchOffer).where(
+        DispatchOffer.trip_id == trip.id, DispatchOffer.status == "pending"))).scalars().all()
+
+
+async def test_far_out_it_is_offered_as_a_reservation_and_accepting_holds_it(
+        db, client, test_rider, test_driver, monkeypatch):
+    _no_side_tasks(monkeypatch)
+    _no_geocoder(monkeypatch)
+    rider, _ = test_rider
+    driver, token = test_driver
+    driver.is_online = True
+    driver.last_active_at = datetime.now(timezone.utc)
+    await _car(db, driver.id, "MINE1")
+    trip = await _unclaimed(db, rider, 50)
+
+    await _one_scheduler_tick(monkeypatch)
+
+    await db.refresh(trip)
+    pending = await _pending(db, trip)
+    assert [o.driver_id for o in pending] == [driver.id]
+    assert trip.status == "scheduled" and trip.driver_id is None, "an offer is not a driver"
+
+    listed = (await client.get(f"/dispatch/driver/pending?driver_id={driver.id}",
+                               headers=_driver_headers(token))).json()
+    mine = [o for o in listed if o.get("offer_id") == pending[0].id]
+    assert mine and mine[0].get("scheduled_at"), "the app needs the pickup time to take its reservation path"
+    assert not mine[0].get("reservation_confirm")
+
+    r = await client.post(f"/dispatch/driver/accept?offer_id={pending[0].id}&driver_id={driver.id}",
+                          headers=_driver_headers(token))
+    assert r.status_code == 200, r.text
+    await db.refresh(trip)
+    assert trip.status == "scheduled_accepted" and trip.driver_id == driver.id,         "accepting holds it; the drive starts with the confirm offer later"
+
+
+async def test_inside_30_minutes_it_is_a_ride_for_now(
+        db, test_rider, test_driver, monkeypatch):
+    _no_side_tasks(monkeypatch)
+    _no_geocoder(monkeypatch)
+    rider, _ = test_rider
+    driver, _ = test_driver
+    driver.is_online = True
+    driver.last_active_at = datetime.now(timezone.utc)
+    await _car(db, driver.id, "MINE1")
+    trip = await _unclaimed(db, rider, 20)
+
+    await _one_scheduler_tick(monkeypatch)
+
+    await db.refresh(trip)
+    assert trip.status == "requested" and trip.driver_id == driver.id
+
+
+async def test_one_offer_at_a_time_and_a_lapsed_one_goes_to_the_next_driver(
+        db, test_rider, test_driver, monkeypatch):
+    _no_side_tasks(monkeypatch)
+    _no_geocoder(monkeypatch)
+    rider, _ = test_rider
+    driver, _ = test_driver
+    driver.is_online = True
+    driver.last_active_at = datetime.now(timezone.utc)
+    await _car(db, driver.id, "MINE1")
+    other = await _other_driver(db, 25.80, -80.20)  # farther
+    trip = await _unclaimed(db, rider, 50)
+
+    await _one_scheduler_tick(monkeypatch)
+    first = await _pending(db, trip)
+    assert [o.driver_id for o in first] == [driver.id]
+
+    await _one_scheduler_tick(monkeypatch)
+    assert [o.id for o in await _pending(db, trip)] == [first[0].id],         "his answer is still awaited: no second offer"
+
+    first[0].created_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    await db.commit()
+    await _one_scheduler_tick(monkeypatch)
+    await db.refresh(first[0])
+    assert first[0].status == "expired"
+    assert [o.driver_id for o in await _pending(db, trip)] == [other.id],         "the lapsed driver is not asked again; the next nearest is"

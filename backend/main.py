@@ -3085,6 +3085,28 @@ async def _scheduled_ride_dispatcher():
                     if not should_dispatch:
                         continue
 
+                    # A reservation offer already on a driver's screen (owner
+                    # 2026-12-10, below): wait for his answer. Past its
+                    # countdown it lapsed — the next nearest gets it.
+                    from config import OFFER_TIMEOUT_SECONDS as _OFFER_S
+                    _open = (await db.execute(
+                        select(DispatchOffer).where(
+                            DispatchOffer.trip_id == trip.id,
+                            DispatchOffer.status == "pending",
+                        )
+                    )).scalars().all()
+                    if _open:
+                        _waiting = False
+                        for _o in _open:
+                            _made = _aware(_o.created_at)
+                            if _made is None or (now - _made).total_seconds() > _OFFER_S + 30:
+                                _o.status = "expired"
+                            else:
+                                _waiting = True
+                        await db.commit()
+                        if _waiting:
+                            continue
+
                     # Dispatch-aimed reservation that was never claimed
                     # (2026-10-26): the target driver had the whole lead time;
                     # once the ride enters its dispatch window it opens to
@@ -3269,10 +3291,11 @@ async def _scheduled_ride_dispatcher():
                     # "ya para él no"), or who turned it down (rejected).
                     # Without this a confirm offer rejected at 60 min handed
                     # the same ride straight back to him on the next tick.
+                    # Nor one who let its reservation offer lapse (2026-12-10).
                     done_with = set((await db.execute(
                         select(DispatchOffer.driver_id).where(
                             DispatchOffer.trip_id == trip.id,
-                            DispatchOffer.status.in_((RELEASED_OFFLINE, "rejected")),
+                            DispatchOffer.status.in_((RELEASED_OFFLINE, "rejected", "expired")),
                         )
                     )).scalars().all())
                     drivers = [d for d in drivers if d.id not in done_with]
@@ -3323,19 +3346,31 @@ async def _scheduled_ride_dispatcher():
                         # this driver's accept a 409 (reservation_claims).
                         from services.reservation_claims import retire_stale_claims
                         await retire_stale_claims(db, trip.id)
-                        # Create dispatch offer
+                        # Create dispatch offer.
+                        # More than 30 min out it is offered AS A RESERVATION
+                        # (owner 2026-12-10, "como Lyft"): the trip stays
+                        # "scheduled", so accepting it means holding it
+                        # (accept_offer -> scheduled_accepted; the app takes
+                        # its reservation path, scheduled_at is still ahead)
+                        # and the drive starts with the confirm offer when it
+                        # is his time to leave. Before, accepting started the
+                        # drive at once — #846 arrived over an hour early.
+                        # Inside 30 min it is a ride for now, as it was.
+                        as_reservation = minutes_until > RESERVATION_GO_ONLINE_LEAD_MIN
                         offer = DispatchOffer(
                             trip_id=trip.id, driver_id=best.id, status="pending",
                         )
                         db.add(offer)
-                        trip.status = "requested"
-                        trip.driver_id = best.id
+                        if not as_reservation:
+                            trip.status = "requested"
+                            trip.driver_id = best.id
                         await db.commit()
 
                         is_urgent = minutes_until <= 30
                         logging.info(
-                            "[Scheduler] Dispatched scheduled trip %d to driver %d "
+                            "[Scheduler] %s scheduled trip %d to driver %d "
                             "(%.1f km away, %.0f min until ride%s)",
+                            "Offered as a reservation" if as_reservation else "Dispatched",
                             trip.id, best.id, best_dist, minutes_until,
                             ", URGENT" if is_urgent else "",
                         )
@@ -3348,10 +3383,29 @@ async def _scheduled_ride_dispatcher():
                                 urgency_text = (
                                     "URGENTE: " if is_urgent else ""
                                 )
+                                if as_reservation:
+                                    # Offered, not given: he still has to
+                                    # take it (owner 2026-12-10).
+                                    _title, _body = (
+                                        "Reserva para ti",
+                                        f"{driver_name}, hay una reserva cerca: recogida en {pickup} en {int(minutes_until)} minutos. Ábrela para tomarla.")
+                                    _title_en, _body_en = (
+                                        "A reservation for you",
+                                        f"{driver_name}, there is a reservation nearby: pickup at {pickup} in {int(minutes_until)} minutes. Open it to take it.")
+                                else:
+                                    _title, _body = (
+                                        f"{urgency_text}Viaje reservado asignado",
+                                        f"{driver_name}, tienes un viaje programado hacia {pickup} en {int(minutes_until)} minutos.")
+                                    _title_en, _body_en = (
+                                        f"{'URGENT: ' if is_urgent else ''}Scheduled ride assigned",
+                                        f"{driver_name}, you have a scheduled ride to {pickup} in {int(minutes_until)} minutes.")
                                 _send_fcm_push(
                                     token=best.fcm_token,
-                                    title=f"{urgency_text}Viaje reservado asignado",
-                                    body=f"{driver_name}, tienes un viaje programado hacia {pickup} en {int(minutes_until)} minutos.",
+                                    title=_title,
+                                    body=_body,
+                                    title_en=_title_en,
+                                    body_en=_body_en,
+                                    locale=user_lang(best),
                                     data={
                                         "type": "scheduled_offer",
                                         "trip_id": str(trip.id),
@@ -3365,8 +3419,9 @@ async def _scheduled_ride_dispatcher():
                                     trip.id, _fcm_err,
                                 )
 
-                        # Sync to Firestore scheduled_rides collection
-                        if _HAS_FIRESTORE:
+                        # Sync to Firestore scheduled_rides collection —
+                        # only once someone has it: an offer is not a driver.
+                        if _HAS_FIRESTORE and not as_reservation:
                             try:
                                 firestore_sync.sync_scheduled_ride(
                                     trip_id=trip.id,

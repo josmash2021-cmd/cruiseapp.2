@@ -623,13 +623,21 @@ class _RiderTrackingScreenState extends State<RiderTrackingScreen>
     // this matches how the file already called _interpolate.
     _interpTicker = createTicker((elapsed) => _onAnimationFrame(elapsed))
       ..start();
-    // Rider's own location: puck config + pre-pickup sharing to the driver.
-    _startRiderLocationTracking();
-    // Listen to chat messages so we can fire a local push whenever a
-    // driver-sent message arrives while the app is not in the foreground
-    // (or the rider is on a different screen). The in-card pill shimmer
-    // already covers the in-app case.
-    _initChatNotificationsListener();
+    // After the first frame, both: they read the app's language (S.of) —
+    // the location notification's words and the chat push title — which
+    // initState may not do; in a debug build that threw and the whole page
+    // drew the red error screen.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // Rider's own location: puck config + pre-pickup sharing to the
+      // driver.
+      _startRiderLocationTracking();
+      // Listen to chat messages so we can fire a local push whenever a
+      // driver-sent message arrives while the app is not in the foreground
+      // (or the rider is on a different screen). The in-card pill shimmer
+      // already covers the in-app case.
+      _initChatNotificationsListener();
+    });
     // Only send notifications on FRESH trip — not on app resume
     final isFreshTrip = widget.initialStatus == null || widget.initialStatus!.isEmpty;
     if (isFreshTrip) {

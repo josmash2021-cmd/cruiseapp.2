@@ -18,6 +18,7 @@ import '../../map/dest_building.dart';
 import '../../map/driver_road_lock.dart';
 import '../../map/gradient_route_line.dart';
 import '../../map/nav_dest_markers.dart';
+import '../../map/nav_off_route.dart';
 import '../../map/map_surface_coordinator.dart';
 import '../../map/web_map_view.dart';
 import '../../models/lat_lng.dart';
@@ -768,6 +769,25 @@ class DriverNavViewState extends State<DriverNavView>
   static const _rerouteCooldownSecs = 4;
   static const _prefetchDestMaxM = 150.0;
 
+  // Off the line (owner 2026-12-11, "como debería redireccionar ya que al
+  // parecer se tarda"): the arrow rode the NEAREST point of the route at
+  // any distance, so a missed turn left it pinned at the corner — and
+  // turning down the street the driver did NOT take, the camera with it —
+  // for the 3-4 s until the new line landed. Now a fix that is clearly on
+  // another street lets go of the line: ≥ 18 m off it, moving ≥ 3 m/s,
+  // accuracy ≤ 20 m and its course ≥ 30° off the way the route runs there
+  // (GPS noise beside a straight road keeps the road's own course, so it
+  // never qualifies). The arrow and the camera then follow the real car,
+  // and the reroute goes out AT ONCE (no 600 ms hold) with the car's
+  // heading, so the new line leaves the way the car is going. The plain
+  // 25 m / 600 ms rule below still reroutes (and lets go) when there is no
+  // course to compare. Back on the line (≤ 10 m, same way) or a new line
+  // under the car = riding the line again.
+  // The thresholds live in NavOffRoute (lib/map/nav_off_route.dart).
+  bool _offRouteDetached = false;
+  LatLng? _prevFixLL;
+  double? _courseDeg;
+
   // Internal arrival: approaching under 200 m; arrived after 2 consecutive
   // fixes under 30 m with accuracy better than 25 m (3 fixes on distance
   // alone when the fix carries no accuracy). UI state only — the parent's
@@ -1427,20 +1447,28 @@ class DriverNavViewState extends State<DriverNavView>
     // the line now. Everything that MEASURES keeps the raw fix: the
     // off-route check (which answers "did he take the exit or not" in real
     // time), the trim cursor and the arrival latch.
-    final display = _snapToNavRoute(fixLL);
+    final snapped = _snapToNavRoute(fixLL);
+    final speedNow = measuredSpeed ?? _speedMps;
+    final course = _courseFrom(pos, fixLL, speedNow);
+    _updateDetach(pos, fixLL, snapped, course, speedNow);
+    // Off the line the arrow is the real car, on its own course.
+    final display = _offRouteDetached ? fixLL : snapped;
     // On the route, the tangent below is the arrow's ONLY compass (user
     // spec 2026-09-19, "que gire fluido, no de golpe"): GPS headings arrive
     // once a second and the lerp chased them in steps through every curve —
     // the tangent is continuous geometry, so the arrow and with it the
     // chase camera sweep with the road itself. The fix's own heading only
     // speaks off-route, where a tangent means nothing.
-    final onRoute = _routePts.length >= 2 &&
+    final onRoute = !_offRouteDetached &&
+        _routePts.length >= 2 &&
         RouteSplice.distanceToPolylineM(_routePts, fixLL) <= 40;
     if (display != null) {
       _dot.setTarget(
         display.latitude,
         display.longitude,
-        bearing: onRoute ? _navAimBearing(display) : measuredCourseDeg(pos),
+        bearing: onRoute
+            ? _navAimBearing(display)
+            : (_offRouteDetached ? course : measuredCourseDeg(pos)),
         accuracyM: pos.accuracy,
         timestampMs: pos.timestamp.millisecondsSinceEpoch.toDouble(),
         // The fix's own speed reading parks the arrow against GPS wander —
@@ -1618,9 +1646,69 @@ class DriverNavViewState extends State<DriverNavView>
     _offRouteSince ??= now;
     if (now.difference(_offRouteSince!).inMilliseconds >= _offRouteHoldMs) {
       _offRouteSince = null;
+      // 25 m off for the whole hold: the car is not on this line — the
+      // arrow stops pretending it is (it follows the car until the new one).
+      _offRouteDetached = true;
       unawaited(_fetchRoute(kind: _RouteFetchKind.reroute, origin: pos));
     }
   }
+
+  /// The car's course for this fix: the measured one (never Android's
+  /// Doppler-less 0, regla #32), else the bearing over the last ≥ 8 m it
+  /// moved. Kept in [_courseDeg] while it moves — the reroute's heading.
+  double? _courseFrom(Position pos, LatLng fixLL, double speedMps) {
+    final prev = _prevFixLL;
+    final moved = prev == null ? 0.0 : RouteSplice.haversineM(prev, fixLL);
+    var course = measuredCourseDeg(pos);
+    if (course == null && prev != null && moved >= 8) {
+      course = (Geolocator.bearingBetween(prev.latitude, prev.longitude,
+                  fixLL.latitude, fixLL.longitude) +
+              360) %
+          360;
+    }
+    if (prev == null || moved >= 8) _prevFixLL = fixLL;
+    if (course != null && speedMps >= NavOffRoute.minSpeedMps) {
+      _courseDeg = course;
+    }
+    return course;
+  }
+
+  /// Lets the arrow go of the line the moment the car is plainly on another
+  /// street, and asks for the new route right then (see [_offRouteDetached]).
+  void _updateDetach(Position pos, LatLng fixLL, LatLng? snapped,
+      double? course, double speedMps) {
+    if (_routePts.length < 2) return;
+    final distM = RouteSplice.distanceToPolylineM(_routePts, fixLL);
+    final way = snapped == null
+        ? null
+        : (NavOffRoute.routeWayAt(_routePts, snapped) ?? _roadLockBearing);
+    if (_offRouteDetached) {
+      if (NavOffRoute.backOnRoute(distM: distM, course: course, way: way)) {
+        _offRouteDetached = false;
+      } else if (!_routeFetching) {
+        // Still off and nothing on the wire (the first ask fell in the
+        // cooldown or failed): ask again — _fetchRoute keeps the 4 s gap.
+        unawaited(_fetchRoute(kind: _RouteFetchKind.reroute, origin: fixLL));
+      }
+      return;
+    }
+    if (_navArrived) return;
+    if (!NavOffRoute.leftTheRoute(
+      distM: distM,
+      course: course,
+      way: way,
+      speedMps: speedMps,
+      accuracyM: pos.accuracy,
+    )) {
+      return;
+    }
+    // Inside the approach radius the line already ends at the pin.
+    if (RouteSplice.haversineM(fixLL, _dest) < _approachRadiusM) return;
+    _offRouteDetached = true;
+    _offRouteSince = null;
+    unawaited(_fetchRoute(kind: _RouteFetchKind.reroute, origin: fixLL));
+  }
+
 
   /// One-shot steps fill (user report 2026-09-17): a route the parallel
   /// race drew from Google/OSRM carries no maneuvers — the bar fell back to
@@ -1839,6 +1927,12 @@ class DriverNavViewState extends State<DriverNavView>
         // race waits for all three providers (up to 8 s) even when one
         // answered long ago. Initial/retry/backgroundFill keep the race.
         fast: kind == _RouteFetchKind.reroute,
+        // …and leaving the way the car is going (2026-12-11), never from
+        // behind it.
+        originHeadingDeg: kind == _RouteFetchKind.reroute &&
+                _speedMps >= NavOffRoute.minSpeedMps
+            ? _courseDeg
+            : null,
       );
       if (!mounted || seq != _rerouteSeq) return;
       if (result == null || result.points.length < 2) {
@@ -1913,6 +2007,8 @@ class DriverNavViewState extends State<DriverNavView>
     }
     if (!mounted) return;
     _offlineKeepRoute = false;
+    // A fresh line starts under the car: the arrow rides it again.
+    _offRouteDetached = false;
     _placeArrowOnRoute();
     // A race won by Google/OSRM arrives with EMPTY steps — the bar would
     // read "Follow the route" forever (user report 2026-09-17). Fill the
@@ -2005,6 +2101,7 @@ class DriverNavViewState extends State<DriverNavView>
     _rerouting = false;
     _lastRerouteAt = null;
     _offRouteSince = null;
+    _offRouteDetached = false;
     _navProgress = null;
     _navArrived = false;
     _navApproaching = false;
@@ -2919,7 +3016,11 @@ class DriverNavViewState extends State<DriverNavView>
   void _onDotTick() {
     final lat = _dot.lat;
     final lng = _dot.lng;
-    if (lat != null && lng != null) {
+    if (lat != null && lng != null && _offRouteDetached) {
+      // Off the line: the arrow is the car itself — not snapped, no route
+      // aim, and the old line is not eaten behind a car that left it.
+      _renderPos = LatLng(lat, lng);
+    } else if (lat != null && lng != null) {
       final projected = _snapToNavRoute(LatLng(lat, lng));
       if (projected != null) {
         _renderPos = projected;

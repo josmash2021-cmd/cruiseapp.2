@@ -691,7 +691,7 @@ void main() {
       expect(body.contains('s - _trimS > 150'), isTrue,
           reason: 'self-crossing streets: the cursor never leaps hundreds of '
               'metres in one tick (2026-09-25 — far-ahead signs were eaten)');
-      final tick = bodyOf(nav, 'void _onDotTick() {', maxLen: 500);
+      final tick = bodyOf(nav, 'void _onDotTick() {', maxLen: 900);
       expect(tick.contains('_trimRouteTo('), isTrue,
           reason: 'the erase rides the dot\'s animated position, not the '
               '1 Hz GPS fix — sin retrasos');
@@ -740,8 +740,13 @@ void main() {
               'distance; only measurements (off-route / arrival / trim) '
               'keep the raw fix');
       expect(body.contains('_roadLock.project'), isTrue);
-      final fix = bodyOf(nav, 'void _onGpsFix(Position pos) {', maxLen: 2600);
-      expect(fix.contains('final display = _snapToNavRoute(fixLL);'), isTrue);
+      final fix = bodyOf(nav, 'void _onGpsFix(Position pos) {', maxLen: 3400);
+      expect(fix.contains('final snapped = _snapToNavRoute(fixLL);'), isTrue);
+      // Owner 2026-12-11 ("como debería redireccionar"): ON the line while
+      // the car rides the route; only a car plainly on another street
+      // (NavOffRoute) is drawn where it is, until the new line lands.
+      expect(fix.contains('final display = _offRouteDetached ? fixLL : snapped;'),
+          isTrue);
       expect(fix.contains('if (display != null)'), isTrue,
           reason: 'a house driveway is genuinely off the road — without a '
               'trusted line the marker must not advance on raw GPS');

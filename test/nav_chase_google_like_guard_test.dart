@@ -37,7 +37,7 @@ void main() {
     expect(body, contains('RouteSplice.pointAlong(_routePts, onLine, ahead)'),
         reason: 'a chord to a point ahead along the line turns over the '
             'metres before a corner instead of jumping at the vertex');
-    expect(nav, contains('bearing: onRoute ? _navAimBearing(display) : measuredCourseDeg(pos),'),
+    expect(nav.replaceAll('\r\n', '\n'), contains('bearing: onRoute\n            ? _navAimBearing(display)\n            : (_offRouteDetached ? course : measuredCourseDeg(pos)),'),
         reason: 'the 1 Hz fix and the per-frame tick feed the SAME heading — '
             'two sources tugging is a swing-and-back of its own');
   });

@@ -212,6 +212,14 @@ class DirectionsService {
       // stop-less cache entry to a booking that has one (or vice versa).
       '${waypoints == null || waypoints.isEmpty ? '' : '_via_${waypoints.map((w) => '${w.latitude.toStringAsFixed(3)},${w.longitude.toStringAsFixed(3)}').join(';')}'}';
 
+  /// Mapbox `bearings`: the origin's heading ±45°, nothing for the other
+  /// [coords] − 1 points ("270,45;;"). Empty without a usable heading.
+  static String mapboxBearingsParam(double? headingDeg, int coords) {
+    if (headingDeg == null || !headingDeg.isFinite || coords < 2) return '';
+    final h = ((headingDeg % 360) + 360).round() % 360;
+    return '&bearings=${['$h,45', for (var i = 1; i < coords; i++) ''].join(';')}';
+  }
+
   bool _isCacheValid(String key) {
     final t = _cacheTimes[key];
     return t != null && DateTime.now().difference(t) < _cacheMaxAge;
@@ -376,9 +384,18 @@ class DirectionsService {
     // origin → …waypoints → destination as one continuous line (booking
     // with a "+ stop"; every provider takes them in its coordinates chain).
     List<LatLng>? waypoints,
+    // Which way the car is moving at [origin] (nav reroutes, owner
+    // 2026-12-11 "como debería redireccionar"): Mapbox then starts the route
+    // the way the car is going — on a two-way street without it the new
+    // line could leave from BEHIND the car (a U-turn it never asked for)
+    // and the driver was off route again at once. Mapbox only.
+    double? originHeadingDeg,
   }) async {
     // Check route cache first (instant return)
-    final key = _cacheKey(origin, destination, profile, language, waypoints);
+    final key = _cacheKey(origin, destination, profile, language, waypoints) +
+        (originHeadingDeg == null || !originHeadingDeg.isFinite
+            ? ''
+            : '_h${((originHeadingDeg % 360) / 45).round() % 8}');
     if (_routeCache.containsKey(key) && _isCacheValid(key)) {
       debugPrint('[Route] Cache hit for $key');
       _cacheAccessTimes[key] = DateTime.now(); // LRU: mark as recently used
@@ -396,7 +413,8 @@ class DirectionsService {
               destination: destination,
               profile: profile,
               language: language,
-              waypoints: waypoints)
+              waypoints: waypoints,
+              originHeadingDeg: originHeadingDeg)
           .timeout(const Duration(seconds: 5), onTimeout: () => null);
       if (r != null && r.points.length >= 2) {
         _routeCache[key] = r;
@@ -429,7 +447,8 @@ class DirectionsService {
               destination: destination,
               profile: profile,
               language: language,
-              waypoints: waypoints)
+              waypoints: waypoints,
+              originHeadingDeg: originHeadingDeg)
           .timeout(const Duration(seconds: 6), onTimeout: () => null);
       if (mapbox != null && mapbox.points.isEmpty) mapbox = null;
       RouteResult? google;
@@ -684,6 +703,7 @@ class DirectionsService {
     String profile = 'driving',
     String? language,
     List<LatLng>? waypoints,
+    double? originHeadingDeg,
   }) async {
     try {
       // driving-traffic (user spec 2026-09-17): the plain 'driving' profile
@@ -704,6 +724,7 @@ class DirectionsService {
         '?geometries=geojson&overview=full&steps=true'
         '${profile == 'driving' ? '&annotations=maxspeed' : ''}'
         '${language != null ? '&language=$language' : ''}'
+        '${mapboxBearingsParam(originHeadingDeg, 2 + (waypoints?.length ?? 0))}'
         '&access_token=${MapboxConfig.accessToken}',
       );
       debugPrint('[Route] Mapbox request URL: $url');

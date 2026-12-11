@@ -3078,6 +3078,75 @@ class ApiService {
     return null;
   }
 
+  /// The driver's own profile pages (GET /driver-profile/me,
+  /// backend/services/driver_profile.py). Null when it could not be read.
+  static Future<Map<String, dynamic>?> getDriverProfile() async {
+    try {
+      final h = await _authHeaders();
+      final res = await _cachedGet(Uri.parse('$_baseUrl/driver-profile/me'), headers: h)
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final body = jsonDecode(res.body);
+        return body is Map<String, dynamic> ? body : null;
+      }
+    } catch (e) {
+      debugPrint('[ApiService] getDriverProfile failed: $e');
+    }
+    return null;
+  }
+
+  /// Saves the driver's "About you". Returns the saved value, or null with
+  /// [rejected] true when the server refused the text (a phone, a link…).
+  static Future<({Map<String, dynamic>? about, bool rejected})> saveDriverAbout(Map<String, dynamic> about) async {
+    try {
+      final h = await _authHeaders();
+      final res = await _client
+          .put(Uri.parse('$_baseUrl/driver-profile/me/about'), headers: h, body: jsonEncode(about))
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final body = jsonDecode(res.body);
+        return (about: body is Map && body['about'] is Map ? Map<String, dynamic>.from(body['about'] as Map) : null, rejected: false);
+      }
+      return (about: null, rejected: res.statusCode == 400);
+    } catch (e) {
+      debugPrint('[ApiService] saveDriverAbout failed: $e');
+      return (about: null, rejected: false);
+    }
+  }
+
+  /// The compliments a rider gives with a 5-star rating (after rateTrip).
+  static Future<bool> sendTripCompliments(int tripId, List<String> keys) async {
+    if (keys.isEmpty) return true;
+    try {
+      final h = await _authHeaders();
+      final res = await _client
+          .post(Uri.parse('$_baseUrl/trips/$tripId/compliments'), headers: h,
+              body: jsonEncode({'compliments': keys}))
+          .timeout(const Duration(seconds: 10));
+      return res.statusCode >= 200 && res.statusCode < 300;
+    } catch (e) {
+      debugPrint('[ApiService] sendTripCompliments failed: $e');
+      return false;
+    }
+  }
+
+  /// What the rider sees about the driver of [tripId].
+  static Future<Map<String, dynamic>?> getTripDriverProfile(int tripId) async {
+    try {
+      final h = await _authHeaders();
+      final res = await _cachedGet(Uri.parse('$_baseUrl/trips/$tripId/driver-profile'), headers: h,
+              cacheTtl: const Duration(seconds: 60), useCache: true)
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final body = jsonDecode(res.body);
+        return body is Map<String, dynamic> ? body : null;
+      }
+    } catch (e) {
+      debugPrint('[ApiService] getTripDriverProfile failed: $e');
+    }
+    return null;
+  }
+
   // ═══════════════════════════════════════════════════════
   //  USER ID HELPERS
   // ═══════════════════════════════════════════════════════

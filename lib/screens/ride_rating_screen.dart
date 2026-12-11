@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../config/app_theme.dart';
 import '../services/api_service.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/profile_strings.dart';
+import '../widgets/driver_public_card.dart' show kComplimentKeys, kComplimentIcons;
 import '../utils/responsive.dart';
 import '../utils/name_helper.dart' as nh;
 
@@ -45,6 +47,8 @@ class _RideRatingScreenState extends State<RideRatingScreen>
   int _selectedTipIndex = -1; // -1 = no tip
   final _tipAmounts = [1.0, 3.0, 5.0, 10.0];
   final _commentController = TextEditingController();
+  /// Compliments for the driver — only with 5 stars (owner 2026-12-11).
+  final Set<String> _compliments = {};
 
   late AnimationController _entryCtrl;
   late Animation<double> _fade;
@@ -86,10 +90,57 @@ class _RideRatingScreenState extends State<RideRatingScreen>
           tipAmount: tip,
           comment: _commentController.text.trim(),
         );
+        if (stars == 5 && _compliments.isNotEmpty) {
+          await ApiService.sendTripCompliments(
+            widget.tripId!,
+            [for (final k in kComplimentKeys) if (_compliments.contains(k)) k],
+          );
+        }
       } catch (_) {}
     }
 
     if (mounted) Navigator.of(context).pop(rating);
+  }
+
+  Widget _complimentChips(AppColors c) {
+    final s = S.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: Responsive.h(22)),
+      child: Column(children: [
+        Text(s.rateComplimentsTitle,
+            style: TextStyle(fontSize: Responsive.sp(15), fontWeight: FontWeight.w700, color: c.textPrimary)),
+        SizedBox(height: Responsive.h(12)),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final key in kComplimentKeys)
+              GestureDetector(
+                onTap: () => setState(() => _compliments.contains(key) ? _compliments.remove(key) : _compliments.add(key)),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding: const EdgeInsets.fromLTRB(10, 8, 13, 8),
+                  decoration: BoxDecoration(
+                    color: _compliments.contains(key) ? _gold : c.surface,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(kComplimentIcons[key], size: 17,
+                        color: _compliments.contains(key) ? const Color(0xFF14141A) : _gold),
+                    const SizedBox(width: 6),
+                    Text(s.complimentLabel(key),
+                        style: TextStyle(
+                            fontSize: Responsive.sp(13),
+                            fontWeight: FontWeight.w600,
+                            color: _compliments.contains(key) ? const Color(0xFF14141A) : c.textPrimary)),
+                  ]),
+                ),
+              ),
+          ],
+        ),
+      ]),
+    );
   }
 
   @override
@@ -101,6 +152,13 @@ class _RideRatingScreenState extends State<RideRatingScreen>
       body: SafeArea(
         child: FadeTransition(
           opacity: _fade,
+          // Scrolls only when it does not fit (the compliments add a row on
+          // a 5-star rating); when it fits, the Spacer still pins Submit low.
+          child: LayoutBuilder(
+            builder: (context, box) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: box.maxHeight),
+                child: IntrinsicHeight(
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: Responsive.w(28)),
             child: Column(
@@ -200,8 +258,12 @@ class _RideRatingScreenState extends State<RideRatingScreen>
                 ),
                 SizedBox(height: Responsive.h(18)),
 
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                // Shrinks to fit: "Sin propina" + four amounts ran 56 px past
+                // a 390-wide phone in Spanish.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     _tipChip(c, -1, S.of(context).noTip),
                     ...List.generate(_tipAmounts.length, (i) {
@@ -213,7 +275,15 @@ class _RideRatingScreenState extends State<RideRatingScreen>
                     }),
                   ],
                 ),
+                ),
                 SizedBox(height: Responsive.h(28)),
+
+                // ── Compliments (5 stars only) ──
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 320),
+                  curve: Curves.easeOutCubic,
+                  child: _stars == 5 ? _complimentChips(c) : const SizedBox(width: double.infinity),
+                ),
 
                 // ── Comment ──
                 TextField(
@@ -303,6 +373,10 @@ class _RideRatingScreenState extends State<RideRatingScreen>
                   ),
                 const SizedBox(height: 24),
               ],
+            ),
+          ),
+                ),
+              ),
             ),
           ),
         ),

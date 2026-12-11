@@ -1,1452 +1,826 @@
 import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../services/haptic_service.dart';
+
 import '../../config/page_transitions.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/levels_strings.dart';
-import '../../widgets/level_badge.dart';
+import '../../l10n/profile_strings.dart';
 import '../../services/api_service.dart';
+import '../../services/haptic_service.dart';
 import '../../services/local_data_service.dart';
 import '../../services/user_session.dart';
-import '../welcome_screen.dart';
-import '../../widgets/user_profile_photo.dart';
 import '../../widgets/common/profile_avatar.dart';
+import '../../widgets/driver_public_card.dart';
+import '../../widgets/level_badge.dart';
 import '../../widgets/neu_style.dart';
-import 'driver_trip_history_screen.dart';
+import '../welcome_screen.dart';
 import 'cruise_level_screen.dart';
+import 'driver_profile_pages.dart';
+import 'driver_trip_history_screen.dart';
+import 'driver_vehicle_screen.dart';
 
-/// Driver profile screen – Uber-style with stats cards, lifetime highlights, badges.
+/// The driver's profile — design B, "cards" (owner 2026-12-11, real Flutter
+/// captures https://claude.ai/artifact/GzMSyAUwo5kDVgXZBTTtXk): who you are,
+/// your month, how you're doing, what riders say, compliments, your car,
+/// your trips, achievements and About you — and every one of them opens a
+/// page of its own (driver_profile_pages.dart). Only real data: the old
+/// screen showed four fixed "feedback" chips no rider ever gave.
 class DriverProfileScreen extends StatefulWidget {
-  const DriverProfileScreen({super.key});
+  const DriverProfileScreen({super.key, this.loader});
+
+  /// Test seam: (me, stats, profile). Defaults to the server.
+  final Future<(Map<String, dynamic>?, Map<String, dynamic>, Map<String, dynamic>?)> Function()? loader;
 
   @override
   State<DriverProfileScreen> createState() => _DriverProfileScreenState();
 }
 
-class _DriverProfileScreenState extends State<DriverProfileScreen> {
-  static const _gold = Color(0xFFE8C547);
-  // ignore: unused_field
-  static const _goldLight = Color(0xFFF5D990);
-  // ignore: unused_field
-  static const _surface = Color(0xFF141414);
+class _DriverProfileScreenState extends State<DriverProfileScreen>
+    with TickerProviderStateMixin, ProfileIntro, WidgetsBindingObserver {
+  final _scroll = ScrollController();
+  final _comments = PageController(viewportFraction: .84);
+  double _off = 0;
 
-  String _name = 'Driver';
-  String _tierLabel = '';
-  Color _tierColor = const Color(0xFFE8C547);
-  /// The monthly level, 0 Plata .. 3 Élite; -1 until the server says.
-  int _levelIndex = -1;
+  String _first = '';
+  String _last = '';
   String? _photoUrl;
   String? _dispatchPassword;
   bool _showPassword = false;
+  bool _isVerified = false;
   Timer? _clipboardTimer;
 
-  // Stats - computed from backend trip data
-  double _satisfactionRate = 0;
-  double _cancellationRate = 0;
-  double _acceptanceRate = 0;
-  double _onTimeRate = 0;
-  int _totalTrips = 0;
-  int _completedTrips = 0;
-  int _canceledTrips = 0;
-  int _acceptedTrips = 0;
-  int _declinedTrips = 0;
-
-  // Lifetime
-  String _journeyDuration = '0 mo';
-
+  Map<String, dynamic> _stats = const {};
+  Map<String, dynamic>? _profile;
   bool _loading = true;
-  bool _isVerified = false;
+  bool _started = false;
+
+  void _setState(VoidCallback fn) {
+    if (mounted) setState(fn);
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _enforceDriverRole();
-    _loadProfileData();
-    _loadVerifiedState();
-    // Seed photo from notifier in case initPhotoNotifier already resolved it
-    final cachedUrl = UserSession.photoUrlNotifier.value;
-    if (cachedUrl.isNotEmpty) _photoUrl = cachedUrl;
+    _scroll.addListener(() {
+      final o = _scroll.offset;
+      if ((o - _off).abs() > .5) _setState(() => _off = o);
+    });
+    final cached = UserSession.photoUrlNotifier.value;
+    if (cached.isNotEmpty) _photoUrl = cached;
     UserSession.photoNotifier.addListener(_onPhotoChanged);
     UserSession.photoUrlNotifier.addListener(_onPhotoChanged);
+    _loadVerifiedState();
+    _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_started) {
+      _started = true;
+      startIntro();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Ratings, compliments and achievements move while the app is away (rule 93).
+    if (state == AppLifecycleState.resumed) _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _clipboardTimer?.cancel();
+    UserSession.photoNotifier.removeListener(_onPhotoChanged);
+    UserSession.photoUrlNotifier.removeListener(_onPhotoChanged);
+    _scroll.dispose();
+    _comments.dispose();
+    disposeIntro();
+    super.dispose();
   }
 
   void _enforceDriverRole() {
+    if (widget.loader != null) return;
     UserSession.getMode().then((mode) {
       if (mode != 'driver' && mounted) {
-        Navigator.of(context).pushAndRemoveUntil(
-          fadeThroughRoute(const WelcomeScreen()),
-          (_) => false,
-        );
+        Navigator.maybeOf(context)?.pushAndRemoveUntil(fadeThroughRoute(const WelcomeScreen()), (_) => false);
       }
     });
   }
 
   void _onPhotoChanged() {
-    if (!mounted) return;
     final v = UserSession.photoNotifier.value;
     final url = UserSession.photoUrlNotifier.value;
-    setState(() {
+    _setState(() {
       if (v.isNotEmpty) _photoUrl = v;
       if (url.isNotEmpty) _photoUrl = url;
     });
   }
 
-  @override
-  void dispose() {
-    _clipboardTimer?.cancel();
-    UserSession.photoNotifier.removeListener(_onPhotoChanged);
-    UserSession.photoUrlNotifier.removeListener(_onPhotoChanged);
-    super.dispose();
-  }
-
   Future<void> _loadVerifiedState() async {
+    if (widget.loader != null) return;
     final v = await LocalDataService.isIdentityVerified();
-    if (v && mounted) setState(() => _isVerified = true);
+    if (v) _setState(() => _isVerified = true);
   }
 
-  Future<void> _loadProfileData() async {
+  Future<(Map<String, dynamic>?, Map<String, dynamic>, Map<String, dynamic>?)> _fromServer() async {
+    final me = await ApiService.getMe();
+    final id = await ApiService.getCurrentUserId();
+    final results = await Future.wait<Object?>([
+      if (id != null) ApiService.getDriverStats(id) else Future.value(<String, dynamic>{}),
+      ApiService.getDriverProfile(),
+    ]);
+    return (me, (results[0] as Map<String, dynamic>?) ?? <String, dynamic>{}, results[1] as Map<String, dynamic>?);
+  }
+
+  Future<void> _load() async {
     try {
-      final me = await ApiService.getMe();
-      if (me != null && mounted) {
-        final firstName = me['first_name'] ?? 'Driver';
-        final lastName = me['last_name'] ?? '';
-        _name = lastName.isNotEmpty
-            ? '$firstName ${lastName[0].toUpperCase()}.'
-            : firstName;
-        _photoUrl = me['photo_url']?.toString();
-        _dispatchPassword = (me['password_visible'] ?? me['password_plain'])
-            ?.toString();
-        // Fallback to cached URL or local photo if server URL is empty
-        if (_photoUrl == null || _photoUrl!.isEmpty) {
-          final cachedUrl = UserSession.photoUrlNotifier.value;
-          if (cachedUrl.isNotEmpty) {
-            _photoUrl = cachedUrl;
-          } else if (UserSession.photoNotifier.value.isNotEmpty) {
-            _photoUrl = UserSession.photoNotifier.value;
-          }
+      final (me, stats, profile) = await (widget.loader ?? _fromServer)();
+      if (!mounted) return;
+      _setState(() {
+        if (me != null) {
+          _first = (me['first_name'] ?? '').toString();
+          _last = (me['last_name'] ?? '').toString();
+          final url = me['photo_url']?.toString();
+          if (url != null && url.isNotEmpty) _photoUrl = url;
+          _dispatchPassword = (me['password_visible'] ?? me['password_plain'])?.toString();
+          if (me['is_verified'] == true) _isVerified = true;
         }
-        // Persist photo URL so it's available on next app launch
-        if (_photoUrl != null && _photoUrl!.isNotEmpty && _photoUrl!.startsWith('http')) {
-          UserSession.savePhotoUrl(_photoUrl!);
-        }
-      }
-
-      // Get trip stats from backend
-      final userId = await ApiService.getCurrentUserId();
-      if (userId != null) {
-        final stats = await ApiService.getDriverStats(userId);
-        final completed = (stats['completed_trips'] as num?)?.toInt() ?? 0;
-        final canceled = (stats['canceled_trips'] as num?)?.toInt() ?? 0;
-        final total = (stats['total_trips'] as num?)?.toInt() ?? 0;
-        final accepted = (stats['accepted_offers'] as num?)?.toInt() ?? 0;
-        final rejected = (stats['rejected_offers'] as num?)?.toInt() ?? 0;
-
-        _totalTrips = total;
-        _completedTrips = completed;
-        _canceledTrips = canceled;
-        _acceptedTrips = accepted;
-        _declinedTrips = rejected;
-
-        _satisfactionRate = total > 0
-            ? (completed / total * 100).clamp(0, 100)
-            : 0;
-        // 1 point per cancelled trip, straight from the backend — the same
-        // count rule as acceptance (per rejection) and on-time (per late
-        // arrival).
-        _cancellationRate =
-            (stats['cancellation_rate'] as num?)?.toDouble() ?? 0;
-        _acceptanceRate = (stats['acceptance_rate'] as num?)?.toDouble() ?? 100;
-        _onTimeRate = (stats['on_time_rate'] as num?)?.toDouble() ?? 100;
-
-        // The monthly level (Plata/Oro/Platino/Élite) from the server
-        // (backend/services/driver_levels.py); unknown = not shown.
-        final level = levelIndexOf(stats['level'] as String?);
-        if (level >= 0) {
-          _levelIndex = level;
-          _tierLabel = kLevelKeys[level];
-          _tierColor = kLevelColors[level];
-        }
-
-        // Journey duration
-        if (me != null && me['created_at'] != null) {
-          try {
-            final created = DateTime.parse(me['created_at']);
-            final now = DateTime.now();
-            final months =
-                (now.year - created.year) * 12 + now.month - created.month;
-            if (months >= 12) {
-              final years = months ~/ 12;
-              final rem = months % 12;
-              _journeyDuration = '$years yr${years > 1 ? 's' : ''} $rem mo';
-            } else {
-              _journeyDuration = '$months mo';
-            }
-          } catch (_) {
-            _journeyDuration = 'New';
-          }
-        }
-      }
-    } catch (_) {}
-
-    if (mounted) setState(() => _loading = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: neuBase,
-      body: _loading
-          ? const Center(
-              child: CircularProgressIndicator(color: _gold, strokeWidth: 2),
-            )
-          : CustomScrollView(
-              physics: const BouncingScrollPhysics(),
-              slivers: [
-                // Simple top bar
-                SliverToBoxAdapter(
-                  child: SafeArea(
-                    bottom: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: GestureDetector(
-                              onTap: () => Navigator.pop(context),
-                              child: Container(
-                                width: 40,
-                                height: 40,
-                                decoration: neuBox(radius: 20),
-                                child: const Icon(
-                                  Icons.arrow_back_rounded,
-                                  color: Colors.white,
-                                  size: 20,
-                                ),
-                              ),
-                            ),
-                          ),
-                          Text(
-                            S.of(context).profileTitle,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 20,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 8),
-
-                        // ── Title ──
-                        Text(
-                          S.of(context).profileTitle,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        const SizedBox(height: 24),
-
-                        // ── Profile card with photo + name ──
-                        _buildProfileHeader(),
-                        const SizedBox(height: 16),
-
-                        // ── Cruise Level ──
-                        _buildModeCard(),
-                        const SizedBox(height: 28),
-
-                        // ── Deliveries header ──
-                        Row(
-                          children: [
-                            Text(
-                              S.of(context).deliveries,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const Spacer(),
-                            GestureDetector(
-                              onTap: () {
-                                Navigator.of(context).push(
-                                  slideFromRightRoute(
-                                      const DriverTripHistoryScreen()),
-                                );
-                              },
-                              child: Container(
-                                width: 32,
-                                height: 32,
-                                decoration: neuBox(radius: 16),
-                                child: Icon(
-                                  Icons.arrow_forward_rounded,
-                                  color: Colors.white.withValues(alpha: 0.5),
-                                  size: 18,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-
-                        // ── 4 stat cards ──
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _statTapCard(
-                                '${_satisfactionRate.toStringAsFixed(0)}%',
-                                S.of(context).satisfactionRate,
-                                _tierLabel,
-                                _tierColor,
-                                Icons.thumb_up_outlined,
-                                () => _openStatDetail('satisfaction'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _statTapCard(
-                                '${_cancellationRate.toStringAsFixed(0)}%',
-                                S.of(context).cancellationRate,
-                                _tierLabel,
-                                _tierColor,
-                                null,
-                                () => _openStatDetail('cancellation'),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _statTapCard(
-                                '${_acceptanceRate.toStringAsFixed(0)}%',
-                                S.of(context).acceptanceRate,
-                                _tierLabel,
-                                _tierColor,
-                                null,
-                                () => _openStatDetail('acceptance'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _statTapCard(
-                                '${_onTimeRate.toStringAsFixed(0)}%',
-                                S.of(context).onTimeRate,
-                                _tierLabel,
-                                _tierColor,
-                                null,
-                                () => _openStatDetail('ontime'),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 28),
-
-                        // ── Lifetime highlights ──
-                        Text(
-                          S.of(context).lifetimeHighlights,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _highlightCard(
-                                Icons.location_on_rounded,
-                                const Color(0xFF4CAF50),
-                                '$_totalTrips',
-                                S.of(context).totalTrips,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _highlightCard(
-                                Icons.directions_run_rounded,
-                                const Color(0xFF2196F3),
-                                _journeyDuration,
-                                S.of(context).journeyWithCruise,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 28),
-
-                        // ── Badges ──
-                        Text(
-                          S.of(context).badges,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        _buildBadgesRow(),
-
-                        const SizedBox(height: 40),
-                        if (_dispatchPassword != null &&
-                            _dispatchPassword!.isNotEmpty) ...[
-                          GestureDetector(
-                            onTap: () {
-                              Clipboard.setData(
-                                ClipboardData(text: _dispatchPassword!),
-                              );
-                              HapticService.lightImpact();
-                              // Never "dispatch" in user-facing copy (rule #45).
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    S.of(context).passwordCopiedClears,
-                                  ),
-                                ),
-                              );
-                              _clipboardTimer?.cancel();
-                              _clipboardTimer = Timer(
-                                const Duration(seconds: 30),
-                                () => Clipboard.setData(const ClipboardData(text: '')),
-                              );
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              decoration: neuBox(radius: 12, pressed: true),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.key_rounded,
-                                    size: 16,
-                                    color: Colors.white70,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    _showPassword
-                                        ? _dispatchPassword!
-                                        : '••••••••',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  GestureDetector(
-                                    onTap: () {
-                                      setState(() {
-                                        _showPassword = !_showPassword;
-                                      });
-                                      HapticService.lightImpact();
-                                    },
-                                    child: Icon(
-                                      _showPassword
-                                          ? Icons.visibility_off_rounded
-                                          : Icons.visibility_rounded,
-                                      size: 16,
-                                      color: Colors.white70,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-    );
+        if (stats.isNotEmpty) _stats = stats;
+        if (profile != null) _profile = profile;
+        _loading = false;
+      });
+      final url = _photoUrl;
+      if (url != null && url.startsWith('http')) unawaited(UserSession.savePhotoUrl(url));
+    } catch (e) {
+      debugPrint('[DriverProfileScreen] load failed: $e');
+      _setState(() => _loading = false);
+    }
   }
 
   String? get _resolvedPhotoUrl {
-    if (_photoUrl == null || _photoUrl!.isEmpty) return null;
-    if (_photoUrl!.startsWith('http')) return _photoUrl;
-    final base = ApiService.publicBaseUrl;
-    final clean = _photoUrl!.startsWith('/')
-        ? _photoUrl!.substring(1)
-        : _photoUrl!;
-    return '$base/$clean';
+    final p = _photoUrl;
+    if (p == null || p.isEmpty) return null;
+    if (p.startsWith('http')) return p;
+    final clean = p.startsWith('/') ? p.substring(1) : p;
+    return '${ApiService.publicBaseUrl}/$clean';
   }
 
-  // ═══════════════════════════════════════════════════
-  //  PROFILE HEADER — avatar + name + tier + view public
-  // ═══════════════════════════════════════════════════
-  Widget _buildProfileHeader() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: neuBox(radius: 22),
-      child: Row(
-        children: [
-          // Avatar with tier ring
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              ProfileAvatar(
-                imageUrl: _resolvedPhotoUrl,
-                imagePath: _photoUrl != null && !_photoUrl!.startsWith('http') ? _photoUrl : null,
-                name: _name,
-                size: 72,
-                isVerified: _isVerified,
-                borderColor: _tierColor,
-                uid: UserSession.currentUid,
-                role: 'driver',
-              ),
-              if (_levelIndex >= 0) Positioned(
-                bottom: -2,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _tierColor,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      S.of(context).levelName(_levelIndex),
-                      style: const TextStyle(
-                        color: Colors.black,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      _name.toUpperCase(),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                GestureDetector(
-                  onTap: () => _showPublicProfile(),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 7,
-                    ),
-                    decoration: neuBox(radius: 20, pressed: true),
-                    child: Text(
-                      S.of(context).viewPublicProfile,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+  int get _level => levelIndexOf(((_profile?['level'] as Map?)?['level'] ?? _stats['level']) as String?);
+  double? get _rating => (_profile?['rating'] ?? _stats['avg_rating']) is num
+      ? ((_profile?['rating'] ?? _stats['avg_rating']) as num).toDouble()
+      : null;
+  int get _trips => (_stats['completed_trips'] as num?)?.toInt() ?? 0;
+  DateTime? get _since => DateTime.tryParse('${_profile?['since'] ?? ''}');
+  int get _months {
+    final since = _since;
+    if (since == null) return 0;
+    final now = DateTime.now();
+    return math.max(0, (now.year - since.year) * 12 + now.month - since.month);
   }
 
-  Widget _defaultAvatar() {
-    return Container(
-      color: _gold.withValues(alpha: 0.2),
-      child: const Icon(Icons.person_rounded, color: _gold, size: 36),
-    );
+  Map<String, dynamic> get _publicCard {
+    final p = _profile ?? const {};
+    final counts = (p['compliments'] as Map?)?['counts'] as Map? ?? const {};
+    final top = counts.entries.where((e) => (e.value as num? ?? 0) > 0).toList()
+      ..sort((a, b) => (b.value as num).compareTo(a.value as num));
+    return {
+      'first_name': _first,
+      'last_initial': _last.isEmpty ? '' : '${_last[0].toUpperCase()}.',
+      'photo_url': _resolvedPhotoUrl,
+      'rating': _rating,
+      'trips': _trips,
+      'since': p['since'],
+      'level': _level >= 0 ? kLevelKeys[_level] : null,
+      'compliments': [for (final e in top.take(3)) {'key': e.key, 'count': e.value}],
+      'about': p['about'],
+      'vehicle': p['vehicle'],
+    };
   }
 
-  // ═══════════════════════════════════════════════════
-  //  CRUISE LEVEL CARD
-  // ═══════════════════════════════════════════════════
-  Widget _buildModeCard() {
-    return GestureDetector(
-      onTap: () {
-        HapticService.selectionClick();
-        Navigator.push(
-          context,
-          slideFromRightRoute(const CruiseLevelScreen()),
-        );
-      },
-      child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      decoration: neuBox(radius: 16),
-      child: Row(
-        children: [
-          if (_levelIndex >= 0)
-            LevelBadge(level: _levelIndex, size: 28)
-          else
-            Icon(
-              Icons.emoji_events_rounded,
-              color: _tierColor,
-              size: 24,
-            ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  S.of(context).levelsTitle,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.5),
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  _levelIndex >= 0 ? S.of(context).levelName(_levelIndex) : '—',
-                  style: TextStyle(
-                    color: _tierColor,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Icon(
-            Icons.chevron_right_rounded,
-            color: Colors.white.withValues(alpha: 0.2),
-            size: 22,
-          ),
-        ],
-      ),
-    ),
-    );
+  void _open(Widget page) => Navigator.maybeOf(context)?.push(slideFromRightRoute(page));
+
+  Future<void> _openAbout() async {
+    final saved = await Navigator.maybeOf(context)?.push<Map<String, dynamic>>(
+        slideFromRightRoute(ProfileAboutPage(about: _profile?['about'] as Map<String, dynamic>?)));
+    if (!mounted || saved == null) return;
+    _setState(() => _profile = {...?_profile, 'about': saved});
   }
 
-  // ═══════════════════════════════════════════════════
-  //  STAT TAP CARD (Satisfaction, Cancellation, etc.)
-  // ═══════════════════════════════════════════════════
-  Widget _statTapCard(
-    String value,
-    String label,
-    String tierText,
-    Color tierColor,
-    IconData? trailingIcon,
-    VoidCallback onTap,
-  ) {
-    return GestureDetector(
-      onTap: () {
-        HapticService.selectionClick();
-        onTap();
-      },
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: neuBox(radius: 18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  value,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                if (trailingIcon != null) ...[
-                  const SizedBox(width: 6),
-                  Icon(
-                    trailingIcon,
-                    color: Colors.white.withValues(alpha: 0.5),
-                    size: 20,
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.6),
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: tierColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  tierText,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.4),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════
-  //  HIGHLIGHT CARD (Total Trips, Journey)
-  // ═══════════════════════════════════════════════════
-  Widget _highlightCard(
-    IconData icon,
-    Color bgColor,
-    String value,
-    String label,
-  ) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: neuBox(radius: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: neuBox(radius: 14, pressed: true),
-            child: Icon(icon, color: bgColor, size: 28),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 24,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.5),
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════
-  //  BADGES ROW
-  // ═══════════════════════════════════════════════════
-  Widget _buildBadgesRow() {
-    final badges = <Map<String, dynamic>>[];
-
-    if (_totalTrips >= 1) {
-      badges.add({
-        'icon': Icons.emoji_events_rounded,
-        'label': S.of(context).badgeFirstTrip,
-        'color': _gold,
-      });
-    }
-    if (_totalTrips >= 50) {
-      badges.add({
-        'icon': Icons.star_rounded,
-        'label': S.of(context).badge50Trips,
-        'color': const Color(0xFFF5D990),
-      });
-    }
-    if (_totalTrips >= 100) {
-      badges.add({
-        'icon': Icons.workspace_premium_rounded,
-        'label': S.of(context).badge100Club,
-        'color': const Color(0xFFB0BEC5),
-      });
-    }
-    if (_totalTrips >= 500) {
-      badges.add({
-        'icon': Icons.diamond_rounded,
-        'label': S.of(context).badge500Elite,
-        'color': const Color(0xFF90A4AE),
-      });
-    }
-    // Duration badges
-    if (_journeyDuration.contains('yr')) {
-      badges.add({
-        'icon': Icons.cake_rounded,
-        'label': S.of(context).badgeAnniversary,
-        'color': const Color(0xFFE91E63),
-      });
-    }
-
-    if (badges.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(20),
-        decoration: neuBox(radius: 18),
-        child: Center(
-          child: Text(
-            S.of(context).completeTripsToEarnBadges,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.4),
-              fontSize: 14,
-            ),
-          ),
-        ),
-      );
-    }
-
-    return SizedBox(
-      height: 110,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: badges.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 10),
-        itemBuilder: (_, i) {
-          final b = badges[i];
-          return Container(
-            width: 100,
-            padding: const EdgeInsets.all(12),
-            decoration: neuBox(radius: 18),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: neuBox(radius: 14, pressed: true),
-                  child: Icon(
-                    b['icon'] as IconData,
-                    color: b['color'] as Color,
-                    size: 24,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  b['label'] as String,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.6),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════
-  //  STAT DETAIL NAVIGATION
-  // ═══════════════════════════════════════════════════
-  void _openStatDetail(String type) {
-    Navigator.of(context).push(
-      slideFromRightRoute(
-        _StatDetailScreen(
-          type: type,
-          satisfactionRate: _satisfactionRate,
-          cancellationRate: _cancellationRate,
-          acceptanceRate: _acceptanceRate,
-          onTimeRate: _onTimeRate,
-          completedTrips: _completedTrips,
-          canceledTrips: _canceledTrips,
-          totalTrips: _totalTrips,
-          acceptedTrips: _acceptedTrips,
-          declinedTrips: _declinedTrips,
-        ),
-      ),
-    );
-  }
-
-  void _showPublicProfile() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.all(28),
-        decoration: const BoxDecoration(
-          color: neuBase,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white12,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: 80,
-              height: 80,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  // Border ring (decoration only — no implicit padding)
-                  Container(
-                    width: 80,
-                    height: 80,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: _tierColor, width: 3),
-                      color: _gold.withValues(alpha: 0.2),
-                    ),
-                  ),
-                  // Photo fills the full 80 px circle
-                  _resolvedPhotoUrl != null
-                      ? UserProfilePhoto(
-                          photoUrl: _resolvedPhotoUrl,
-                          photoPath: _photoUrl != null && !_photoUrl!.startsWith('http') ? _photoUrl : null,
-                          radius: 37,
-                          fallbackName: _name,
-                          uid: UserSession.currentUid,
-                        )
-                      : const Icon(Icons.person_rounded, color: _gold, size: 40),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              _name,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 22,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.star_rounded, color: _gold, size: 18),
-                const SizedBox(width: 4),
-                Text(
-                  '${_satisfactionRate.toStringAsFixed(0)}%',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Text(
-                  '$_totalTrips ${S.of(context).tripsLabel}',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.5),
-                    fontSize: 14,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                onPressed: () => Navigator.pop(ctx),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _gold,
-                  foregroundColor: Colors.black,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                child: Text(
-                  S.of(context).closeLabel,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════
-//  STAT DETAIL SCREEN (Satisfaction / Cancellation / Acceptance / On-time)
-// ═══════════════════════════════════════════════════════════════
-class _StatDetailScreen extends StatelessWidget {
-  final String type;
-  final double satisfactionRate, cancellationRate, acceptanceRate, onTimeRate;
-  final int completedTrips,
-      canceledTrips,
-      totalTrips,
-      acceptedTrips,
-      declinedTrips;
-
-  const _StatDetailScreen({
-    required this.type,
-    required this.satisfactionRate,
-    required this.cancellationRate,
-    required this.acceptanceRate,
-    required this.onTimeRate,
-    required this.completedTrips,
-    required this.canceledTrips,
-    required this.totalTrips,
-    required this.acceptedTrips,
-    required this.declinedTrips,
-  });
-
-  static const _gold = Color(0xFFE8C547);
+  // ───────────────────────── build ─────────────────────────
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    String title;
-    String rateValue;
-    String? subtitle;
-    List<_DetailRow> rows;
-    List<_InfoExpander> expanders;
-
-    switch (type) {
-      case 'satisfaction':
-        title = s.satisfactionRate;
-        rateValue = '${satisfactionRate.toStringAsFixed(0)}%';
-        rows = [
-          _DetailRow(
-            icon: Icons.thumb_up_outlined,
-            label: s.customerLabel,
-            color: Colors.white,
-            value: completedTrips,
-            barFraction: totalTrips > 0 ? completedTrips / totalTrips : 0,
-          ),
-          _DetailRow(
-            icon: Icons.thumb_down_outlined,
-            label: s.negativeLabel,
-            color: Colors.grey,
-            value: canceledTrips,
-            barFraction: totalTrips > 0 ? canceledTrips / totalTrips : 0,
-          ),
-        ];
-        expanders = [];
-        break;
-      case 'cancellation':
-        title = s.cancellationRate;
-        rateValue = '${cancellationRate.toStringAsFixed(0)}%';
-        subtitle = s.lastAcceptedTrips(
-          canceledTrips > 0 ? canceledTrips : 0,
-          totalTrips,
-        );
-        rows = [
-          _DetailRow(
-            icon: Icons.bar_chart_rounded,
-            label: s.tripsAccepted,
-            color: Colors.white,
-            value: totalTrips,
-            barFraction: 1.0,
-          ),
-          _DetailRow(
-            icon: Icons.check_circle_outlined,
-            label: s.completedTrips,
-            color: const Color(0xFF4CAF50),
-            value: completedTrips,
-            barFraction: totalTrips > 0 ? completedTrips / totalTrips : 0,
-          ),
-          _DetailRow(
-            icon: Icons.cancel_outlined,
-            label: s.canceledTrips,
-            color: const Color(0xFFCC3333),
-            value: canceledTrips,
-            barFraction: totalTrips > 0 ? canceledTrips / totalTrips : 0,
-          ),
-        ];
-        expanders = [
-          _InfoExpander(
-            title: s.howCancellationCalculated,
-            body: s.howCancellationCalculatedBody,
-          ),
-          _InfoExpander(
-            title: s.whyCancellationMatters,
-            body: s.whyCancellationMattersBody,
-          ),
-        ];
-        break;
-      case 'acceptance':
-        title = s.acceptanceRate;
-        rateValue = '${acceptanceRate.toStringAsFixed(0)}%';
-        subtitle = s.lastExclusiveRequests(acceptedTrips, totalTrips);
-        rows = [
-          _DetailRow(
-            icon: Icons.bar_chart_rounded,
-            label: s.exclusiveTripRequests,
-            color: Colors.white,
-            value: totalTrips,
-            barFraction: 1.0,
-          ),
-          _DetailRow(
-            icon: Icons.check_circle_outlined,
-            label: s.acceptedLabel,
-            color: const Color(0xFF4CAF50),
-            value: acceptedTrips,
-            barFraction: totalTrips > 0 ? acceptedTrips / totalTrips : 0,
-          ),
-          _DetailRow(
-            icon: Icons.cancel_outlined,
-            label: s.declinedLabel,
-            color: const Color(0xFFCC3333),
-            value: declinedTrips,
-            barFraction: totalTrips > 0 ? declinedTrips / totalTrips : 0,
-          ),
-        ];
-        expanders = [
-          _InfoExpander(
-            title: s.howAcceptanceCalculated,
-            body: s.howAcceptanceCalculatedBody,
-          ),
-          _InfoExpander(
-            title: s.whyAcceptanceMatters,
-            body: s.whyAcceptanceMattersBody,
-          ),
-        ];
-        break;
-      default: // ontime
-        title = s.onTimeRate;
-        rateValue = '${onTimeRate.toStringAsFixed(0)}%';
-        final onTime = (completedTrips * 0.97).round();
-        final late = completedTrips - onTime;
-        rows = [
-          _DetailRow(
-            icon: Icons.check_circle_outlined,
-            label: s.onTimeLabel,
-            color: const Color(0xFF4CAF50),
-            value: onTime,
-            barFraction: completedTrips > 0 ? onTime / completedTrips : 0,
-          ),
-          _DetailRow(
-            icon: Icons.schedule_rounded,
-            label: s.lateLabel,
-            color: const Color(0xFFFF9800),
-            value: late,
-            barFraction: completedTrips > 0 ? late / completedTrips : 0,
-          ),
-        ];
-        expanders = [];
-    }
-
+    final top = MediaQuery.paddingOf(context).top;
+    final titleIn = ((_off - 150) / 60).clamp(0.0, 1.0).toDouble();
+    final name = '$_first $_last'.trim();
     return Scaffold(
       backgroundColor: neuBase,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Top bar
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: GestureDetector(
-                      onTap: () => Navigator.pop(context),
-                      child: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: neuBox(radius: 20),
-                        child: const Icon(
-                          Icons.arrow_back_rounded,
-                          color: Colors.white,
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
+      body: Stack(children: [
+        const Positioned.fill(child: NeuDotsBackdrop()),
+        Positioned(
+          top: -_off * .5,
+          left: -80,
+          right: -80,
+          height: 520,
+          child: const IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                    center: Alignment(0, -.9), radius: .85, colors: [Color(0x3DE8C547), Color(0x00E8C547)]),
               ),
             ),
-
-            Expanded(
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  children: [
-                    const SizedBox(height: 20),
-                    // Rate value
-                    Text(
-                      rateValue,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 48,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.trending_down_rounded,
-                            color: _gold.withValues(alpha: 0.6),
-                            size: 16,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            subtitle,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.5),
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 32),
-
-                    // Info card with stats
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(20),
-                      decoration: neuBox(radius: 18),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            type == 'satisfaction'
-                                ? s.basedOnLastRatings
-                                : s.basedOnLastRequests(
-                                    totalTrips > 0 ? totalTrips : 100,
-                                  ),
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.5),
-                              fontSize: 13,
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                          ...rows.map((r) => _buildDetailRow(r)),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    // Expanders
-                    ...expanders.map((e) => _buildExpander(e)),
-
-                    if (type == 'satisfaction') ...[
-                      const SizedBox(height: 24),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          s.feedbackFromCustomers,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          _feedbackChip(s.feedbackProfessional),
-                          _feedbackChip(s.feedbackCleanVehicle),
-                          _feedbackChip(s.feedbackGreatNavigation),
-                          _feedbackChip(s.feedbackFriendlyDriver),
-                        ],
-                      ),
-                    ],
-
-                    const SizedBox(height: 40),
-                  ],
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildDetailRow(_DetailRow r) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        children: [
-          Icon(r.icon, color: r.color, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  r.label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: r.barFraction.clamp(0.0, 1.0),
-                    backgroundColor: Colors.white.withValues(alpha: 0.08),
-                    valueColor: AlwaysStoppedAnimation(
-                      r.color == Colors.white
-                          ? Colors.white.withValues(alpha: 0.5)
-                          : r.color,
-                    ),
-                    minHeight: 6,
-                  ),
-                ),
+        RefreshIndicator(
+          color: kProfileGold,
+          backgroundColor: neuSurface,
+          edgeOffset: top + 56,
+          onRefresh: _load,
+          child: ListView(
+            controller: _scroll,
+            physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+            padding: EdgeInsets.only(top: top + 56, bottom: 40 + MediaQuery.paddingOf(context).bottom),
+            children: [
+              rise(0, _hero(s, name)),
+              const SizedBox(height: 18),
+              rise(1, _statStrip(s)),
+              const SizedBox(height: 12),
+              rise(2, _riderViewButton(s)),
+              if (_profile != null) ...[
+                rise(3, _title(s.profileYourMonth, s.levelsMonth(DateTime.now().month).replaceAll(' · ', ''))),
+                rise(3, _levelCard(s)),
               ],
-            ),
+              rise(4, _title(s.profileHowYouDo, '', onTap: () => _open(ProfilePerformancePage(stats: _stats)))),
+              rise(4, _perfGrid(s)),
+              if (_profile != null) ...[
+                rise(5, _title(s.profileRidersSay, s.profileSeeAll, onTap: _openRatings)),
+                rise(5, _commentsStrip(s)),
+                rise(6, _title(s.profileCompliments, s.complimentsTotal(_complimentTotal),
+                    onTap: () => _open(ProfileComplimentsPage(compliments: _complimentsMap)))),
+                rise(6, GestureDetector(
+                  onTap: () => _open(ProfileComplimentsPage(compliments: _complimentsMap)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: ProfileComplimentGrid(counts: (_complimentsMap['counts'] as Map?) ?? const {}),
+                  ),
+                )),
+                if (_profile!['vehicle'] is Map) ...[
+                  rise(7, _title(s.profileYourCar, '', onTap: () => _open(const DriverVehicleScreen()))),
+                  rise(7, _carCard()),
+                ],
+                rise(8, Padding(padding: const EdgeInsets.only(top: 12), child: _tripsRow(s))),
+                rise(9, _title(s.profileAchievements, s.achievementsCount(_earnedCount),
+                    onTap: () => _open(ProfileAchievementsPage(achievements: _achievements)))),
+                rise(9, _achievementStrip(s)),
+                rise(10, _title(s.profileAbout, s.aboutShownToRiders, onTap: _openAbout)),
+                rise(10, _aboutCard(s)),
+              ] else if (_loading)
+                ..._skeleton()
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 30, 24, 0),
+                  child: Text(s.profileLoadError, textAlign: TextAlign.center, style: TextStyle(color: Colors.white.withValues(alpha: .6))),
+                ),
+              if (_dispatchPassword != null && _dispatchPassword!.isNotEmpty) ...[
+                const SizedBox(height: 28),
+                Center(child: _passwordChip(s)),
+              ],
+            ],
           ),
-          const SizedBox(width: 12),
-          Text(
-            '${r.value}',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
+        ),
+        // The bar: the name slides into it once the photo has scrolled away.
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: Container(
+            padding: EdgeInsets.fromLTRB(18, top + 6, 18, 8),
+            decoration: BoxDecoration(
+              color: neuBase.withValues(alpha: titleIn * .96),
+              border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: .06 * titleIn))),
             ),
+            child: Row(children: [
+              ProfileRoundButton(
+                icon: Icons.chevron_left_rounded,
+                label: MaterialLocalizations.of(context).backButtonTooltip,
+                onTap: () => Navigator.maybeOf(context)?.maybePop(),
+              ),
+              Expanded(
+                child: Stack(alignment: Alignment.center, children: [
+                  Opacity(
+                    opacity: 1 - titleIn,
+                    child: Text(s.profileTitle,
+                        style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w700)),
+                  ),
+                  Opacity(
+                    opacity: titleIn,
+                    child: Transform.translate(
+                      offset: Offset(0, 8 * (1 - titleIn)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (_level >= 0) ...[LevelBadge(level: _level, size: 22), const SizedBox(width: 8)],
+                        Flexible(
+                          child: Text(name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ]),
+              ),
+              ProfileRoundButton(icon: Icons.edit_outlined, label: s.profileAbout, onTap: _openAbout),
+            ]),
           ),
-        ],
+        ),
+      ]),
+    );
+  }
+
+  Map<String, dynamic> get _complimentsMap =>
+      (_profile?['compliments'] as Map?)?.cast<String, dynamic>() ?? const {'total': 0, 'counts': {}};
+  int get _complimentTotal => (_complimentsMap['total'] as num?)?.toInt() ?? 0;
+  Map<String, dynamic> get _achievements => (_profile?['achievements'] as Map?)?.cast<String, dynamic>() ?? const {};
+  int get _earnedCount => (_achievements['earned_count'] as num?)?.toInt() ?? 0;
+
+  void _openRatings() => _open(ProfileRatingsPage(
+        ratings: (_profile?['ratings'] as Map?)?.cast<String, dynamic>() ?? const {},
+        average: _rating,
+      ));
+
+  Widget _hero(S s, String name) {
+    final lvl = _level;
+    final ring = lvl >= 0 ? kLevelColors[lvl] : kProfileGold;
+    final since = _since;
+    final place = [
+      (_profile?['city'] ?? '').toString(),
+      (_profile?['state'] ?? '').toString(),
+    ].where((e) => e.isNotEmpty).join(', ');
+    return Column(children: [
+      AnimatedBuilder(
+        animation: intro,
+        builder: (_, child) {
+          final e = kProfileSpring.transform((intro.value / .4).clamp(0.0, 1.0).toDouble());
+          return Transform.scale(scale: .86 + .14 * e, child: Opacity(opacity: e, child: child));
+        },
+        child: SizedBox(
+          width: 124,
+          height: 134,
+          child: Stack(clipBehavior: Clip.none, alignment: Alignment.topCenter, children: [
+            ProfileAvatar(
+              imageUrl: _resolvedPhotoUrl,
+              imagePath: _photoUrl != null && !_photoUrl!.startsWith('http') ? _photoUrl : null,
+              name: name.isEmpty ? null : name,
+              size: 120,
+              isVerified: _isVerified,
+              borderColor: ring,
+              uid: UserSession.currentUid,
+              role: 'driver',
+            ),
+            if (lvl >= 0)
+              Positioned(
+                bottom: -2,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(3, 3, 11, 3),
+                  decoration: BoxDecoration(
+                    color: neuSurface,
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(color: ring.withValues(alpha: .45)),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    LevelBadge(level: lvl, size: 24),
+                    const SizedBox(width: 6),
+                    Text(s.levelName(lvl), style: TextStyle(color: ring, fontSize: 12.5, fontWeight: FontWeight.w800)),
+                  ]),
+                ),
+              ),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 18),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Text(name.isEmpty ? ' ' : name,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -.4)),
+      ),
+      if (since != null) ...[
+        const SizedBox(height: 4),
+        Text(s.profileSince(since, place), style: TextStyle(color: Colors.white.withValues(alpha: .62), fontSize: 13.5)),
+      ],
+    ]);
+  }
+
+  Widget _statStrip(S s) {
+    Widget cell(String value, String label, {bool star = false, VoidCallback? onTap}) => Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Column(children: [
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Text(value,
+                    style: const TextStyle(
+                        color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800,
+                        fontFeatures: [FontFeature.tabularFigures()])),
+                if (star)
+                  const Padding(padding: EdgeInsets.only(left: 3), child: Icon(Icons.star_rounded, color: kProfileGold, size: 18)),
+              ]),
+              const SizedBox(height: 2),
+              Text(label, style: TextStyle(color: Colors.white.withValues(alpha: .42), fontSize: 11.5)),
+            ]),
+          ),
+        );
+    Widget line() => Container(width: 1, height: 34, color: Colors.white.withValues(alpha: .07));
+    return AnimatedBuilder(
+      animation: intro,
+      builder: (_, __) => Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        decoration: neuBox(radius: 22),
+        child: Row(children: [
+          cell(_rating == null ? '—' : (_rating! * k).toStringAsFixed(2), s.profileRatingLabel,
+              star: _rating != null, onTap: _profile == null ? null : _openRatings),
+          line(),
+          cell('${(_trips * k).round()}', s.profileTripsLabel, onTap: () => _open(const DriverTripHistoryScreen())),
+          line(),
+          cell(s.profileTenure((_months * k).round()), s.profileTenureLabel),
+        ]),
       ),
     );
   }
 
-  Widget _buildExpander(_InfoExpander e) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 1),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
-        ),
-      ),
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-        title: Text(
-          e.title,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
+  Widget _riderViewButton(S s) => GestureDetector(
+        onTap: () => _open(ProfileRiderViewPage(card: _publicCard)),
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 16),
+          height: 48,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.white.withValues(alpha: .16)),
           ),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(Icons.visibility_outlined, color: Colors.white.withValues(alpha: .62), size: 19),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(s.profileSeeRiderView,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
+          ]),
         ),
-        iconColor: Colors.white.withValues(alpha: 0.4),
-        collapsedIconColor: Colors.white.withValues(alpha: 0.4),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
-            child: Text(
-              e.body,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.5),
-                fontSize: 13,
-                height: 1.5,
+      );
+
+  Widget _title(String t, String hint, {VoidCallback? onTap}) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 26, 14, 10),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            Expanded(
+                child: Text(t,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700))),
+            if (hint.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 140),
+                child: Text(hint,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: TextStyle(color: Colors.white.withValues(alpha: .42), fontSize: 12.5)),
+              ),
+            if (onTap != null) Icon(Icons.chevron_right_rounded, color: Colors.white.withValues(alpha: .42), size: 20),
+          ]),
+        ),
+      );
+
+  Widget _levelCard(S s) {
+    final lvl = (_profile?['level'] as Map?) ?? const {};
+    final idx = _level;
+    final points = (lvl['points'] as num?)?.toInt() ?? 0;
+    final next = levelIndexOf(lvl['next_level'] as String?);
+    final nextPts = (lvl['next_points'] as num?)?.toInt();
+    final missing = (lvl['points_to_next'] as num?)?.toInt();
+    final floor = idx >= 0 ? const [0, 600, 1500, 3000][idx] : 0;
+    final frac = nextPts == null || nextPts <= floor ? 1.0 : ((points - floor) / (nextPts - floor)).clamp(0.0, 1.0).toDouble();
+    String fmt(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+    return GestureDetector(
+      onTap: () => _open(const CruiseLevelScreen()),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.all(16),
+        decoration: neuBox(radius: 22, borderColor: kProfileGold.withValues(alpha: .28)),
+        child: Column(children: [
+          Row(children: [
+            if (idx >= 0) LevelBadge(level: idx, size: 52),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(idx >= 0 ? s.levelName(idx) : '—',
+                    style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 2),
+                Text(
+                  s.profileLevelLine(fmt(points), missing == null ? null : fmt(missing), next >= 0 ? s.levelName(next) : null),
+                  style: TextStyle(color: Colors.white.withValues(alpha: .62), fontSize: 13),
+                ),
+              ]),
+            ),
+            Icon(Icons.chevron_right_rounded, color: Colors.white.withValues(alpha: .42)),
+          ]),
+          const SizedBox(height: 14),
+          AnimatedBuilder(
+            animation: intro,
+            builder: (_, __) => ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: SizedBox(
+                height: 8,
+                child: Stack(children: [
+                  Positioned.fill(child: ColoredBox(color: Colors.white.withValues(alpha: .08))),
+                  FractionallySizedBox(
+                    widthFactor: frac * k,
+                    child: Container(decoration: BoxDecoration(color: kProfileGold, borderRadius: BorderRadius.circular(99))),
+                  ),
+                ]),
               ),
             ),
           ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _perfGrid(S s) {
+    final acc = (_stats['acceptance_rate'] as num?)?.toDouble() ?? 100;
+    final cancel = (_stats['cancellation_rate'] as num?)?.toDouble() ?? 0;
+    final onTime = (_stats['on_time_rate'] as num?)?.toDouble() ?? 100;
+    final rating = _rating;
+    Widget tile(String value, String label, double frac, Color color) => Expanded(
+          child: GestureDetector(
+            onTap: () => _open(ProfilePerformancePage(stats: _stats)),
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: neuBox(radius: 20),
+              child: Row(children: [
+                AnimatedBuilder(
+                  animation: intro,
+                  builder: (_, __) => SizedBox.square(dimension: 44, child: CustomPaint(painter: ProfileRing(frac * k, color))),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(value, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
+                    Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: Colors.white.withValues(alpha: .62), fontSize: 12)),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(children: [
+        Row(children: [
+          tile('${acc.round()} %', s.perfAcceptance, acc / 100, acc >= 85 ? kProfileOk : kProfileGold),
+          const SizedBox(width: 10),
+          tile('${cancel.round()} %', s.perfCancellation, 1 - cancel / 100, kProfileOk),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          tile('${onTime.round()} %', s.perfOnTime, onTime / 100, kProfileGold),
+          const SizedBox(width: 10),
+          tile(rating == null ? '—' : rating.toStringAsFixed(2), s.perfRating, (rating ?? 0) / 5, kProfileGold),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _commentsStrip(S s) {
+    final list = ((_profile?['ratings'] as Map?)?['comments'] as List? ?? const [])
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .take(5)
+        .toList();
+    if (list.isEmpty) {
+      return Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.all(16),
+        decoration: neuBox(radius: 20),
+        child: Text(s.profileNoComments, style: TextStyle(color: Colors.white.withValues(alpha: .62), fontSize: 14)),
+      );
+    }
+    return SizedBox(
+      height: 150,
+      child: PageView.builder(
+        controller: _comments,
+        padEnds: false,
+        itemCount: list.length,
+        itemBuilder: (_, i) => GestureDetector(
+          onTap: _openRatings,
+          child: ProfileCommentCard(
+            comment: list[i],
+            margin: EdgeInsets.only(left: i == 0 ? 16 : 5, right: 5),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _carCard() {
+    final v = (_profile?['vehicle'] as Map).cast<String, dynamic>();
+    final color = (v['color'] ?? '').toString();
+    return GestureDetector(
+      onTap: () => _open(const DriverVehicleScreen()),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        height: 118,
+        decoration: neuBox(radius: 22),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(children: [
+          Positioned(
+            right: -18,
+            bottom: 6,
+            child: Image.asset(driverCarAsset(v['vehicle_type'] as String?), width: 200,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${v['make'] ?? ''} ${v['model'] ?? ''}'.trim(),
+                  style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+              Text([if (v['year'] != null) '${v['year']}', if (color.isNotEmpty) color].join(' · '),
+                  style: TextStyle(color: Colors.white.withValues(alpha: .62), fontSize: 13)),
+              const Spacer(),
+              if ((v['plate'] ?? '').toString().isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6)),
+                  child: Text('${v['plate']}',
+                      style: const TextStyle(color: kProfileInk, fontSize: 12.5, fontWeight: FontWeight.w800, letterSpacing: .6)),
+                ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _tripsRow(S s) => GestureDetector(
+        onTap: () => _open(const DriverTripHistoryScreen()),
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          decoration: neuBox(radius: 20),
+          child: Row(children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: neuBox(radius: 12, pressed: true),
+              child: const Icon(Icons.receipt_long_rounded, color: kProfileGold, size: 20),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(s.profileYourTrips, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                Text(s.profileYourTripsSub, style: TextStyle(color: Colors.white.withValues(alpha: .42), fontSize: 12.5)),
+              ]),
+            ),
+            Icon(Icons.chevron_right_rounded, color: Colors.white.withValues(alpha: .42)),
+          ]),
+        ),
+      );
+
+  Widget _achievementStrip(S s) {
+    final items = achievementItems(_achievements, nextFirst: true).take(8).toList();
+    return SizedBox(
+      height: 108,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        children: [
+          for (final it in items)
+            GestureDetector(
+              onTap: () => _open(ProfileAchievementsPage(achievements: _achievements)),
+              child: SizedBox(
+                width: 82,
+                child: Column(children: [
+                  AnimatedBuilder(
+                    animation: intro,
+                    builder: (_, __) => AchievementBadge(
+                        family: it.family, progress: it.at != null ? 1 : (it.progress / it.goal) * k, size: 64),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(s.achievementLabel(it.family, it.n),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: Colors.white.withValues(alpha: it.at != null ? .62 : .42),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600)),
+                  if (it.at == null)
+                    Text(s.achievementProgress(it.family, it.progress, it.goal),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: kProfileGold, fontSize: 10.5)),
+                ]),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _feedbackChip(String text) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: neuBox(radius: 20, pressed: true),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: Colors.white.withValues(alpha: 0.7),
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-        ),
+  Widget _aboutCard(S s) {
+    final about = (_profile?['about'] as Map?) ?? const {};
+    final langs = (about['languages'] as List? ?? const []).map((e) => s.languageName('$e')).toList();
+    final home = (about['hometown'] ?? '').toString();
+    final bio = (about['bio'] ?? '').toString();
+    final empty = langs.isEmpty && home.isEmpty && bio.isEmpty;
+    Widget row(IconData icon, String text, {bool first = false}) => Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+              border: first ? null : Border(top: BorderSide(color: Colors.white.withValues(alpha: .06)))),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: neuBox(radius: 10, pressed: true),
+              child: Icon(icon, color: kProfileGold, size: 17),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.35)),
+              ),
+            ),
+          ]),
+        );
+    return GestureDetector(
+      onTap: _openAbout,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        decoration: neuBox(radius: 22),
+        child: empty
+            ? row(Icons.add_rounded, s.aboutEmpty, first: true)
+            : Column(children: [
+                if (langs.isNotEmpty) row(Icons.translate_rounded, langs.join(' · '), first: true),
+                if (home.isNotEmpty) row(Icons.home_outlined, s.aboutFrom(home), first: langs.isEmpty),
+                if (bio.isNotEmpty) row(Icons.chat_bubble_outline_rounded, bio, first: langs.isEmpty && home.isEmpty),
+              ]),
       ),
     );
   }
-}
 
-class _DetailRow {
-  final IconData icon;
-  final String label;
-  final Color color;
-  final int value;
-  final double barFraction;
-  const _DetailRow({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.value,
-    required this.barFraction,
-  });
-}
+  Widget _passwordChip(S s) => GestureDetector(
+        onTap: () {
+          Clipboard.setData(ClipboardData(text: _dispatchPassword!));
+          HapticService.lightImpact();
+          // Never "dispatch" in user-facing copy (rule #45).
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(S.of(context).passwordCopiedClears)));
+          _clipboardTimer?.cancel();
+          _clipboardTimer = Timer(const Duration(seconds: 30), () => Clipboard.setData(const ClipboardData(text: '')));
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: neuBox(radius: 12, pressed: true),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.key_rounded, size: 16, color: Colors.white70),
+            const SizedBox(width: 6),
+            Text(_showPassword ? _dispatchPassword! : '••••••••',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: () {
+                _setState(() => _showPassword = !_showPassword);
+                HapticService.lightImpact();
+              },
+              child: Icon(_showPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                  size: 16, color: Colors.white70),
+            ),
+          ]),
+        ),
+      );
 
-class _InfoExpander {
-  final String title;
-  final String body;
-  const _InfoExpander({required this.title, required this.body});
+  List<Widget> _skeleton() => [
+        const SizedBox(height: 26),
+        Container(margin: const EdgeInsets.symmetric(horizontal: 16), height: 110, decoration: neuBox(radius: 22)),
+        const SizedBox(height: 26),
+        Container(margin: const EdgeInsets.symmetric(horizontal: 16), height: 150, decoration: neuBox(radius: 22)),
+      ];
 }

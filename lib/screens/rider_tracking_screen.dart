@@ -24,6 +24,7 @@ import '../widgets/map/circular_pin_renderer.dart';
 import '../config/app_theme.dart';
 import '../config/map_styles.dart';
 import '../config/page_transitions.dart';
+import 'driver_public_profile_page.dart';
 import '../services/api_service.dart';
 import '../services/rider_heat_reporter.dart';
 import '../services/directions_service.dart';

@@ -2,12 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// Owner 2026-11-03 (drawing J6zTb8hfeKDqfFbzpx5jXb): the rider's map has two
-/// buttons — the arrow ("Seguir": only what is left, closing in as the car
-/// nears) and the zigzag ("Ruta completa": the whole trip, held still) that
-/// fades in only while following (or after the rider moved the map) and
-/// fades out when tapped. The route is always framed above the resting
-/// sheet; the old "Show route" pill is gone.
+/// Owner 2026-11-03 (drawing J6zTb8hfeKDqfFbzpx5jXb), changed 2026-12-11:
+/// the rider's map has ONE button, the arrow, that appears only once the
+/// rider moved the map and puts the whole route back in view. The route is
+/// always framed above the resting sheet; the old "Show route" pill is gone.
 void main() {
   String read(String p) =>
       File(p).readAsStringSync().replaceAll('\r\n', '\n');
@@ -16,14 +14,24 @@ void main() {
   final screen = read('lib/screens/rider_tracking_screen.dart');
   final view = read('lib/widgets/tracking/tracking_map_view.dart');
 
-  test('the arrow is always there; the zigzag fades in and out', () {
-    expect(ind, contains('final showFull = _camFollow || _userControllingCamera;'));
-    expect(ind, contains('opacity: showFull ? 1 : 0,'));
-    expect(ind, contains('duration: const Duration(milliseconds: 450),'));
-    expect(ind, contains("key: const ValueKey('map-full-route'),"));
-    expect(ind, contains('onTap: () => _setCameraFollow(false),'));
+  // Owner 2026-12-11: "esto debe aparecer si mueven el mapa ya que esto es
+  // para centrar la ruta y verla completa" — ONE button, the arrow, only
+  // after the rider moved the map; a tap frames the whole route again (and
+  // the button fades away). The zigzag and the follow chase are gone.
+  test('the arrow shows only after the rider moved the map', () {
+    expect(ind, contains('final moved = _userControllingCamera;'));
+    expect(ind, contains('ignoring: !moved,'));
+    expect(ind, contains('opacity: moved ? 1 : 0,'));
     expect(ind, contains("key: const ValueKey('map-follow'),"));
-    expect(ind, contains('onTap: () => _setCameraFollow(true),'));
+    expect(ind, contains('onTap: () => _setCameraFollow(false),'));
+    expect(ind, isNot(contains("ValueKey('map-full-route')")),
+        reason: 'the zigzag button is gone');
+    expect(ind, isNot(contains('_setCameraFollow(true)')),
+        reason: 'the button frames the whole route, it does not chase');
+    expect(modes, contains('_userControllingCamera = false;'),
+        reason: 'tapping it hides it again');
+    expect(screen, contains('bool _camFollow = false;'),
+        reason: 'at rest the camera holds the whole route');
     expect(ind, isNot(contains('Widget _buildResumeButton()')),
         reason: 'the "Show route" pill is gone');
   });

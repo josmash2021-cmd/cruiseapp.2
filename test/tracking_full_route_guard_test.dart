@@ -215,12 +215,12 @@ void main() {
           .length - 1, 2,
           reason: 'both platforms include the approach route in the fit key, '
               'not the moving car');
-      // The "Show route" pill became the zigzag button (owner 2026-11-03):
-      // after a real pan it fades in, and only a tap brings the frame back.
+      // The "Show route" pill became the arrow button (owner 2026-12-11):
+      // only after a real pan it fades in; a tap brings the whole route back.
       final ind = File('lib/widgets/tracking/trip_phase_indicator.dart')
           .readAsStringSync();
-      expect(ind, contains('final showFull = _camFollow || _userControllingCamera;'));
-      expect(ind, contains('ignoring: !showFull,'));
+      expect(ind, contains('final moved = _userControllingCamera;'));
+      expect(ind, contains('ignoring: !moved,'));
       final recenter = view.indexOf('void _recenter()');
       final body = view.substring(recenter, recenter + 1400);
       expect(body, contains('_userControllingCamera = false'));

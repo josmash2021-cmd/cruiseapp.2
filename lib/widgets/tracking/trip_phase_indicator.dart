@@ -365,16 +365,14 @@ extension _RiderTrackingPhaseIndicator on _RiderTrackingScreenState {
     );
   }
 
-  /// The two map buttons (owner 2026-11-03, drawing J6zTb8hfeKDqfFbzpx5jXb),
-  /// right side, just above the resting sheet:
-  /// - the arrow, "Seguir" — always there; gold while it leads the camera;
-  /// - the zigzag, "Ruta completa" — fades in once the camera is following
-  ///   (or the rider moved the map) and fades out when tapped, back on the
-  ///   whole trip.
+  /// The map's one button (owner 2026-12-11, "esto debe aparecer si mueven
+  /// el mapa, ya que es para centrar la ruta y verla completa"): the arrow
+  /// fades in only once the rider moved the map, and a tap brings the whole
+  /// route back — then it fades out again. (2026-11-03 had the arrow always
+  /// there plus a zigzag "Ruta completa" doing nearly the same.)
   Widget _buildMapButtons() {
     final s = S.of(context);
-    final following = _camFollow && !_userControllingCamera;
-    final showFull = _camFollow || _userControllingCamera;
+    final moved = _userControllingCamera;
     Widget button({
       required Key key,
       required String label,
@@ -412,43 +410,25 @@ extension _RiderTrackingPhaseIndicator on _RiderTrackingScreenState {
       );
     }
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        IgnorePointer(
-          ignoring: !showFull,
-          child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 450),
-            curve: Curves.easeInOut,
-            opacity: showFull ? 1 : 0,
-            child: AnimatedScale(
-              duration: const Duration(milliseconds: 450),
-              curve: Curves.easeOutCubic,
-              scale: showFull ? 1 : 0.85,
-              child: button(
-                key: const ValueKey('map-full-route'),
-                label: s.trackFullRoute,
-                icon: Transform.rotate(
-                  angle: 1.5708,
-                  child: const Icon(Icons.route_rounded,
-                      color: Colors.white, size: 22),
-                ),
-                onTap: () => _setCameraFollow(false),
-              ),
-            ),
+    return IgnorePointer(
+      ignoring: !moved,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+        opacity: moved ? 1 : 0,
+        child: AnimatedScale(
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+          scale: moved ? 1 : 0.85,
+          child: button(
+            key: const ValueKey('map-follow'),
+            label: s.trackFullRoute,
+            icon: const Icon(Icons.navigation_rounded,
+                color: Colors.white, size: 22),
+            onTap: () => _setCameraFollow(false),
           ),
         ),
-        const SizedBox(height: 12),
-        button(
-          key: const ValueKey('map-follow'),
-          label: s.trackFollow,
-          active: following,
-          icon: Icon(Icons.navigation_rounded,
-              color: following ? AppColors.kGold : Colors.white, size: 22),
-          onTap: () => _setCameraFollow(true),
-        ),
-      ],
+      ),
     );
   }
 

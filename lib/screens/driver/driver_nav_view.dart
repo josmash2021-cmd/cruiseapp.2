@@ -13,12 +13,15 @@ import '../../config/api_keys.dart';
 import '../../config/map_theme.dart';
 import '../../config/mapbox_config.dart';
 import '../../l10n/app_localizations.dart';
+import '../../l10n/nav_strings.dart';
 import '../../map/camera_action_gate.dart';
 import '../../map/dest_building.dart';
 import '../../map/driver_road_lock.dart';
 import '../../map/gradient_route_line.dart';
 import '../../map/nav_dest_markers.dart';
 import '../../map/nav_off_route.dart';
+import '../../map/route_follower.dart';
+import '../../map/speed_limits.dart';
 import '../../map/map_surface_coordinator.dart';
 import '../../map/web_map_view.dart';
 import '../../models/lat_lng.dart';
@@ -785,6 +788,27 @@ class DriverNavViewState extends State<DriverNavView>
   // under the car = riding the line again.
   // The thresholds live in NavOffRoute (lib/map/nav_off_route.dart).
   bool _offRouteDetached = false;
+
+  // The posted limit where the car is (owner 2026-12-11, "que arriba de las
+  // mph aparezca el speed limit si hay… como funciona en Lyft"): the sign
+  // above the mph box, only where Mapbox knows it; the mph turns red more
+  // than 2 mph over. Its own line, so a kept prefetched geometry still maps.
+  SpeedLimits _limits = SpeedLimits.empty;
+  int? _speedLimitMph;
+
+  // The arrow ALONG the route (owner 2026-12-11, "quiero que sea smooth y
+  // fluido no delay"): the dot's glide is straight lines between 1 Hz fixes
+  // and its guess runs straight on — at a corner it overshot past the
+  // vertex, its projection on the line sat pinned there and the camera
+  // nearly stopped for ~1 s, then surged to catch up (measured on the real
+  // view: 1.3 m/s with the car at 6, then 10). The rider's car already
+  // rides the route in one dimension (RouteFollower, regla #63): metres
+  // along the line, filtered with the phone's speed, corners rounded like a
+  // car turns, never backwards. The same follower now draws the driver's
+  // arrow on the route, ticked every frame before the camera writes; off
+  // the line (or before its first fix) the dot's glide still draws it.
+  final RouteFollower _follower = RouteFollower();
+  List<LatLng>? _followerRoute;
   LatLng? _prevFixLL;
   double? _courseDeg;
 
@@ -1327,6 +1351,13 @@ class DriverNavViewState extends State<DriverNavView>
     if (step == null) return;
     _dot.setTarget(step.$1.latitude, step.$1.longitude,
         bearing: step.$2, accuracyM: 10, speedMps: _tunnelSpeed);
+    if (!_offRouteDetached) {
+      _syncFollowerRoute();
+      _follower.onFix(step.$1.latitude, step.$1.longitude,
+          speedMps: _tunnelSpeed,
+          timestampMs: now.millisecondsSinceEpoch.toDouble(),
+          drawnNow: _renderPos);
+    }
   }
 
   /// The GPS-down detector. ResilientPositionStream resubscribes on its own,
@@ -1453,6 +1484,15 @@ class DriverNavViewState extends State<DriverNavView>
     _updateDetach(pos, fixLL, snapped, course, speedNow);
     // Off the line the arrow is the real car, on its own course.
     final display = _offRouteDetached ? fixLL : snapped;
+    _syncFollowerRoute();
+    if (_offRouteDetached) {
+      _follower.leaveRoute();
+    } else {
+      _follower.onFix(fixLL.latitude, fixLL.longitude,
+          speedMps: measuredSpeedMps(pos),
+          timestampMs: pos.timestamp.millisecondsSinceEpoch.toDouble(),
+          drawnNow: _renderPos);
+    }
     // On the route, the tangent below is the arrow's ONLY compass (user
     // spec 2026-09-19, "que gire fluido, no de golpe"): GPS headings arrive
     // once a second and the lerp chased them in steps through every curve —
@@ -1510,6 +1550,9 @@ class DriverNavViewState extends State<DriverNavView>
         }
       }
     }
+    // The sign follows the street the car is on (none off this route).
+    final limit = _limits.at(fixLL);
+    if (limit != _speedLimitMph) setState(() => _speedLimitMph = limit);
     _checkArrival(pos);
     _checkOffRoute(fixLL);
   }
@@ -1652,6 +1695,19 @@ class DriverNavViewState extends State<DriverNavView>
       unawaited(_fetchRoute(kind: _RouteFetchKind.reroute, origin: pos));
     }
   }
+
+  /// The follower always rides the route on the map (identity check, cheap
+  /// enough per frame): a new line re-rounds it and forgets the old one.
+  void _syncFollowerRoute() {
+    if (identical(_followerRoute, _routePts)) return;
+    _followerRoute = _routePts;
+    _follower.setRoute(_routePts);
+  }
+
+  /// The arrow's place on the route this frame, from the follower — null
+  /// off the line or before it has a fix (the dot's projection then).
+  LatLng? get _followedPos =>
+      !_offRouteDetached && _follower.active ? _follower.position : null;
 
   /// The car's course for this fix: the measured one (never Android's
   /// Doppler-less 0, regla #32), else the bearing over the last ≥ 8 m it
@@ -1962,6 +2018,8 @@ class DriverNavViewState extends State<DriverNavView>
     _offlineRetryTimer?.cancel();
     _offlineRetryAttempt = 0;
     _routeError = false;
+    // Every answer carries its own limits (and line): fill or reroute.
+    _limits = result.speedLimits;
     switch (kind) {
       case _RouteFetchKind.backgroundFill:
         // The prefetched line stays unless the fresh geometry differs by
@@ -2102,6 +2160,9 @@ class DriverNavViewState extends State<DriverNavView>
     _lastRerouteAt = null;
     _offRouteSince = null;
     _offRouteDetached = false;
+    _limits = SpeedLimits.empty;
+    _speedLimitMph = null;
+    _follower.leaveRoute();
     _navProgress = null;
     _navArrived = false;
     _navApproaching = false;
@@ -3021,7 +3082,11 @@ class DriverNavViewState extends State<DriverNavView>
       // aim, and the old line is not eaten behind a car that left it.
       _renderPos = LatLng(lat, lng);
     } else if (lat != null && lng != null) {
-      final projected = _snapToNavRoute(LatLng(lat, lng));
+      // The road lock still reads the dot (its bearing rides the slow
+      // aim); the drawn spot is the follower's when it has one — never
+      // re-snapped to the polyline, which would pin it at the vertex again.
+      final snapped = _snapToNavRoute(LatLng(lat, lng));
+      final projected = _followedPos ?? snapped;
       if (projected != null) {
         _renderPos = projected;
         final aim = _navAimBearing(projected);
@@ -3064,7 +3129,17 @@ class DriverNavViewState extends State<DriverNavView>
   /// the marker never moves on screen — the map slides under it — so the
   /// camera is the only thing to write per frame. In freeLook / recentering
   /// / overview the chase writes nothing at all.
-  void _onDotFrame() => _chaseFrame(_dot.lastFrameDtSec);
+  void _onDotFrame() {
+    final dt = _dot.lastFrameDtSec;
+    // The follower steps first, so this frame's camera already has it.
+    _syncFollowerRoute();
+    if (!_offRouteDetached && _follower.active) {
+      _follower.tick(dt);
+      final p = _follower.position;
+      if (p != null) _renderPos = p;
+    }
+    _chaseFrame(dt);
+  }
 
   void _chaseFrame(double dt) {
     if (_camState != _CamState.following || _overview || !_mapMounted) {
@@ -4910,22 +4985,31 @@ class DriverNavViewState extends State<DriverNavView>
 
   Widget _buildSpeedBox() {
     final mph = (_speedMps * 2.23694).round();
-    return Container(
+    final limit = _speedLimitMph;
+    final over = !_speedStale && SpeedLimits.speeding(mph, limit);
+    final speedBox = AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
       width: 64,
       padding: const EdgeInsets.symmetric(vertical: 8),
       decoration: BoxDecoration(
-        color: _navyBar.withValues(alpha: 0.92),
+        color: over
+            ? const Color(0xFF3A0D12).withValues(alpha: 0.94)
+            : _navyBar.withValues(alpha: 0.92),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        border: Border.all(
+            color: over
+                ? _speedingRed.withValues(alpha: 0.85)
+                : Colors.white.withValues(alpha: 0.10)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             _speedStale ? '–' : '$mph',
-            // The number in the nav gold (owner 2026-11-04).
-            style: const TextStyle(
-              color: kNavGold,
+            // The number in the nav gold (owner 2026-11-04); red over the
+            // limit, like Lyft and Google.
+            style: TextStyle(
+              color: over ? _speedingRed : kNavGold,
               fontSize: 22,
               fontWeight: FontWeight.w800,
               height: 1,
@@ -4942,6 +5026,32 @@ class DriverNavViewState extends State<DriverNavView>
           ),
         ],
       ),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // The posted limit, above the speed (owner 2026-12-11): the white
+        // US sign, only where the map knows it. Grows in and folds away
+        // the same way (an unknown street has no sign at all).
+        AnimatedSize(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.bottomCenter,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: limit == null
+                ? const SizedBox(key: ValueKey('no-limit'), width: 64)
+                : Padding(
+                    key: ValueKey('limit-$limit'),
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _SpeedLimitSign(mph: limit),
+                  ),
+          ),
+        ),
+        speedBox,
+      ],
     );
   }
 
@@ -4990,4 +5100,74 @@ class _NavSign {
   final double s;
   final NavFurniture f;
   mapbox.PointAnnotation? annot;
+}
+
+/// Red of the mph box over the limit.
+const Color _speedingRed = Color(0xFFFF5A5F);
+
+/// The US speed-limit sign above the mph box (owner 2026-12-11): white,
+/// a black rounded border inside, the words and the number in black — read
+/// at a glance like the one on the pole. Same width as the mph box.
+class _SpeedLimitSign extends StatelessWidget {
+  const _SpeedLimitSign({required this.mph});
+
+  final int mph;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final lines = s.speedLimitSignLines;
+    return Semantics(
+      label: s.speedLimitSemantics(mph),
+      excludeSemantics: true,
+      child: Container(
+        width: 64,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(2, 4, 2, 3),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: Colors.black, width: 1.6),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final l in lines)
+                Text(
+                  l,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    color: Colors.black,
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w800,
+                    height: 1.1,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              Text(
+                '$mph',
+                style: const TextStyle(
+                  color: Colors.black,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  height: 1.05,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

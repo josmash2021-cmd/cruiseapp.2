@@ -980,7 +980,7 @@ void main() {
     test('the speed box reads the fix, then the smoother, and zeroes THE '
         'fix a stop happens (user spec 2026-09-27: "instantaneo y en tiempo '
         'real")', () {
-      final body = bodyOf(nav, 'void _onGpsFix(Position pos) {', maxLen: 4200);
+      final body = bodyOf(nav, 'void _onGpsFix(Position pos) {', maxLen: 6400);
       expect(body.contains('_setSpeed(measuredSpeed ?? _dot.speedMps);'), isTrue,
           reason: 'iOS reports speed -1 when it has none — the box falls '
               'back to the smoother’s measured glide speed');
@@ -995,7 +995,7 @@ void main() {
 
     test('the speed box never freezes on an old number (owner 2026-11-02, '
         '"la velocidad exacta … sin fallas ni error")', () {
-      final body = bodyOf(nav, 'void _onGpsFix(Position pos) {', maxLen: 4200);
+      final body = bodyOf(nav, 'void _onGpsFix(Position pos) {', maxLen: 6400);
       // A poor POSITION still carries a good Doppler speed: read it before
       // the 30 m gate, not after.
       final speed = body.indexOf('final measuredSpeed = _trustedSpeedMps(pos);');
@@ -1013,9 +1013,10 @@ void main() {
       expect(tunnel.contains('_speedMps > 0 &&'), isTrue);
       expect(tunnel.contains('const Duration(seconds: 3)'), isTrue);
       expect(tunnel.contains('_speedStale = true'), isTrue);
-      final box = bodyOf(nav, 'Widget _buildSpeedBox() {', maxLen: 900);
+      final box = bodyOf(nav, 'Widget _buildSpeedBox() {', maxLen: 1600);
       expect(box.contains("_speedStale ? '–' : '\$mph'"), isTrue);
-      expect(box, contains('color: kNavGold,'),
+      // Gold (owner 2026-11-04); red only over the posted limit (2026-12-11).
+      expect(box, contains('color: over ? _speedingRed : kNavGold,'),
           reason: 'owner 2026-11-04: the speed number is gold');
     });
 

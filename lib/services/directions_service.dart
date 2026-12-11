@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import '../map/speed_limits.dart';
 import '../models/lat_lng.dart';
 import '../config/mapbox_config.dart';
 
@@ -35,7 +36,12 @@ class RouteResult {
     this.furniture = const [],
     this.crossings = const [],
     this.estimated = false,
+    this.speedLimits = SpeedLimits.empty,
   });
+
+  /// The posted speed limit along the route (Mapbox `maxspeed`; others and
+  /// unknown streets = none) — the sign above the nav's mph box.
+  final SpeedLimits speedLimits;
 
   /// Every intersection the route passes through, in route order (Mapbox
   /// only): a stop sign only counts at or just before one of these, in the
@@ -782,6 +788,7 @@ class DirectionsService {
         steps: _parseMapboxSteps(route),
         furniture: _parseMapboxFurniture(route),
         crossings: _parseMapboxCrossings(route),
+        speedLimits: SpeedLimits.fromMapboxRoute(route),
       );
     } catch (_) {
       return null;

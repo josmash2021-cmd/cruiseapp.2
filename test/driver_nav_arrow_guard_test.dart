@@ -284,8 +284,11 @@ void main() {
       // The dot's frames feed the chase with the TICKER dt; the settle
       // ticker passes its own ticker dt. Wall clock only marks "a dot frame
       // just ran", never paces the glide.
-      expect(nav.contains('void _onDotFrame() => _chaseFrame(_dot.lastFrameDtSec);'),
-          isTrue);
+      // (2026-12-11: the route follower steps first, on the same dt.)
+      final dotFrame = bodyOf(nav, 'void _onDotFrame() {', maxLen: 500);
+      expect(dotFrame.contains('final dt = _dot.lastFrameDtSec;'), isTrue);
+      expect(dotFrame.contains('_follower.tick(dt);'), isTrue);
+      expect(dotFrame.contains('_chaseFrame(dt);'), isTrue);
       final frame = bodyOf(nav, 'void _chaseFrame(double dt) {', maxLen: 2400);
       expect(frame.contains('final maxStep = _zoomLerpPerSec * dt;'), isTrue);
     });

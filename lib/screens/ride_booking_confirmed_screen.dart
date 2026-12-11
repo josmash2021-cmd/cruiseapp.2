@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -9,6 +10,8 @@ import '../config/api_keys.dart';
 import '../config/mapbox_config.dart';
 import '../config/map_theme.dart';
 import '../config/page_transitions.dart';
+import '../map/flat_map_projection.dart';
+import '../map/gradient_route_line.dart';
 import '../map/map_surface_coordinator.dart';
 import '../map/web_map_view.dart';
 import '../models/lat_lng.dart';
@@ -18,12 +21,17 @@ import '../services/directions_service.dart';
 import '../widgets/map/circular_pin_renderer.dart';
 import '../widgets/neu_style.dart';
 import '../widgets/reservation_card.dart';
-import '../utils/mapbox_safe.dart';
+import '../utils/trip_notes.dart';
 import '../utils/vehicle_tier_style.dart';
+import '../widgets/license_plate.dart';
+import '../widgets/map/anchored_pin.dart';
+import '../widgets/tracking/vehicle_identity.dart';
+import '../widgets/user_profile_photo.dart';
 import '../services/map_controller_cache.dart';
 import 'home_screen.dart';
 import 'schedule_cancel_policy_screen.dart';
 import 'schedule_hub_screen.dart';
+import 'set_pickup_location_screen.dart' show PickupNoteSheet;
 
 export '../widgets/reservation_card.dart' show splitBookedAddress;
 
@@ -136,6 +144,9 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
     with TickerProviderStateMixin {
   static const _gold = Color(0xFFE8C547);
 
+  /// "Cancelar reserva", a solid red that white text reads on.
+  static const _cancelRed = Color(0xFFE5393F);
+
   /// The card slides up and the check pops.
   late final AnimationController _enterCtrl;
   late final Animation<Offset> _sheetSlide;
@@ -147,8 +158,46 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   final GlobalKey _sheetKey = GlobalKey();
   mapbox.MapboxMap? _mapCtrl;
   WebMapController? _webMap;
-  mapbox.PolylineAnnotationManager? _routeMgr;
   bool _leaving = false;
+
+  // ── The map, like choosing the car's (owner 2026-12-11, drawing
+  // https://claude.ai/artifact/V4tCR3LP9QgMZht1fg39p2): the thin gold →
+  // white line and pin B on its chevrons. The pickup pin falls and sticks
+  // in, the line runs to the drop-off, the drop-off pin falls.
+  final GradientRouteLine _routeLine = GradientRouteLine(
+    sourceId: 'resv-route-src',
+    layerId: 'resv-route',
+    width: 3,
+  );
+
+  /// The flat, north-up camera this page set — the pins are Flutter
+  /// widgets placed with the map's own projection, so they need it.
+  ({LatLng center, double zoom})? _cam;
+  late final AnchoredPinMotion _pickupMotion;
+  late final AnchoredPinMotion _dropoffMotion;
+  bool _pickupShown = false;
+  bool _dropoffShown = false;
+  Uint8List? _pickupPinPng;
+  Uint8List? _dropoffPinPng;
+
+  /// How much of the line is drawn, 0..1.
+  late final AnimationController _lineCtrl;
+  bool _introStarted = false;
+
+  /// Done when the route is in hand or will never come.
+  final Completer<void> _routeSettled = Completer<void>();
+  List<double>? _routeCum;
+
+  /// The light that runs across "Buscando conductor".
+  late final AnimationController _shimmerCtrl;
+
+  /// Redraws the countdown and the free-cancel bar.
+  Timer? _clockTimer;
+
+  /// The note as last saved here (the server's copy arrives with the
+  /// next refresh).
+  String? _noteOverride;
+  bool _savingNote = false;
 
   /// The one live Mapbox surface: opened from Inicio, the home mini map is
   /// still mounted underneath, and two surfaces close the app on iOS.
@@ -184,6 +233,16 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     );
+    _shimmerCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    );
+    _pickupMotion = AnchoredPinMotion(this);
+    _dropoffMotion = AnchoredPinMotion(this);
+    _lineCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..addListener(_onLineTick);
     // The page of an existing reservation is opened, not celebrated: the
     // card is simply there and the check never pops.
     if (_isDetail) {
@@ -195,9 +254,18 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
       if (!mounted) return;
       if (!(MediaQuery.maybeOf(context)?.disableAnimations ?? false)) {
         _pulseCtrl.repeat(reverse: true);
+        _shimmerCtrl.repeat();
       }
       _fitRoute();
     });
+    unawaited(_loadPinImages());
+    // A booking hands its route over; an existing reservation fetches it.
+    if (!_isDetail) _routeSettled.complete();
+    if (_isDetail) {
+      _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted) setState(() {});
+      });
+    }
     if (_hasMapData) unawaited(_acquireMapSurface());
     if (_isDetail) unawaited(_loadRoute());
   }
@@ -207,6 +275,11 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
     MapSurfaceCoordinator.instance.release(_mapSurfaceOwner);
     _enterCtrl.dispose();
     _pulseCtrl.dispose();
+    _shimmerCtrl.dispose();
+    _lineCtrl.dispose();
+    _pickupMotion.dispose();
+    _dropoffMotion.dispose();
+    _clockTimer?.cancel();
     super.dispose();
   }
 
@@ -220,7 +293,8 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
         // whichever map inherits its channel next.
         _mapCtrl = null;
         _webMap = null;
-        _routeMgr = null;
+        _routeLine.forget();
+        _mapCreated = false;
         setState(() => _mapMounted = false);
         await surfaceRemoved();
       },
@@ -233,10 +307,10 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   }
 
   Future<void> _loadRoute() async {
-    final a = widget.pickupLat, b = widget.pickupLng;
-    final c = widget.dropoffLat, d = widget.dropoffLng;
-    if (a == null || b == null || c == null || d == null) return;
     try {
+      final a = widget.pickupLat, b = widget.pickupLng;
+      final c = widget.dropoffLat, d = widget.dropoffLng;
+      if (a == null || b == null || c == null || d == null) return;
       final route = await DirectionsService(ApiKeys.webServices)
           .getRoute(origin: LatLng(a, b), destination: LatLng(c, d))
           .timeout(const Duration(seconds: 8), onTimeout: () => null);
@@ -246,40 +320,142 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
         if (route.points.length >= 2) _fetchedRoute = route.points;
         if (secs != null && secs > 0) _fetchedMinutes = (secs / 60).ceil();
       });
-      await _drawRoute();
       // The card may have grown by "Llegada aprox." — frame again.
       WidgetsBinding.instance.addPostFrameCallback((_) => _fitRoute());
+    } catch (_) {
+    } finally {
+      if (!_routeSettled.isCompleted) _routeSettled.complete();
+    }
+  }
+
+  /// Pin B, the ride-selection page's: the same rendered pins (the person,
+  /// and the plane or the flag), standing on chevrons drawn by Flutter.
+  Future<void> _loadPinImages() async {
+    try {
+      final pins = await Future.wait([
+        renderCircularPinBytes(
+            icon: CircularPinIcon.person, isPickup: true, radius: 36),
+        renderCircularPinBytes(
+            icon: widget.dropoffIsAirport
+                ? CircularPinIcon.airplane
+                : CircularPinIcon.flag,
+            isPickup: false,
+            radius: 36),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _pickupPinPng = pins[0];
+        _dropoffPinPng = pins[1];
+      });
+      unawaited(_playIntro());
     } catch (_) {}
   }
 
-  /// The gold line — whichever of the map and the route comes second
-  /// draws it.
-  Future<void> _drawRoute() async {
+  /// The opening: the pickup pin falls and sticks in, the line runs from
+  /// it to the drop-off, the drop-off pin falls. Waits for the map's
+  /// camera and the pins' images; the route it waits for settles within
+  /// 8 s (fetched or not).
+  Future<void> _playIntro() async {
+    if (_introStarted || !mounted) return;
+    if (_cam == null || _pickupPinPng == null || !_mapCreated) return;
+    _introStarted = true;
+    final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    await _dropPin(_pickupMotion, () => _pickupShown = true, reduce);
+    await _routeSettled.future;
+    if (!mounted) return;
     final pts = _routePoints;
-    if (pts == null || pts.length < 2) return;
+    if (pts != null && pts.length >= 2) {
+      if (reduce) {
+        _lineCtrl.value = 1;
+      } else {
+        try {
+          await _lineCtrl
+              .animateTo(1, curve: Curves.easeInOut)
+              .orCancel;
+        } on TickerCanceled {
+          return;
+        }
+      }
+    }
+    if (!mounted) return;
+    await _dropPin(_dropoffMotion, () => _dropoffShown = true, reduce);
+  }
+
+  /// One pin: it shows 16 pt up, falls, presses in and opens into its
+  /// chevrons; done when the chevrons are open.
+  Future<void> _dropPin(
+      AnchoredPinMotion m, VoidCallback show, bool reduce) async {
+    if (!mounted) return;
+    m.lift.value = reduce ? 0 : 1;
+    setState(show);
+    await m.down(reduceMotion: reduce);
+    if (reduce || !mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 470));
+  }
+
+  bool _mapCreated = false;
+
+  void _onLineTick() => unawaited(_drawLine(_lineCtrl.value));
+
+  /// The first [t] (0..1) of the route, measured along it.
+  List<LatLng>? _routePrefix(double t) {
+    final pts = _routePoints;
+    if (pts == null || pts.length < 2) return null;
+    if (t >= 1) return pts;
+    var cum = _routeCum;
+    if (cum == null || cum.length != pts.length) {
+      cum = <double>[0];
+      for (var i = 1; i < pts.length; i++) {
+        final dy = pts[i].latitude - pts[i - 1].latitude;
+        final dx = (pts[i].longitude - pts[i - 1].longitude) *
+            math.cos(pts[i].latitude * math.pi / 180);
+        cum.add(cum.last + math.sqrt(dx * dx + dy * dy));
+      }
+      _routeCum = cum;
+    }
+    final want = cum.last * t.clamp(0.0, 1.0);
+    final out = <LatLng>[pts.first];
+    for (var i = 1; i < pts.length; i++) {
+      if (cum[i] <= want) {
+        out.add(pts[i]);
+        continue;
+      }
+      final seg = cum[i] - cum[i - 1];
+      final f = seg <= 0 ? 0.0 : (want - cum[i - 1]) / seg;
+      out.add(LatLng(
+        pts[i - 1].latitude + (pts[i].latitude - pts[i - 1].latitude) * f,
+        pts[i - 1].longitude + (pts[i].longitude - pts[i - 1].longitude) * f,
+      ));
+      break;
+    }
+    if (out.length < 2) out.add(out.first);
+    return out;
+  }
+
+  /// The line, drawn up to [t] — the GL JS map takes the app's gold (it
+  /// has no gradient line).
+  Future<void> _drawLine(double t) async {
+    final pts = _routePrefix(t);
+    if (pts == null) return;
     final web = _webMap;
     if (web != null) {
       web.setPolyline(
         'route',
         pts.map((p) => (lng: p.longitude, lat: p.latitude)).toList(),
-        color: '#FFD700',
-        width: 5,
+        color: '#F0CA3E',
+        width: 2.5,
       );
       return;
     }
     final map = _mapCtrl;
-    if (map == null || _routeMgr != null) return;
-    final mgr = await map.annotations.createPolylineAnnotationManager();
-    if (!mounted || _mapCtrl != map) return;
-    _routeMgr = mgr;
-    final geo = safeLineString(pts);
-    if (geo == null) return;
-    await mgr.create(mapbox.PolylineAnnotationOptions(
-      geometry: geo,
-      lineColor: const Color(0xFFFFD700).toARGB32(),
-      lineWidth: 5.0,
-      lineJoin: mapbox.LineJoin.ROUND,
-    ));
+    if (map == null) return;
+    final ok = await _routeLine.set(map, pts);
+    // A style still loading refuses the first write: the finished line
+    // tries again.
+    if (!ok && t >= 1 && mounted && _mapCtrl == map) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (mounted && _mapCtrl == map) await _routeLine.set(map, pts);
+    }
   }
 
   bool get _hasMapData => widget.pickupLat != null && widget.pickupLng != null;
@@ -299,60 +475,101 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   /// The card's height — the map frames the route in what is left above.
   double get _sheetHeight {
     final box = _sheetKey.currentContext?.findRenderObject() as RenderBox?;
-    return (box != null && box.hasSize) ? box.size.height : 470;
+    final h = (box != null && box.hasSize) ? box.size.height : 470.0;
+    final media = MediaQuery.maybeOf(context);
+    return media == null ? h : math.min(h, _sheetCap(media));
   }
 
-  /// The whole route above the card, flat and north-up.
+  /// The tallest the card gets: on a short phone it scrolls inside this,
+  /// and the map keeps a band for the route above it.
+  double _sheetCap(MediaQueryData media) =>
+      math.max(320.0, media.size.height - media.padding.top - 170);
+
+  /// The whole route above the card, flat and north-up — worked out here
+  /// with the map's own Web Mercator (FlatMapProjection.fitFlat), so the
+  /// pins Flutter draws land on the pixels the map does.
   Future<void> _fitRoute() async {
     if (!mounted) return;
     final pts = _framePoints;
     if (pts.isEmpty) return;
-    final top = (MediaQuery.maybeOf(context)?.padding.top ?? 0) + 56;
-    final bottom = _sheetHeight + 36;
+    final media = MediaQuery.maybeOf(context);
+    if (media == null || media.size.isEmpty) return;
+    final fit = FlatMapProjection.fitFlat(
+      points: pts,
+      viewport: media.size,
+      // Room for the pin standing over each end.
+      top: media.padding.top + 48 + ChevronPin.pinBox,
+      bottom: _sheetHeight + 16,
+      left: 48,
+      right: 48,
+      maxZoom: 16.5,
+    );
+    if (fit == null) return;
+    final cam = (center: fit.center, zoom: fit.zoom.clamp(3.0, 16.5));
+    if (_cam == null || _cam!.center != cam.center || _cam!.zoom != cam.zoom) {
+      setState(() => _cam = cam);
+    }
     final web = _webMap;
     if (web != null) {
-      web.fitBounds(
-        pts.map((p) => (lng: p.longitude, lat: p.latitude)).toList(),
-        paddingTop: top,
-        paddingBottom: bottom,
-        paddingLeft: 48,
-        paddingRight: 48,
-        durationMs: 0,
-        pitch: 0,
+      web.flyTo(
+        lng: cam.center.longitude,
+        lat: cam.center.latitude,
+        zoom: cam.zoom,
         bearing: 0,
+        pitch: 0,
+        durationMs: 0,
       );
-      return;
     }
     final map = _mapCtrl;
-    if (map == null) return;
-    double minLat = pts.first.latitude, maxLat = minLat;
-    double minLng = pts.first.longitude, maxLng = minLng;
-    for (final p in pts) {
-      minLat = math.min(minLat, p.latitude);
-      maxLat = math.max(maxLat, p.latitude);
-      minLng = math.min(minLng, p.longitude);
-      maxLng = math.max(maxLng, p.longitude);
+    if (map != null) {
+      try {
+        await map.setCamera(mapbox.CameraOptions(
+          center: mapbox.Point(
+            coordinates:
+                mapbox.Position(cam.center.longitude, cam.center.latitude),
+          ),
+          zoom: cam.zoom,
+          bearing: 0,
+          pitch: 0,
+        ));
+      } catch (_) {}
     }
-    try {
-      final cam = await map.cameraForCoordinatesPadding(
-        [
-          mapbox.Point(coordinates: mapbox.Position(minLng, minLat)),
-          mapbox.Point(coordinates: mapbox.Position(maxLng, maxLat)),
-        ],
-        mapbox.CameraOptions(bearing: 0, pitch: 0),
-        mapbox.MbxEdgeInsets(top: top, bottom: bottom, left: 48, right: 48),
-        null,
-        null,
-      );
-      final zoom = cam.zoom;
-      if (zoom == null || zoom.isNaN || !mounted || _mapCtrl != map) return;
-      await map.setCamera(mapbox.CameraOptions(
-        center: cam.center,
-        zoom: zoom.clamp(3.0, 16.5),
-        bearing: 0,
-        pitch: 0,
-      ));
-    } catch (_) {}
+    unawaited(_playIntro());
+  }
+
+  /// Where [p] is on screen under [_cam], or null.
+  Offset? _onScreen(double? lat, double? lng, Size viewport) {
+    final cam = _cam;
+    if (cam == null || lat == null || lng == null) return null;
+    return FlatMapProjection.screenOffsetFlat(
+      target: LatLng(lat, lng),
+      cameraCenter: cam.center,
+      zoom: cam.zoom,
+      bearingDeg: 0,
+      pitchDeg: 0,
+      viewport: viewport,
+    );
+  }
+
+  /// One end's pin, its point on the coordinate.
+  Widget _pinAt(Offset? at, Uint8List? png, AnchoredPinMotion m, bool shown,
+      String key) {
+    if (at == null || png == null || !shown) return const SizedBox.shrink();
+    return Positioned(
+      left: at.dx - ChevronPin.tip.dx,
+      top: at.dy - ChevronPin.tip.dy,
+      child: AnimatedBuilder(
+        key: ValueKey(key),
+        animation: m.listenable,
+        builder: (_, __) => ChevronPin(
+          pin: Image.memory(png, width: 52, gaplessPlayback: true),
+          lift: m.liftPx,
+          anchor: m.anchorValue,
+          squash: m.squashValue,
+          ripple: m.ripple.value,
+        ),
+      ),
+    );
   }
 
   void _goHome({bool openReservations = false}) {
@@ -380,12 +597,21 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   Widget build(BuildContext context) {
     final s = S.of(context);
     final media = MediaQuery.of(context);
-    final midLat = (widget.pickupLat != null && widget.dropoffLat != null)
-        ? (widget.pickupLat! + widget.dropoffLat!) / 2
-        : widget.pickupLat ?? 0;
-    final midLng = (widget.pickupLng != null && widget.dropoffLng != null)
-        ? (widget.pickupLng! + widget.dropoffLng!) / 2
-        : widget.pickupLng ?? 0;
+    // The framed camera when it is already worked out (the map mounts
+    // after the card is laid out), so the map opens where it stays.
+    final cam = _cam;
+    final midLat = cam?.center.latitude ??
+        ((widget.pickupLat != null && widget.dropoffLat != null)
+            ? (widget.pickupLat! + widget.dropoffLat!) / 2
+            : widget.pickupLat ?? 0);
+    final midLng = cam?.center.longitude ??
+        ((widget.pickupLng != null && widget.dropoffLng != null)
+            ? (widget.pickupLng! + widget.dropoffLng!) / 2
+            : widget.pickupLng ?? 0);
+    final startZoom = cam?.zoom ?? 12.0;
+    final pickupAt = _onScreen(widget.pickupLat, widget.pickupLng, media.size);
+    final dropoffAt =
+        _onScreen(widget.dropoffLat, widget.dropoffLng, media.size);
 
     return PopScope(
       // Back = Listo: the booking is done, there is nothing behind to undo.
@@ -410,7 +636,7 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                           key: const ValueKey('booking_confirmed_map_web'),
                           initialLng: midLng,
                           initialLat: midLat,
-                          initialZoom: 12,
+                          initialZoom: startZoom,
                           styleUri: MapboxConfig.styleDark,
                           onControllerCreated: _onWebMapCreated,
                         )
@@ -421,7 +647,7 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                             center: mapbox.Point(
                               coordinates: mapbox.Position(midLng, midLat),
                             ),
-                            zoom: 12,
+                            zoom: startZoom,
                             pitch: 0.0,
                           ),
                           onMapCreated: _onMapCreated,
@@ -430,6 +656,22 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
               )
             else
               const ColoredBox(color: neuBase),
+
+            // Pin B on both ends, over the map and under the card.
+            if (_hasMapData && _mapMounted)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      _pinAt(pickupAt, _pickupPinPng, _pickupMotion,
+                          _pickupShown, 'resv-pickup-pin'),
+                      _pinAt(dropoffAt, _dropoffPinPng, _dropoffMotion,
+                          _dropoffShown, 'resv-dropoff-pin'),
+                    ],
+                  ),
+                ),
+              ),
 
             // A soft shade under the status bar so its icons read on the map.
             Positioned(
@@ -458,7 +700,13 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
               alignment: Alignment.bottomCenter,
               child: SlideTransition(
                 position: _sheetSlide,
-                child: _sheet(s, media),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: _sheetCap(media)),
+                  child: SingleChildScrollView(
+                    physics: const ClampingScrollPhysics(),
+                    child: _sheet(s, media),
+                  ),
+                ),
               ),
             ),
 
@@ -562,6 +810,8 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
         ? widget.scheduledAt.add(Duration(minutes: minutes))
         : null;
     final price = widget.isFree ? s.free : '\$${widget.fare.toStringAsFixed(2)}';
+    final now = DateTime.now();
+    final counting = r != null && widget.scheduledAt.isAfter(now);
 
     return Container(
       key: _sheetKey,
@@ -592,7 +842,7 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: r != null ? 10 : 12),
 
           // ✓ Viaje reservado — only right after booking.
           if (r == null) ...[
@@ -648,10 +898,15 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
           // When — the time large, the arrival beside it.
           Container(
             key: const ValueKey('booked-when'),
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            decoration: neuBox(radius: 16, pressed: true),
+            padding: r != null
+                ? const EdgeInsets.fromLTRB(2, 0, 2, 0)
+                : const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            // A reservation's page has no box here: fewer frames, more air.
+            decoration: r != null ? null : neuBox(radius: 16, pressed: true),
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: counting
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.end,
               children: [
                 Expanded(
                   child: Column(
@@ -668,9 +923,9 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                       ),
                       Text(
                         s.bookedClock(widget.scheduledAt),
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: Colors.white,
-                          fontSize: 32,
+                          fontSize: r != null ? 30 : 32,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.5,
                           height: 1.1,
@@ -679,7 +934,9 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                     ],
                   ),
                 ),
-                if (arrival != null)
+                if (counting)
+                  _countdown(s, widget.scheduledAt.difference(now))
+                else if (arrival != null)
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
@@ -703,16 +960,67 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: r != null ? 18 : 12),
+
+          // Who is coming (owner 2026-12-11). No steps: this page only lives
+          // until the driver heads out — then the live trip opens by itself.
+          if (r != null) ...[
+            SizedBox(
+              height: 50,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 350),
+                switchInCurve: Curves.easeOut,
+                switchOutCurve: Curves.easeIn,
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.1),
+                      end: Offset.zero,
+                    ).animate(anim),
+                    child: child,
+                  ),
+                ),
+                child: r.hasDriver
+                    ? _ResvDriverRow(
+                        key: ValueKey('resv-driver-${r.trip['driver_id']}'),
+                        reservation: r,
+                        carLine: vehicleCarLine(
+                          make: (r.trip['vehicle_make'] ?? '').toString(),
+                          model: (r.trip['vehicle_model'] ?? '').toString(),
+                          color: (r.trip['vehicle_color'] ?? '').toString(),
+                          es: s.isSpanish,
+                        ),
+                        plate: (r.trip['vehicle_plate'] ?? '').toString().trim(),
+                        plateState:
+                            (r.trip['vehicle_plate_state'] ?? '').toString(),
+                        plateLabel: s.plateLabel.toUpperCase(),
+                      )
+                    : _ResvSearchingRow(
+                        key: const ValueKey('resv-searching'),
+                        title: s.findingDriverLabel,
+                        subtitle: s.resvSearchingSub,
+                        breath: _pulseCtrl,
+                        shimmer: _shimmerCtrl,
+                      ),
+              ),
+            ),
+            const SizedBox(height: 18),
+          ],
 
           // Pickup → drop-off on the app's rail.
           ReservationRail(
             pickup: widget.pickupAddress,
             dropoff: widget.dropoffAddress,
+            gap: r != null ? 12 : 14,
           ),
-          const SizedBox(height: 10),
-          Divider(color: Colors.white.withValues(alpha: 0.06), height: 1),
-          const SizedBox(height: 10),
+          if (r != null)
+            const SizedBox(height: 18)
+          else ...[
+            const SizedBox(height: 10),
+            Divider(color: Colors.white.withValues(alpha: 0.06), height: 1),
+            const SizedBox(height: 10),
+          ],
 
           // The car, the payment, the price.
           Row(
@@ -778,7 +1086,7 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                 ),
             ],
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: r != null ? 16 : 12),
 
           // Esperando conductor — or, on an existing reservation, who is
           // coming.
@@ -817,38 +1125,6 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                   ],
                 ),
               ),
-            ),
-            const SizedBox(height: 12),
-          ] else if (r.hasDriver) ...[
-            ReservationDriverRow(
-              reservation: r,
-              subtitle: r.carLine.isNotEmpty ? r.carLine : r.tierLabel,
-              size: 42,
-            ),
-            const SizedBox(height: 12),
-          ] else ...[
-            Row(
-              children: [
-                FadeTransition(
-                  opacity:
-                      Tween<double>(begin: 1, end: 0.25).animate(_pulseCtrl),
-                  child: Container(
-                    width: 9,
-                    height: 9,
-                    decoration: const BoxDecoration(
-                        color: _gold, shape: BoxShape.circle),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  s.findingDriverLabel,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
             ),
             const SizedBox(height: 12),
           ],
@@ -892,32 +1168,56 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
               ),
             ),
           ] else ...[
-            // Until when it is free (owner 2026-11-08: the policy is its
-            // own button under Cancelar).
+            _noteRow(s, r),
+            const SizedBox(height: 18),
+            // Until when it is free, and a bar that drains toward it.
             Text(
               _cancelNote(s, r),
               key: const ValueKey('reservation-cancel-note'),
-              style: const TextStyle(
-                color: _gold,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.6),
                 fontSize: 13,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w500,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 6),
+            TweenAnimationBuilder<double>(
+              key: const ValueKey('reservation-free-bar'),
+              tween: Tween(begin: 1, end: _freeLeft(r, now)),
+              duration: const Duration(milliseconds: 1200),
+              curve: Curves.easeOut,
+              builder: (_, v, __) => ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: SizedBox(
+                  height: 3,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ColoredBox(color: Colors.white.withValues(alpha: 0.08)),
+                      FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: v.clamp(0.0, 1.0),
+                        child: const ColoredBox(color: _gold),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
             SizedBox(
-              height: 50,
+              height: 46,
               child: ElevatedButton(
                 key: const ValueKey('reservation-cancel'),
                 onPressed: _cancelling ? null : () => _confirmCancel(r),
+                // Solid red (owner 2026-12-11: "botón rojo y amarillo, no
+                // así color light").
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF3A1C22),
-                  foregroundColor: const Color(0xFFFF6B6B),
-                  disabledBackgroundColor: const Color(0xFF3A1C22),
+                  backgroundColor: _cancelRed,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: _cancelRed,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(
-                        color: const Color(0xFFFF6B6B)
-                            .withValues(alpha: 0.45)),
                   ),
                   elevation: 0,
                 ),
@@ -926,7 +1226,7 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                         width: 20,
                         height: 20,
                         child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Color(0xFFFF6B6B)),
+                            strokeWidth: 2, color: Colors.white),
                       )
                     : Text(
                         s.cancelReservation,
@@ -935,28 +1235,28 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                       ),
               ),
             ),
-            const SizedBox(height: 10),
-            // A button like Cancelar, in gold (owner 2026-11-08: "un botón
-            // como el de cancelar, no la palabra estilo link").
-            SizedBox(
-              height: 50,
-              child: ElevatedButton(
+            const SizedBox(height: 4),
+            // A gold link under Cancelar (owner 2026-12-11: "ver políticas
+            // quiero que sea un link no un botón… no tan cargado"; it was a
+            // button since 2026-11-08).
+            Center(
+              child: TextButton(
                 key: const ValueKey('reservation-policy'),
                 onPressed: () => Navigator.maybeOf(context)
                     ?.push(slideUpFadeRoute(const ScheduleCancelPolicyScreen())),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _gold.withValues(alpha: 0.10),
+                style: TextButton.styleFrom(
                   foregroundColor: _gold,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: _gold.withValues(alpha: 0.45)),
-                  ),
-                  elevation: 0,
+                  minimumSize: const Size(0, 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 child: Text(
                   s.viewCancelPolicy,
                   style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w800),
+                    color: _gold,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
@@ -966,33 +1266,150 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
     );
   }
 
-  /// Web counterpart of [_onMapCreated]: same navy/gold, same gold route,
-  /// same pickup/dropoff pins.
+  /// "Faltan · 14 h 20 min" — it fades in as the page opens.
+  Widget _countdown(S s, Duration left) {
+    return TweenAnimationBuilder<double>(
+      key: const ValueKey('reservation-countdown'),
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 400),
+      builder: (_, o, child) => Opacity(opacity: o, child: child),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            s.resvTimeLeft,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.55),
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: _gold.withValues(alpha: 0.45)),
+            ),
+            child: Text(
+              s.resvCountdown(left),
+              style: const TextStyle(
+                color: _gold,
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// What is left of the free window, 0..1 — from when it was booked to
+  /// an hour before the pickup.
+  double _freeLeft(Reservation r, DateTime now) {
+    final freeUntil = r.at.subtract(const Duration(minutes: 60));
+    final left = freeUntil.difference(now);
+    if (left <= Duration.zero) return 0;
+    final booked = Reservation.parseAt(r.trip['created_at']);
+    var span = booked == null ? Duration.zero : freeUntil.difference(booked);
+    // No booking time (or a clock off): a day, or what is left if more.
+    if (span < left) {
+      span = left < const Duration(hours: 24) ? const Duration(hours: 24) : left;
+    }
+    return (left.inSeconds / span.inSeconds).clamp(0.0, 1.0);
+  }
+
+  /// The rider's note for the driver: "+ Agregar nota…", or the note.
+  Widget _noteRow(S s, Reservation r) {
+    final note = _noteOverride ?? riderOwnNote(r.trip['notes']);
+    final has = note.isNotEmpty;
+    return InkWell(
+      key: const ValueKey('reservation-note'),
+      borderRadius: BorderRadius.circular(12),
+      onTap: _savingNote ? null : () => _editNote(r, note),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+        child: Row(
+          children: [
+            if (_savingNote)
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2, color: _gold),
+              )
+            else
+              Icon(
+                has ? Icons.sticky_note_2_outlined : Icons.add_rounded,
+                color: _gold,
+                size: 19,
+              ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                has ? note : s.addNoteForDriver,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: has ? Colors.white : _gold,
+                  fontSize: 14,
+                  fontWeight: has ? FontWeight.w600 : FontWeight.w700,
+                ),
+              ),
+            ),
+            if (has)
+              Icon(Icons.edit_outlined,
+                  color: Colors.white.withValues(alpha: 0.55), size: 17),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The note sheet of "Ajusta tu punto"; saved for the driver until the
+  /// pickup (PUT /trips/{id}/rider-note).
+  Future<void> _editNote(Reservation r, String current) async {
+    final id = r.id;
+    if (id == null || _savingNote) return;
+    final next = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => PickupNoteSheet(initial: current),
+    );
+    if (next == null || !mounted) return;
+    final note = next.trim();
+    if (note == current) return;
+    final s = S.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _savingNote = true);
+    try {
+      await ApiService.setRiderNote(id, note)
+          .timeout(const Duration(seconds: 12));
+      if (!mounted) return;
+      setState(() {
+        _noteOverride = note;
+        _savingNote = false;
+      });
+      messenger?.showSnackBar(SnackBar(content: Text(s.resvNoteSaved)));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _savingNote = false);
+      messenger?.showSnackBar(SnackBar(content: Text(s.somethingWentWrong)));
+    }
+  }
+
+  /// Web counterpart of [_onMapCreated]: same navy/gold, same camera;
+  /// the pins are the same Flutter widgets over it.
   Future<void> _onWebMapCreated(WebMapController c) async {
     _webMap = c;
     c.applyNavyGoldTheme();
-    unawaited(_drawRoute());
-    _fitRoute();
-    // The app's own pins, not GL JS's default teardrop.
-    final pins = await Future.wait([
-      renderCircularPinBytes(
-          icon: CircularPinIcon.person, isPickup: true, radius: 32),
-      renderCircularPinBytes(
-          icon: widget.dropoffIsAirport
-              ? CircularPinIcon.airplane
-              : CircularPinIcon.flag,
-          isPickup: false,
-          radius: 32),
-    ]);
+    _mapCreated = true;
+    await _fitRoute();
     if (!mounted || _webMap != c) return;
-    if (widget.pickupLat != null && widget.pickupLng != null) {
-      c.addMarker('pickup', widget.pickupLng!, widget.pickupLat!,
-          iconBytes: pins[0], widthPx: 52, heightPx: 48, anchor: 'bottom');
-    }
-    if (widget.dropoffLat != null && widget.dropoffLng != null) {
-      c.addMarker('dropoff', widget.dropoffLng!, widget.dropoffLat!,
-          iconBytes: pins[1], widthPx: 52, heightPx: 48, anchor: 'bottom');
-    }
+    // A map that came back (the surface was lent) draws what was drawn.
+    if (_lineCtrl.value > 0) unawaited(_drawLine(_lineCtrl.value));
   }
 
   Future<void> _onMapCreated(mapbox.MapboxMap ctrl) async {
@@ -1000,68 +1417,263 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
     // Cache controller for reuse across rider screens
     MapControllerCache.instance.cache(ctrl);
     await MapTheme.applyNavyGold(ctrl);
+    if (!mounted || _mapCtrl != ctrl) return;
     ctrl.scaleBar.updateSettings(mapbox.ScaleBarSettings(enabled: false));
     ctrl.compass.updateSettings(mapbox.CompassSettings(enabled: false));
     unawaited(MapBrand.show(ctrl));
-    unawaited(_fitRoute());
-
-    // Route polyline
-    await _drawRoute();
+    _mapCreated = true;
+    await _fitRoute();
     if (!mounted || _mapCtrl != ctrl) return;
+    if (_lineCtrl.value > 0) unawaited(_drawLine(_lineCtrl.value));
+  }
+}
 
-    // Smart pins
-    final pointMgr = await ctrl.annotations.createPointAnnotationManager();
-    try {
-      await ctrl.style.setStyleLayerProperty(
-          pointMgr.id, 'icon-pitch-alignment', 'viewport');
-    } catch (_) {}
-    try {
-      await ctrl.style
-          .setStyleLayerProperty(pointMgr.id, 'icon-allow-overlap', true);
-    } catch (_) {}
-    try {
-      await ctrl.style
-          .setStyleLayerProperty(pointMgr.id, 'icon-ignore-placement', true);
-    } catch (_) {}
-    try {
-      await ctrl.style
-          .setStyleLayerProperty(pointMgr.id, 'icon-anchor', 'bottom');
-    } catch (_) {}
+/// No driver yet: a dot that breathes and a light that runs across
+/// "Buscando conductor".
+class _ResvSearchingRow extends StatelessWidget {
+  const _ResvSearchingRow({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.breath,
+    required this.shimmer,
+  });
 
-    if (widget.pickupLat != null && widget.pickupLng != null) {
-      final pickupBytes = await renderCircularPinBytes(
-          icon: CircularPinIcon.person, isPickup: true, radius: 44);
-      final pickupPoint = safePoint(widget.pickupLng!, widget.pickupLat!);
-      if (pickupPoint != null) {
-        await pointMgr.create(mapbox.PointAnnotationOptions(
-          geometry: pickupPoint,
-          image: pickupBytes,
-          iconSize: 0.65,
-          iconAnchor: mapbox.IconAnchor.BOTTOM,
-          iconOffset: [0, 0],
-        ));
-      }
-    }
+  final String title;
+  final String subtitle;
+  final AnimationController breath;
+  final AnimationController shimmer;
 
-    if (widget.dropoffLat != null && widget.dropoffLng != null) {
-      // The destination's pin: the plane for an airport, else the flag
-      // (it was a house, whatever the destination).
-      final dropoffBytes = await renderCircularPinBytes(
-          icon: widget.dropoffIsAirport
-              ? CircularPinIcon.airplane
-              : CircularPinIcon.flag,
-          isPickup: false,
-          radius: 44);
-      final dropoffPoint = safePoint(widget.dropoffLng!, widget.dropoffLat!);
-      if (dropoffPoint != null) {
-        await pointMgr.create(mapbox.PointAnnotationOptions(
-          geometry: dropoffPoint,
-          image: dropoffBytes,
-          iconSize: 0.65,
-          iconAnchor: mapbox.IconAnchor.BOTTOM,
-          iconOffset: [0, 0],
-        ));
-      }
-    }
+  static const _gold = Color(0xFFE8C547);
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 20,
+          child: Center(
+            child: AnimatedBuilder(
+              animation: breath,
+              builder: (_, child) {
+                final v = breath.isAnimating ? breath.value : 1.0;
+                return Opacity(
+                  opacity: 0.35 + 0.65 * v,
+                  child: Transform.scale(scale: 0.8 + 0.3 * v, child: child),
+                );
+              },
+              child: Container(
+                width: 12,
+                height: 12,
+                decoration:
+                    const BoxDecoration(color: _gold, shape: BoxShape.circle),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnimatedBuilder(
+                animation: shimmer,
+                builder: (_, child) {
+                  if (!shimmer.isAnimating) return child!;
+                  // A light from right to left across the words.
+                  final x = 1.0 - 2.5 * shimmer.value;
+                  return ShaderMask(
+                    blendMode: BlendMode.srcIn,
+                    shaderCallback: (rect) => LinearGradient(
+                      colors: const [
+                        Colors.white,
+                        Colors.white,
+                        _gold,
+                        Colors.white,
+                        Colors.white,
+                      ],
+                      stops: const [0, 0.4, 0.5, 0.6, 1],
+                      transform: _SlideGradient(x),
+                    ).createShader(rect),
+                    child: child,
+                  );
+                },
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.55),
+                  fontSize: 12.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SlideGradient extends GradientTransform {
+  const _SlideGradient(this.fraction);
+
+  final double fraction;
+
+  @override
+  Matrix4 transform(Rect bounds, {TextDirection? textDirection}) =>
+      Matrix4.translationValues(bounds.width * fraction, 0, 0);
+}
+
+/// The driver who took it: photo with a ✓ that pops in, "Jhon M." ★ and
+/// the car, and the plate drawn as a plate on the right (no "Sale a
+/// buscarte…": owner 2026-12-11, "quítalo").
+class _ResvDriverRow extends StatelessWidget {
+  const _ResvDriverRow({
+    super.key,
+    required this.reservation,
+    required this.carLine,
+    required this.plate,
+    required this.plateState,
+    required this.plateLabel,
+  });
+
+  final Reservation reservation;
+  final String carLine;
+  final String plate;
+
+  /// The plate's state ("FL", "AL"…): its own plate design.
+  final String plateState;
+  final String plateLabel;
+
+  static const _gold = Color(0xFFE8C547);
+
+  @override
+  Widget build(BuildContext context) {
+    final r = reservation;
+    final rating = r.driverRating;
+    final muted = TextStyle(
+      color: Colors.white.withValues(alpha: 0.58),
+      fontSize: 12.5,
+      height: 1.2,
+    );
+    return Row(
+      children: [
+        SizedBox(
+          width: 48,
+          height: 48,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                padding: const EdgeInsets.all(2),
+                decoration:
+                    const BoxDecoration(color: _gold, shape: BoxShape.circle),
+                child: UserProfilePhoto(
+                  photoUrl: r.driverPhotoUrl.isEmpty ? null : r.driverPhotoUrl,
+                  radius: 21,
+                  fallbackName: r.driverName,
+                  noBorder: true,
+                ),
+              ),
+              Positioned(
+                right: -2,
+                bottom: -2,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: 1),
+                  duration: const Duration(milliseconds: 550),
+                  curve: const Interval(0.36, 1, curve: Curves.easeOutBack),
+                  builder: (_, v, child) =>
+                      Transform.scale(scale: v, child: child),
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: _gold,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: neuBase, width: 2),
+                    ),
+                    child: const Icon(Icons.check_rounded,
+                        size: 12, color: Color(0xFF14141A)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      r.driverName.isEmpty ? '—' : r.driverName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        height: 1.2,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (rating != null) ...[
+                    const SizedBox(width: 6),
+                    const Icon(Icons.star_rounded, size: 14, color: _gold),
+                    const SizedBox(width: 2),
+                    Text(
+                      rating.toStringAsFixed(1),
+                      style: const TextStyle(
+                        color: _gold,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (carLine.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  carLine,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: muted,
+                ),
+              ],
+            ],
+          ),
+        ),
+        // The plate on its own, big: what the rider looks for on the street
+        // (owner 2026-12-11, option B; Florida's and Alabama's own looks).
+        if (plate.isNotEmpty) ...[
+          const SizedBox(width: 10),
+          LicensePlate(
+            key: const ValueKey('resv-plate'),
+            plate: plate,
+            state: plateState,
+            label: plateLabel,
+          ),
+        ],
+      ],
+    );
   }
 }

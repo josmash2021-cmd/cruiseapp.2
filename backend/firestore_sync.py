@@ -1428,6 +1428,22 @@ def sync_pickup_pin(trip_id: int, pin: str) -> bool:
         return False
 
 
+def sync_trip_notes(trip_id: int, notes: str) -> bool:
+    """The trip's notes after the rider edits their note for the driver
+    (owner 2026-12-10)."""
+    _ensure_init()
+    if _db is None:
+        return False
+    try:
+        _retry_sync(lambda: _db.collection("trips").document(f"sql_{trip_id}")
+                    .set({"notes": notes}, merge=True, timeout=_FS_TIMEOUT))
+        log.info("🔄 Synced notes sql_%d", trip_id)
+        return True
+    except Exception as e:
+        log.error("❌ notes sync failed for %d: %s", trip_id, e)
+        return False
+
+
 def grant_trip_access(trip_id: int, driver_id: int) -> bool:
     """Add the driver's Firebase uid to trips/sql_<id>.accessUids
     (2026-11-03). firestore.rules lets a driver read and write a trip doc

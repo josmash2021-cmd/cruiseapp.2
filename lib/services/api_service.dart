@@ -2716,6 +2716,20 @@ class ApiService {
     return _parse(res);
   }
 
+  /// The rider sets (empty = removes) the note the driver reads, until the
+  /// pickup — a reservation's page (owner 2026-12-11). The server keeps the
+  /// booking's own lines (`Stop:`, `Flight:`…) and answers `{note, notes}`.
+  static Future<Map<String, dynamic>> setRiderNote(
+      int tripId, String note) async {
+    final h = await _authHeaders();
+    h['Content-Type'] = 'application/json';
+    final res = await _client
+        .put(Uri.parse('$_baseUrl/trips/$tripId/rider-note'),
+            headers: h, body: jsonEncode({'note': note}))
+        .timeout(const Duration(seconds: 10));
+    return _parse(res);
+  }
+
   /// Driver cancels an accepted trip BEFORE pickup — no dispatch approval.
   /// Requires a [reason]; optional [lat]/[lng] for the audit trail.
   /// Returns `{status, trip_id, rematch, rematch_offer_id, rematch_driver_id}`.

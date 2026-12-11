@@ -192,15 +192,23 @@ class AnchorTipPainter extends CustomPainter {
 }
 
 class _GroundPainter extends CustomPainter {
-  _GroundPainter({required this.lift, required this.ripple, required this.gold});
+  _GroundPainter({
+    required this.lift,
+    required this.ripple,
+    required this.gold,
+    this.center = AnchoredPin.tip,
+  });
 
   final double lift;
   final double ripple;
   final Color gold;
 
+  /// The point on the map, in the pin widget's coordinates.
+  final Offset center;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final c = AnchoredPin.tip;
+    final c = center;
     final k = (lift / AnchoredPin.liftPx).clamp(0.0, 1.0);
     if (k > 0) {
       final s = 1 - .25 * k;
@@ -224,7 +232,99 @@ class _GroundPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_GroundPainter old) => old.lift != lift || old.ripple != ripple;
+  bool shouldRepaint(_GroundPainter old) =>
+      old.lift != lift || old.ripple != ripple || old.center != center;
+}
+
+/// The ride-selection page's pin B — the app's gold pin standing on its two
+/// chevrons (`pinOnChevrons`) — as a widget, so it can fall and stick in
+/// like [AnchoredPin]: the reservation page (owner 2026-12-11, drawing
+/// https://claude.ai/artifact/V4tCR3LP9QgMZht1fg39p2).
+///
+/// [pin] is the pin image with its tip at its bottom edge, [gap] above the
+/// point; the point is [tip] inside this [width] × [height] widget. Drive
+/// it with [AnchoredPinMotion] (set `lift` to 1 first for a fall from the
+/// sky).
+class ChevronPin extends StatelessWidget {
+  const ChevronPin({
+    super.key,
+    required this.pin,
+    this.lift = 0,
+    this.anchor = 1,
+    this.squash = 0,
+    this.ripple = 0,
+    this.gold = const Color(0xFFE8C547),
+    this.navy = const Color(0xFF0A1128),
+  });
+
+  final Widget pin;
+  final double lift;
+  final double anchor;
+  final double squash;
+  final double ripple;
+  final Color gold;
+  final Color navy;
+
+  static const double width = 64;
+
+  /// The box the pin stands in, bottom-aligned (the map's pin is 52 × 48).
+  static const double pinBox = 50;
+
+  /// pinOnChevrons stands the pin 3 points above the point.
+  static const double gap = 3;
+  static const Offset tip = Offset(width / 2, pinBox + gap);
+  static const double height = pinBox + gap + 12;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: width,
+      height: height,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _GroundPainter(
+                lift: lift,
+                ripple: ripple,
+                gold: gold,
+                center: tip,
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: Transform.translate(
+              offset: Offset(0, -lift),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    height: pinBox,
+                    child: Align(alignment: Alignment.bottomCenter, child: pin),
+                  ),
+                  Positioned.fill(
+                    child: CustomPaint(
+                      painter: AnchorTipPainter(
+                        anchor: anchor,
+                        squash: squash,
+                        gold: gold,
+                        navy: navy,
+                        center: tip,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// The anchor's choreography, shared by every page that shows the pin:

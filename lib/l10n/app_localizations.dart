@@ -5576,12 +5576,37 @@ class S {
       : "Head out then. Nothing is charged for waiting before that.";
   String get extraWaitFeeActive =>
       _es ? 'Cargo por espera activo' : 'Extra wait fee active';
-  String cancelFreeUntil(String clock) =>
-      _es ? 'Cancela gratis hasta las $clock' : 'Free to cancel until $clock';
+  String cancelFreeUntil(String clock) => _es
+      ? 'Cancela gratis hasta ${_laLas(clock)}'
+      : 'Free to cancel until $clock';
   String get cancelFreeNow =>
       _es ? 'Cancelar ahora es gratis' : 'Cancelling now is free';
   String cancelFeeNow(String fee) =>
       _es ? 'Cancelar ahora cuesta \$$fee' : 'Cancelling now costs \$$fee';
+
+  // ── A reservation's page, alive (owner 2026-12-11, drawing
+  // https://claude.ai/artifact/V4tCR3LP9QgMZht1fg39p2) ──
+  /// "la 1:13 PM" / "las 2:13 PM": in Spanish the article follows the hour.
+  String _laLas(String clock) =>
+      clock.startsWith('1:') ? 'la $clock' : 'las $clock';
+  String get resvTimeLeft => _es ? 'Faltan' : 'Starts in';
+
+  /// "2 d 4 h" / "14 h 20 min" / "58 min" — minutes rounded up, so the
+  /// last minute reads "1 min", never "0 min".
+  String resvCountdown(Duration left) {
+    final total = (left.inSeconds / 60).ceil().clamp(1, 1 << 30);
+    final d = total ~/ (60 * 24);
+    final h = (total % (60 * 24)) ~/ 60;
+    final m = total % 60;
+    if (d > 0) return h > 0 ? '$d d $h h' : '$d d';
+    if (h > 0) return m > 0 ? '$h h $m min' : '$h h';
+    return '$m min';
+  }
+
+  String get resvSearchingSub => _es
+      ? 'Te avisamos cuando alguien la tome'
+      : "We'll let you know when a driver takes it";
+  String get resvNoteSaved => _es ? 'Nota guardada' : 'Note saved';
   /// "lun 9 nov" / "Mon, Nov 9" — a reservation's date, short.
   String reservationDate(DateTime t) {
     const wdEs = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];

@@ -756,6 +756,7 @@ async def get_trip(
             d["vehicle_model"] = (_veh.model or "") if _veh else ""
             d["vehicle_color"] = (_veh.color or "") if _veh else ""
             d["vehicle_plate"] = (_veh.plate or "") if _veh else ""
+            d["vehicle_plate_state"] = _plate_state(_veh, _drv)
             d["vehicle_year"] = (str(_veh.year) if _veh.year else "") if _veh else ""
     # The rider's card in the driver's navigation (owner design 2026-11-02):
     # rides actually completed (exact), rating, days on Cruise, verified.
@@ -1864,6 +1865,84 @@ async def _mirror_pickup_pin(db, trip) -> None:
         logging.warning("[PickupPin] mirror failed for trip %s: %s", trip.id, e)
 
 
+def _plate_state(veh, drv) -> str:
+    """The two letters of the state the driver's plate is from, for the
+    rider's plate drawing (owner 2026-12-11: a Florida plate for Florida
+    drivers, an Alabama one for Alabama): the vehicle's registration, else
+    the plate given at onboarding, else where the driver drives."""
+    for raw in (getattr(veh, "plate_state", None),
+                getattr(drv, "plate_state", None),
+                getattr(drv, "drive_state", None)):
+        st = (raw or "").strip().upper()
+        if len(st) == 2 and st.isalpha():
+            return st
+    return ""
+
+
+# ── The rider's note for the driver (owner 2026-12-10) ──────────────────
+# "Estoy en la puerta principal": typed at booking, and now also editable
+# from the reserved-trip page until the pickup. `notes` is a shared column:
+# the booking writes "Stop:" / "Flight:" lines, the wait timer a
+# "Wait started:" stamp and the web widget a "Web booking" line — those
+# stay; only the rider's own words are replaced.
+RIDER_NOTE_MAX = 60
+_SYSTEM_NOTE_PREFIXES = ("Stop:", "Flight:", "Wait started:")
+_RIDER_NOTE_STATUSES = {
+    "scheduled", "scheduled_accepted", "scheduled_active",
+    "requested", "accepted", "driver_en_route", "arrived",
+}
+
+
+def _with_rider_note(notes: Optional[str], note: str) -> Optional[str]:
+    """[notes] with its rider lines replaced by [note] (empty = removed)."""
+    keep = [
+        line for line in (notes or "").split("\n")
+        if line.strip() and (
+            line.strip().startswith(_SYSTEM_NOTE_PREFIXES)
+            or line.strip().lower().startswith("web booking")
+        )
+    ]
+    if note:
+        keep.append(note)
+    return "\n".join(keep) or None
+
+
+class RiderNoteIn(BaseModel):
+    note: str = ""
+
+    @field_validator("note")
+    @classmethod
+    def _clean(cls, v: str) -> str:
+        v = " ".join((v or "").split())
+        if len(v) > RIDER_NOTE_MAX:
+            raise ValueError(f"note longer than {RIDER_NOTE_MAX} characters")
+        return v
+
+
+@router.put("/trips/{trip_id}/rider-note", dependencies=[Depends(_verify_api_key)])
+async def set_rider_note(trip_id: int, body: RiderNoteIn,
+                         user: User = Depends(_get_current_user),
+                         db: AsyncSession = Depends(get_db)):
+    """The trip's rider sets (or clears) the note the driver reads."""
+    result = await db.execute(
+        select(Trip).where(Trip.id == trip_id).with_for_update())
+    trip = result.scalar_one_or_none()
+    if not trip:
+        raise HTTPException(404, "Trip not found")
+    if trip.rider_id != user.id:
+        raise HTTPException(403, "Only the trip's rider can change its note")
+    if (trip.status or "").lower() not in _RIDER_NOTE_STATUSES:
+        raise HTTPException(409, "The pickup already happened")
+    trip.notes = _with_rider_note(trip.notes, body.note)
+    await db.commit()
+    if _HAS_FIRESTORE and firestore_sync:
+        try:
+            firestore_sync.sync_trip_notes(trip.id, trip.notes or "")
+        except Exception as e:
+            logging.warning("[RiderNote] mirror failed for trip %s: %s", trip.id, e)
+    return {"trip_id": trip.id, "note": body.note, "notes": trip.notes or ""}
+
+
 @router.post("/trips/{trip_id}/pickup-pin/confirm", dependencies=[Depends(_verify_api_key)])
 async def confirm_pickup_pin(trip_id: int, body: PickupPinIn,
                              user: User = Depends(_get_current_user),
@@ -2960,6 +3039,7 @@ async def get_rider_scheduled_trips(rider_id: int, user: User = Depends(_get_cur
                 d["vehicle_model"] = (veh.model or "") if veh else ""
                 d["vehicle_color"] = (veh.color or "") if veh else ""
                 d["vehicle_plate"] = (veh.plate or "") if veh else ""
+                d["vehicle_plate_state"] = _plate_state(veh, drv)
             out.append(d)
         return out
     except Exception as e:

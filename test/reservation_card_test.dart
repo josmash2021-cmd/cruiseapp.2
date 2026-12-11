@@ -191,7 +191,7 @@ void main() {
     expect(estimatedReservationCancelFee(r(soon, f: 3.5), now), 3.5);
   });
 
-  testWidgets('the reservation page: cancel, and "Ver política" under it',
+  testWidgets('the reservation page: cancel, and the "Ver política" link under it',
       (t) async {
     final real = DateTime.now();
     final at = DateTime(real.year, real.month, real.day + 2, 5, 30);
@@ -209,11 +209,12 @@ void main() {
     final cancel = t.getCenter(find.text('Cancelar reserva'));
     final policy = t.getCenter(find.text('Ver política'));
     expect(policy.dy, greaterThan(cancel.dy));
-    // A button like Cancelar, not a link (owner 2026-11-08).
-    final policyBtn = find.byKey(const ValueKey('reservation-policy'));
-    expect(t.widget(policyBtn), isA<ElevatedButton>());
-    expect(t.getSize(policyBtn).height,
-        t.getSize(find.byKey(const ValueKey('reservation-cancel'))).height);
+    // A gold link under the button now (owner 2026-12-11: "quiero que sea
+    // un link no un botón… no tan cargado"; a button from 2026-11-08).
+    final policyLink = find.byKey(const ValueKey('reservation-policy'));
+    expect(t.widget(policyLink), isA<TextButton>());
+    expect(t.getSize(policyLink).height,
+        lessThan(t.getSize(find.byKey(const ValueKey('reservation-cancel'))).height));
     // The card hugs its content: nothing is left empty under "Ver política".
     final sheetBottom = t.getBottomLeft(find.text('Ver política')).dy;
     expect(t.view.physicalSize.height / 3 - sheetBottom, lessThan(40));
@@ -231,7 +232,9 @@ void main() {
           Reservation.fromTrip(trip(at: at, driver: true))!),
     );
     expect(find.text('Jhon M.'), findsOneWidget);
-    expect(find.text('Toyota Camry · ABC1234'), findsOneWidget);
+    // The car, and its plate as a plate (owner 2026-12-11).
+    expect(find.text('Toyota Camry'), findsOneWidget);
+    expect(find.text('ABC1234'), findsOneWidget);
     expect(find.text('Cancel reservation'), findsOneWidget);
     expect(find.text('View policy'), findsOneWidget);
     expect(find.text('Free to cancel until 2:20 PM'), findsOneWidget);

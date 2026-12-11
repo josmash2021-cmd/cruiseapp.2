@@ -18,3 +18,11 @@ String riderNoteFrom(Object? notes) {
           !l.startsWith('Stop:'))
       .join('\n');
 }
+
+/// The note the rider wrote, as their reservation's page shows and edits
+/// it: [riderNoteFrom] without the flight line, which the booking wrote
+/// and `PUT /trips/{id}/rider-note` keeps on its own.
+String riderOwnNote(Object? notes) => riderNoteFrom(notes)
+    .split('\n')
+    .where((l) => l.isNotEmpty && !l.startsWith('Flight:'))
+    .join(' ');

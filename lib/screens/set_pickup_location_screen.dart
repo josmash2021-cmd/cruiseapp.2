@@ -666,7 +666,7 @@ class _SetPickupLocationScreenState extends State<SetPickupLocationScreen>
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _PickupNoteSheet(initial: _note),
+      builder: (_) => PickupNoteSheet(initial: _note),
     );
     if (note != null && mounted) {
       setState(() => _note = note.trim());
@@ -1031,17 +1031,19 @@ class LatLngSafe {
 }
 
 /// The note bottom sheet: X, prompt, 60-char field with counter, quick
-/// chips that pre-fill phrases, gold "Add note for driver" button.
-class _PickupNoteSheet extends StatefulWidget {
-  const _PickupNoteSheet({required this.initial});
+/// chips that pre-fill phrases, gold "Add note for driver" button. Pops the
+/// trimmed text (empty = no note), or null on X. Also the reservation
+/// page's "Agregar nota para el conductor" (owner 2026-12-11).
+class PickupNoteSheet extends StatefulWidget {
+  const PickupNoteSheet({super.key, required this.initial});
 
   final String initial;
 
   @override
-  State<_PickupNoteSheet> createState() => _PickupNoteSheetState();
+  State<PickupNoteSheet> createState() => _PickupNoteSheetState();
 }
 
-class _PickupNoteSheetState extends State<_PickupNoteSheet> {
+class _PickupNoteSheetState extends State<PickupNoteSheet> {
   static const _gold = Color(0xFFE8C547);
   static const _maxLen = 60;
 
@@ -1096,7 +1098,7 @@ class _PickupNoteSheetState extends State<_PickupNoteSheet> {
             Row(
               children: [
                 GestureDetector(
-                  onTap: () => Navigator.of(context).pop(),
+                  onTap: () => Navigator.maybeOf(context)?.pop(),
                   child: Container(
                     width: 36,
                     height: 36,
@@ -1178,7 +1180,7 @@ class _PickupNoteSheetState extends State<_PickupNoteSheet> {
                 onPressed: _ctrl.text.trim().isEmpty
                     ? null
                     : () =>
-                        Navigator.of(context).pop(_ctrl.text.trim()),
+                        Navigator.maybeOf(context)?.pop(_ctrl.text.trim()),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _gold,
                   foregroundColor: Colors.black,

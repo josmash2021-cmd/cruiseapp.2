@@ -65,14 +65,14 @@ async def test_points_peak_and_acceptance_bonus(db, test_rider, test_driver):
     await _offers(db, driver.id, 9, 1, datetime(2026, 12, 10, tzinfo=timezone.utc))  # 90 %
 
     st = await dl.driver_status(db, driver, now=NOW, fresh=True)
-    # 100 x2 +100 (bonus) = 300 ; 50 x1 +50 = 100
-    assert st["points"] == 400
+    # 100 x2 +100 (bonus) = 300 ; 50 x1 +50 = 100 ; first trip ever = +100 (achievement)
+    assert st["points"] == 500
     assert st["acceptance_bonus"] is True
-    assert st["breakdown"] == {"base": 150.0, "peak": 100.0, "acceptance": 150.0, "trips": 2}
-    assert st["level"] == "plata" and st["next_level"] == "oro" and st["points_to_next"] == 200
+    assert st["breakdown"] == {"base": 150.0, "peak": 100.0, "acceptance": 150.0, "achievements": 100, "trips": 2}
+    assert st["level"] == "plata" and st["next_level"] == "oro" and st["points_to_next"] == 100
     assert st["days_left"] == 15  # Dec 16 -> 31
     week = {d["date"]: d["points"] for d in st["week"]}
-    assert week["2026-12-14"] == 300 and week["2026-12-15"] == 100 and len(week) == 7
+    assert week["2026-12-14"] == 400 and week["2026-12-15"] == 100 and len(week) == 7
 
 
 async def test_low_acceptance_means_no_bonus(db, test_rider, test_driver):
@@ -81,7 +81,7 @@ async def test_low_acceptance_means_no_bonus(db, test_rider, test_driver):
     await _trip(db, rider.id, driver.id, 100.0, datetime(2026, 12, 15, 18, 0, tzinfo=timezone.utc))
     await _offers(db, driver.id, 8, 2, datetime(2026, 12, 10, tzinfo=timezone.utc))  # 80 %
     st = await dl.driver_status(db, driver, now=NOW, fresh=True)
-    assert st["points"] == 100 and st["acceptance_bonus"] is False
+    assert st["points"] == 200 and st["acceptance_bonus"] is False  # 100 + first-trip achievement
 
 
 async def test_friday_and_saturday_nights_are_peak():
@@ -100,7 +100,7 @@ async def test_reaching_the_points_moves_up_the_same_day(db, test_rider, test_dr
     driver, _ = await _setup(db, test_driver)
     await _trip(db, rider.id, driver.id, 400.0, datetime(2026, 12, 15, 18, 0, tzinfo=timezone.utc))
     st = await dl.driver_status(db, driver, now=NOW, fresh=True)
-    assert st["points"] == 800 and st["level"] == "oro"   # 400 + 400 bonus (no offers = bonus)
+    assert st["points"] == 900 and st["level"] == "oro"   # 400 + 400 bonus (no offers = bonus) + 100 first trip
     assert st["next_month_level"] == "oro" and st["kept_through"] == "2027-01-31"
 
 
@@ -109,7 +109,7 @@ async def test_rating_requirement_caps_the_level(db, test_rider, test_driver):
     driver, _ = await _setup(db, test_driver, rating=4.79)
     await _trip(db, rider.id, driver.id, 400.0, datetime(2026, 12, 15, 18, 0, tzinfo=timezone.utc))
     st = await dl.driver_status(db, driver, now=NOW, fresh=True)
-    assert st["points"] == 800 and st["level"] == "plata"
+    assert st["points"] == 900 and st["level"] == "plata"
     assert st["next_rating"] == 4.80 and st["next_rating_ok"] is False
 
 
@@ -137,7 +137,7 @@ async def test_test_rider_and_excluded_trips_earn_nothing(db, test_rider, test_d
     await _trip(db, rider.id, driver.id, 300.0, when, payout_excluded=True)
     await _trip(db, rider.id, driver.id, 10.0, when)
     st = await dl.driver_status(db, driver, now=NOW, fresh=True)
-    assert st["points"] == 20
+    assert st["points"] == 120  # 10 + 10 bonus + the first COUNTED trip's achievement
 
 
 async def test_levels_me_endpoint(client, db, test_rider, test_driver):

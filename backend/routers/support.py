@@ -1088,6 +1088,16 @@ THIS USER IS A DRIVER. What you know about their side:
   a person answers their support chat directly. They see it all in the
   menu under Levels. There is no airport queue and no early access to
   reservations — never promise either.
+- Achievements (in their profile): there is always a next goal (trips 1,
+  50, 100, 250, 500, 1,000…; 5-star ratings; airport trips; years). Each
+  achievement adds 100 points ONCE to that month's level points. No money.
+- Riders can give compliments (Friendly, Clean car, Smooth driving, Great
+  route, Great chat, Good music) only with a 5-star rating; the driver sees
+  how many of each in the profile. Rider comments are shown to the driver
+  without the rider's name.
+- "About you": the driver can add languages, where they're from and a short
+  line; riders see it when they tap the driver's photo. No phone numbers,
+  links or social handles are allowed there.
 - They upload documents (licence, insurance, registration) for review.
 - Offers cascade to the nearest drivers; declining is allowed.
 

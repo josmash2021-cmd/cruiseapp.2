@@ -153,6 +153,7 @@ class MonthPoints:
     peak: float = 0.0
     acceptance: float = 0.0
     trips: int = 0
+    achievements: int = 0
     acceptance_rate: Optional[float] = None
     bonus: bool = True
     # local date -> points (only filled for the days asked for)
@@ -206,6 +207,20 @@ async def month_points(db, driver_id: int, ym: tuple[int, int], tz: ZoneInfo) ->
         total += pts
         day = (_utc(completed) or when).astimezone(tz).date()
         out.by_day[day] = out.by_day.get(day, 0.0) + pts
+    # Achievements (services/driver_achievements.py): +100 once each, in the
+    # month it was earned — only from the program's first month on.
+    if ym >= START_MONTH:
+        try:
+            from services import driver_achievements
+            bonus, whens = await driver_achievements.points_between(db, driver_id, start, end)
+        except Exception as exc:
+            logging.warning("[Levels] achievements for driver %s skipped: %s", driver_id, exc)
+            bonus, whens = 0, []
+        out.achievements = bonus
+        total += bonus
+        for w in whens:
+            d = w.astimezone(tz).date()
+            out.by_day[d] = out.by_day.get(d, 0.0) + driver_achievements.POINTS_EACH
     out.points = int(total + 1e-6)
     return out
 
@@ -228,6 +243,11 @@ async def _cached_month(db, driver_id: int, ym, tz: ZoneInfo, current: bool) -> 
 
 
 def clear_caches() -> None:
+    try:
+        from services import driver_achievements
+        driver_achievements.clear_cache()
+    except Exception:
+        pass
     _month_cache.clear()
     _status_cache.clear()
     _level_cache.clear()
@@ -294,6 +314,7 @@ async def driver_status(db, driver, *, now: Optional[datetime] = None, fresh: bo
             "base": round(this.base, 2),
             "peak": round(this.peak, 2),
             "acceptance": round(this.acceptance, 2),
+            "achievements": this.achievements,
             "trips": this.trips,
         },
         "level_points": LEVEL_POINTS[held],

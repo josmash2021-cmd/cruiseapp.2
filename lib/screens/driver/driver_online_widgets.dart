@@ -2157,20 +2157,14 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
     final s = S.of(context);
     final List<_OfferBadgeData> badges = [];
     if (isReservationConfirm) {
+      // A reservation to the airport is ONE pill with the plane (owner
+      // 2026-12-11: "debe ser un solo píldora con avión") — never a second
+      // blue AIRPORT pill beside it.
       badges.add(_OfferBadgeData(
         label: s.badgeConfirmReservation,
-        icon: Icons.task_alt_rounded,
+        icon: isAirportTrip ? Icons.flight_takeoff_rounded : Icons.task_alt_rounded,
         color: goldAccent,
       ));
-      // The confirm offer IS the reservation: it keeps its AIRPORT badge
-      // (owner 2026-11-16).
-      if (isAirportTrip) {
-        badges.add(_OfferBadgeData(
-          label: s.badgeAirport,
-          icon: Icons.flight_takeoff_rounded,
-          color: const Color(0xFF3B82F6), // blue
-        ));
-      }
       if (isCashRide) {
         badges.add(_OfferBadgeData(
           label: s.badgeCash,
@@ -2183,17 +2177,12 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
       // optional AIRPORT and CASH modifiers stacked next to it.
       badges.add(_OfferBadgeData(
         label: s.badgeReserved,
-        icon: Icons.schedule_rounded,
+        // One pill: the plane takes the clock's place on an airport ride
+        // (owner 2026-12-11).
+        icon: isAirportTrip ? Icons.flight_takeoff_rounded : Icons.schedule_rounded,
         // Gold, never the purple (owner 2026-11-04).
         color: const Color(0xFFE8C547),
       ));
-      if (isAirportTrip) {
-        badges.add(_OfferBadgeData(
-          label: s.badgeAirport,
-          icon: Icons.flight_takeoff_rounded,
-          color: const Color(0xFF3B82F6), // blue
-        ));
-      }
       if (isCashRide) {
         badges.add(_OfferBadgeData(
           label: s.badgeCash,

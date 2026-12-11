@@ -139,7 +139,7 @@ void main() {
           if (code != null) 'airport_code': code,
         };
 
-    testWidgets('reservation card: AEROPUERTO + the airline logo', (t) async {
+    testWidgets('reservation card: one ✈ RESERVADO pill + the airline logo', (t) async {
       phone(t);
       await t.pumpWidget(host(Scaffold(
         body: Center(
@@ -148,7 +148,11 @@ void main() {
         ),
       )));
       await t.pump();
-      expect(find.text('AEROPUERTO'), findsOneWidget);
+      // Owner 2026-12-11: ONE pill with the plane, never a second AIRPORT one.
+      expect(find.text('AEROPUERTO'), findsNothing);
+      expect(find.text('RESERVADO'), findsOneWidget);
+      expect(find.byIcon(Icons.flight_takeoff_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.schedule_rounded), findsNothing);
       expect(find.text(fllUnited), findsOneWidget,
           reason: 'the destination text stays whole');
       final logo = t.widget<AirlineLogo>(find.byType(AirlineLogo));
@@ -244,11 +248,17 @@ void main() {
       expect(map, contains('if (_airportOnly && !tripIsAirport(t)) return false;'));
     });
 
-    test('the reservation CONFIRM offer keeps its AIRPORT badge', () {
+    test('a reservation to the airport is ONE pill with the plane', () {
+      // Owner 2026-12-11: the confirm offer and the reserved offer carry
+      // the plane in their own gold pill — no second blue AIRPORT pill.
       final i = widgets.indexOf('if (isReservationConfirm) {');
       final j = widgets.indexOf('} else if (isScheduled) {', i);
+      final k = widgets.indexOf('} else if (isCashRide) {', j);
       expect(i, greaterThan(0));
-      expect(widgets.substring(i, j), contains('label: s.badgeAirport,'));
+      for (final branch in [widgets.substring(i, j), widgets.substring(j, k)]) {
+        expect(branch, isNot(contains('label: s.badgeAirport,')));
+        expect(branch, contains('isAirportTrip ? Icons.flight_takeoff_rounded'));
+      }
     });
 
     test('the offer, the reservation list and the nav panel draw the logo', () {

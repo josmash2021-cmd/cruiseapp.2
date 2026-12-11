@@ -176,12 +176,12 @@ class ReservationOfferCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _badge(s.badgeReserved, Icons.schedule_rounded, _gold),
-                    if (isAirport) ...[
-                      const SizedBox(height: 6),
-                      _badge(s.badgeAirport, Icons.flight_takeoff_rounded,
-                          const Color(0xFF3B82F6)),
-                    ],
+                    // One pill: to the airport the plane takes the clock's
+                    // place (owner 2026-12-11, "un solo píldora con avión").
+                    _badge(
+                        s.badgeReserved,
+                        isAirport ? Icons.flight_takeoff_rounded : Icons.schedule_rounded,
+                        _gold),
                     if (isCash) ...[
                       const SizedBox(height: 6),
                       _badge(s.badgeCash, Icons.payments_rounded,

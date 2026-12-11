@@ -17,7 +17,7 @@ void main() {
     expect(card,
         contains("final bool isReservationConfirm = offer['reservation_confirm'] == true;"));
     expect(card, contains('label: s.badgeConfirmReservation,'));
-    expect(card, contains('icon: Icons.task_alt_rounded,'));
+    expect(card, contains('isAirportTrip ? Icons.flight_takeoff_rounded : Icons.task_alt_rounded,'));
     expect(card, contains("parseServerTime(offer['reservation_pickup_at'])"));
     expect(card,
         contains('s.resDetailPickupAt(_format12Hour(confirmPickupAt)),'));

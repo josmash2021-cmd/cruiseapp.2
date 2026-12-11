@@ -918,7 +918,7 @@ workflows:
   # ────────────────────────────────────────────────────────────────────────────
   shorebird-patch:
     name: Shorebird OTA patch
-    max_build_duration: 60
+    max_build_duration: 120
     instance_type: mac_mini_m2
     environment:
       groups:
@@ -974,8 +974,24 @@ workflows:
           # muerto desde el parche #1 del 17-oct). Shorebird exige los
           # mismos dart-defines del release: sin esto, static maps,
           # geocoding y el mapa nativo mueren en los teléfonos parcheados.
-          shorebird patch android --release-version "${ANDROID_RELEASE_VERSION:-latest}" --allow-asset-diffs --dart-define=MAPBOX_TOKEN=$MAPBOX_ACCESS_TOKEN || echo "⚠️ Android patch no publicado — revisa el log"
-          shorebird patch ios --release-version "${IOS_RELEASE_VERSION:-latest}" --no-codesign --allow-asset-diffs --allow-native-diffs --dart-define=MAPBOX_TOKEN=$MAPBOX_ACCESS_TOKEN
+          # Varias versiones en una corrida (2026-12-11): IOS_RELEASE_VERSIONS /
+          # ANDROID_RELEASE_VERSIONS separadas por espacios, cuando no se sabe
+          # cuál está en la tienda — un parche a una versión que nadie tiene no
+          # le hace nada a nadie. Las variables de una sola versión siguen
+          # funcionando. iPhone primero; una iOS que falla no frena las demás,
+          # pero la corrida termina en error para que se vea.
+          IOS_LIST="${IOS_RELEASE_VERSIONS:-${IOS_RELEASE_VERSION:-latest}}"
+          ANDROID_LIST="${ANDROID_RELEASE_VERSIONS:-${ANDROID_RELEASE_VERSION:-latest}}"
+          IOS_FAILED=""
+          for v in $IOS_LIST; do
+            echo "── iOS patch → $v"
+            shorebird patch ios --release-version "$v" --no-codesign --allow-asset-diffs --allow-native-diffs --dart-define=MAPBOX_TOKEN=$MAPBOX_ACCESS_TOKEN || { echo "⚠️ iOS $v: parche no publicado — revisa el log"; IOS_FAILED="$IOS_FAILED $v"; }
+          done
+          for v in $ANDROID_LIST; do
+            echo "── Android patch → $v"
+            shorebird patch android --release-version "$v" --allow-asset-diffs --dart-define=MAPBOX_TOKEN=$MAPBOX_ACCESS_TOKEN || echo "⚠️ Android $v: parche no publicado — revisa el log"
+          done
+          if [ -n "$IOS_FAILED" ]; then echo "❌ iOS sin parche:$IOS_FAILED"; exit 1; fi
     publishing:
       email:
         recipients:

@@ -17,6 +17,7 @@ import ActivityKit
     GeneratedPluginRegistrant.register(with: self)
     setupLiveActivityChannel()
     setupReferralLinkChannel()
+    setupScreenAwakeChannel()
     // Show notifications even when app is in foreground
     if #available(iOS 10.0, *) {
       UNUserNotificationCenter.current().delegate = self
@@ -37,6 +38,28 @@ import ActivityKit
       CruiseLiveActivityManager.shared.stop()
     }
     super.applicationWillTerminate(application)
+  }
+
+  // ── Screen on while the driver is online / on a trip (Dart ScreenAwake,
+  //    owner 2026-11-17). iOS only honors the flag while Cruise is the app
+  //    on screen, so a backgrounded app never keeps the phone awake.
+  private func setupScreenAwakeChannel() {
+    guard let registrar = self.registrar(forPlugin: "CruiseScreenAwakeChannel") else { return }
+    let channel = FlutterMethodChannel(
+      name: "cruise/screen",
+      binaryMessenger: registrar.messenger()
+    )
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "keepOn" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let on = call.arguments as? Bool ?? false
+      DispatchQueue.main.async {
+        UIApplication.shared.isIdleTimerDisabled = on
+      }
+      result(nil)
+    }
   }
 
   // ── Live Activity bridge (driver online → Cruise logo in the Dynamic

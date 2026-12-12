@@ -47,6 +47,7 @@ import '../../services/map_controller_cache.dart';
 import '../chat_screen.dart';
 import '../help_screen.dart';
 import '../../services/chat_service.dart';
+import '../../services/screen_awake.dart';
 import '../../services/socket_service.dart';
 import 'driver_online_screen.dart';
 import 'driver_nav_view.dart';
@@ -153,6 +154,9 @@ class DriverTripAcceptScreen extends StatefulWidget {
 
 class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
+  // ScreenAwake key of THIS trip screen (a chained trip can stack two).
+  String get _awakeKey => 'trip:${identityHashCode(this)}';
+
   // ── Colours ──────────────────────────────────────────────────────────────
   static const _gold   = Color(0xFFD4A843);
   // Neumorphic base, not near-black: soft shadows are invisible on
@@ -751,6 +755,8 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     // GPS stream is found, and this screen owns the one the passenger sees.
     WidgetsBinding.instance.addObserver(this);
     SupportBubbleController.instance.driverTripOpened();
+    // A trip never lets the screen turn off (owner 2026-11-17).
+    ScreenAwake.hold(_awakeKey);
     _enforceDriverRole();
     _pickupAddr = widget.pickupAddress;
     _dropoffAddr = widget.dropoffAddress;
@@ -1662,6 +1668,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     SupportBubbleController.instance.driverTripClosed();
+    ScreenAwake.release(_awakeKey);
     MapSurfaceCoordinator.instance.release(_mapSurfaceOwner);
     _chainedSseSub?.cancel();
     _chainedPollTimer?.cancel();

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../config/page_transitions.dart';
 import '../../models/lat_lng.dart';
+import '../../services/screen_awake.dart';
 import 'driver_nav_view.dart';
 
 /// The app's own navigation to a heat zone (owner 2026-11-05): the driver
@@ -54,6 +55,21 @@ class ZoneNavScreen extends StatefulWidget {
 
 class _ZoneNavScreenState extends State<ZoneNavScreen> {
   bool _leaving = false;
+
+  // Navigating to a zone keeps the screen on, like a trip (owner 2026-11-17).
+  String get _awakeKey => 'zone:${identityHashCode(this)}';
+
+  @override
+  void initState() {
+    super.initState();
+    ScreenAwake.hold(_awakeKey);
+  }
+
+  @override
+  void dispose() {
+    ScreenAwake.release(_awakeKey);
+    super.dispose();
+  }
 
   /// Terminar: pops THIS screen, once. Only while it is the top route — a
   /// second tap during the pop would otherwise pop the driver home under it.

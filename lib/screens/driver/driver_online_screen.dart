@@ -105,6 +105,7 @@ import '../../services/driver_trip_island.dart';
 import '../../services/live_activity_service.dart';
 import '../../services/network_service.dart';
 import '../../services/notification_service.dart';
+import '../../services/screen_awake.dart';
 import '../../services/socket_service.dart';
 import '../../services/background_service.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -1628,6 +1629,8 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
   // El flip es in-place — sin push, sin handoff de superficie, sin snapshot.
   bool _driverOnline = false;
   bool _enteringOnline = false;
+  // Online = the screen stays on (ScreenAwake); this instance's own key.
+  String get _awakeKey => 'online:${identityHashCode(this)}';
   // "You're now online!" instruction: every 6 hours for every driver,
   // rendered as an overlay over the online map — see _maybeShowOnlineIntro.
   bool _showOnlineIntro = false;
@@ -2074,6 +2077,7 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
     _dispatchPresenceSub?.cancel();
     ZoneService.sectorsChanged.removeListener(_onSectorsChanged);
     DriverOnlineScreen.mountedCount--;
+    ScreenAwake.release(_awakeKey);
     WidgetsBinding.instance.removeObserver(this);
     _diagTimer?.cancel();
     motionDiag.dispose();

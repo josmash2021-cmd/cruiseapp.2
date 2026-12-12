@@ -2,6 +2,7 @@ package com.cruiseinride.app
 
 import android.content.Intent
 import android.net.Uri
+import android.view.WindowManager
 import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -33,6 +34,27 @@ class MainActivity : FlutterFragmentActivity() {
         referralChannel?.setMethodCallHandler { call, result ->
             if (call.method == "getPendingDriverCode") {
                 result.success(latestDriverCode)
+            } else {
+                result.notImplemented()
+            }
+        }
+        // Screen on while the driver is online / on a trip (Dart ScreenAwake,
+        // owner 2026-11-17). The window flag only acts while Cruise is on
+        // screen: in the background the phone sleeps as usual.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cruise/screen",
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "keepOn") {
+                val on = call.arguments as? Boolean ?: false
+                runOnUiThread {
+                    if (on) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+                result.success(null)
             } else {
                 result.notImplemented()
             }

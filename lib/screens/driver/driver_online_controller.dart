@@ -1139,6 +1139,8 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
         _onlineChimeFired = true; // the map-claim chime does not repeat it
         NotificationService.playOnlineChime();
       }
+      // Online, the phone never turns its screen off (owner 2026-11-17).
+      ScreenAwake.hold(_awakeKey);
       _cameraActionGate.begin();
       _syncDriverSonar();
       // Mode flip rewrites the zone look NOW (the GPS-fix sync can be
@@ -1383,6 +1385,7 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
     // go minutes without one): offline = the gray wash/heat on top again.
     unawaited(_syncZoneLayers());
     _syncPosStreamMode(); // foreground-only
+    ScreenAwake.release(_awakeKey); // offline: the phone's own timeout again
     PrefsCache.instance.then((p) => p.setBool('driver_was_online', false));
     PrefsCache.instance.then((p) => p.remove('driver_went_online_at'));
     _shiftCapTimer?.cancel();

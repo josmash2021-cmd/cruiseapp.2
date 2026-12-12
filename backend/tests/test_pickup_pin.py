@@ -145,6 +145,53 @@ class TestPinGeneration:
 
 
 @pytest.mark.asyncio
+async def test_confirm_answers_before_the_push(
+        client, db, test_rider, test_driver, fs_fake, monkeypatch):
+    """Owner 2026-12-12, "cuando el conductor mete el código se tarda": the
+    answer waited for an FCM round trip to the driver's OWN phone, and the
+    blocking Firestore write ran on the event loop. The driver is answered
+    first; the write runs in a worker thread and the push goes after."""
+    import asyncio
+    import threading
+    rider, _ = test_rider
+    driver, dtoken = test_driver
+    driver.fcm_token = "tok-driver"
+    await db.commit()
+    trip = await _make_trip(db, rider, driver)
+
+    push_started = asyncio.Event()
+    release_push = asyncio.Event()
+
+    async def _slow_push(*args, **kwargs):
+        push_started.set()
+        await release_push.wait()
+
+    monkeypatch.setattr(trips_router, "_send_fcm_push_async", _slow_push)
+    loop_thread = threading.get_ident()
+    write_threads = []
+    real_sync = fs_fake.sync_rider_confirmed_pickup
+
+    def _sync(trip_id):
+        write_threads.append(threading.get_ident())
+        return real_sync(trip_id)
+
+    monkeypatch.setattr(fs_fake, "sync_rider_confirmed_pickup", _sync)
+
+    resp = await asyncio.wait_for(client.post(
+        f"/trips/{trip.id}/pickup-pin/confirm",
+        json={"pin": "KMFE"},
+        headers=_driver_headers(dtoken),
+    ), timeout=5)
+    assert resp.status_code == 200, resp.text
+    assert fs_fake.confirmed == [trip.id]
+    assert write_threads and write_threads[0] != loop_thread, (
+        "the Firestore write must run off the event loop")
+    # The push was launched, and it never held the answer above.
+    await asyncio.wait_for(push_started.wait(), timeout=2)
+    release_push.set()
+
+
+@pytest.mark.asyncio
 async def test_confirm_happy_path(client, db, test_rider, test_driver, fs_fake):
     rider, _ = test_rider
     driver, dtoken = test_driver

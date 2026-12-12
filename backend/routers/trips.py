@@ -1988,25 +1988,29 @@ async def confirm_pickup_pin(trip_id: int, body: PickupPinIn,
     synced = False
     if _HAS_FIRESTORE and firestore_sync:
         try:
-            synced = bool(firestore_sync.sync_rider_confirmed_pickup(trip.id))
+            # Off the event loop (owner 2026-12-12, "cuando el conductor mete
+            # el código se tarda"): the Admin SDK blocks on gRPC and its
+            # retry backs off, and on the loop that stalled every request.
+            synced = bool(await asyncio.to_thread(
+                firestore_sync.sync_rider_confirmed_pickup, trip.id))
         except Exception as e:
             logging.error("[PickupPin] Firestore sync failed for %s: %s", trip.id, e)
     if not synced:
         raise HTTPException(503, "Could not notify the driver app")
 
-    try:
-        if user.fcm_token:
-            await _send_fcm_push_async(
-                user.fcm_token,
-                title="Tu pasajero está contigo",
-                body="El código de recogida coincidió — puedes iniciar el viaje.",
-                title_en="Your rider is with you",
-                body_en="The pickup code matched — you can start the trip.",
-                locale=user_lang(user),
-                data={"type": "rider_confirmed_pickup", "trip_id": str(trip.id)},
-            )
-    except Exception as _fcm_err:
-        logging.warning("[PickupPin] FCM failed for trip %d: %s", trip.id, _fcm_err)
+    # The driver who typed the code is answered NOW; the push to their own
+    # phone goes after (it held this answer — and "Desliza para recoger" —
+    # for a whole FCM round trip).
+    if user.fcm_token:
+        _safe_create_task(_send_fcm_push_async(
+            user.fcm_token,
+            title="Tu pasajero está contigo",
+            body="El código de recogida coincidió — puedes iniciar el viaje.",
+            title_en="Your rider is with you",
+            body_en="The pickup code matched — you can start the trip.",
+            locale=user_lang(user),
+            data={"type": "rider_confirmed_pickup", "trip_id": str(trip.id)},
+        ), name=f"pin_push_{trip.id}")
 
     logging.info("[PickupPin] Trip %s confirmed by driver %s via PIN", trip.id, user.id)
     return {"status": "ok", "synced": True}

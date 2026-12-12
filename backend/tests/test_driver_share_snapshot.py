@@ -127,11 +127,18 @@ def test_every_current_and_legacy_tier_uses_90_10(tier):
     assert vehicle_tiers.commission_for_trip(trip) == (0.10, 0.90)
 
 
-@pytest.mark.parametrize("rate", [0.0, 1.0, -0.1, float("nan"), "bad"])
+@pytest.mark.parametrize("rate", [0.0, 1.01, -0.1, float("nan"), "bad"])
 def test_invalid_snapshot_rate_fails_closed(rate):
     trip = SimpleNamespace(id=42, driver_share_rate=rate)
     with pytest.raises(ValueError):
         vehicle_tiers.commission_for_trip(trip)
+
+
+def test_dispatch_can_give_a_driver_the_whole_fare():
+    """Owner 2026-12-12: dispatch sets 50-100 % on a trip; 100 % = Cruise
+    keeps nothing (it used to be refused by every share lookup)."""
+    trip = SimpleNamespace(id=42, driver_share_rate=1.0)
+    assert vehicle_tiers.commission_for_trip(trip) == (0.0, 1.0)
 
 
 def test_both_boot_migrations_add_nullable_snapshot_without_backfill():

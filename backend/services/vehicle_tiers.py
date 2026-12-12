@@ -130,8 +130,10 @@ def commission_for_trip(trip) -> tuple[float, float]:
             driver_rate = float(raw_rate)
         except (TypeError, ValueError) as exc:
             raise ValueError("trip.driver_share_rate must be numeric") from exc
-    if not math.isfinite(driver_rate) or not 0.0 < driver_rate < 1.0:
-        raise ValueError("trip.driver_share_rate must be between 0 and 1")
+    # 1.0 is allowed: dispatch can give a driver 100 % of a trip
+    # (owner 2026-12-12, "de 50 % a 100 %"); Cruise then keeps nothing.
+    if not math.isfinite(driver_rate) or not 0.0 < driver_rate <= 1.0:
+        raise ValueError("trip.driver_share_rate must be in (0, 1]")
     return round(1.0 - driver_rate, 10), driver_rate
 
 

@@ -230,3 +230,71 @@ async def test_panel_trip_page_raises_the_price():
     assert "/admin/trips/${page.id}/boost" in js
     assert "m.can_boost?" in js
     assert '"Subir precio"' in js
+
+
+# ── Review 2026-12-12 ───────────────────────────────────────────────────
+
+async def test_a_hundred_percent_works_everywhere(client, db, test_rider, monkeypatch, quiet_dispatch):
+    """100 % used to be stored and then refused by every share lookup: no
+    offer, no pay at close, the boost a 500."""
+    rider, _ = test_rider
+    await _payable_rider(db, rider)
+    _patch_route(monkeypatch)
+    _patch_stripe(monkeypatch)
+    resp = await _create_trip(client, rider, driver_share_percent=100)
+    assert resp.status_code == 200, resp.text
+    trip = await _reload(Trip, resp.json()["id"])
+    from services import vehicle_tiers
+    from services.platform_earnings import driver_offer_dict
+    assert vehicle_tiers.commission_for_trip(trip) == (0.0, 1.0)
+    assert driver_offer_dict(trip)["driver_earnings"] == 10.90
+    boost = await client.post(f"/admin/trips/{trip.id}/boost", json={"amount": 2},
+                              headers=_dispatch_headers())
+    assert boost.status_code == 200, boost.text
+    assert boost.json()["driver_gets"] == 12.90
+
+
+async def test_another_share_moves_the_promo_credit_with_it(
+        client, db, test_rider, monkeypatch, quiet_dispatch):
+    """$10 off at 70 %: the offer says 70 % of the fare and Cruise's credit is
+    70 % of the $10, so the driver is paid exactly what the offer said."""
+    import json as _json
+    from models.database import RiderPromotionGrant
+    rider, _ = test_rider
+    await _payable_rider(db, rider)
+    db.add(RiderPromotionGrant(
+        kind="amount", amount_cents=500, percent=0, fallback_percent=0, max_miles=None,
+        allowed_tiers=_json.dumps(["standard"]), uses_per_rider=1,
+        all_riders=True, is_active=True,
+    ))
+    await db.commit()
+    _patch_route(monkeypatch)
+    _patch_stripe(monkeypatch)
+    resp = await _create_trip(client, rider, driver_share_percent=70)
+    assert resp.status_code == 200, resp.text
+    trip = await _reload(Trip, resp.json()["id"])
+    assert trip.driver_fare_cents == 1090 and trip.rider_promo_total_cents == 590
+    assert trip.platform_credit_cents == 350  # 70 % of the $5 off (was 90 %)
+    from services.platform_earnings import driver_offer_dict
+    offer = driver_offer_dict(trip)["driver_earnings"]
+    paid_at_close = round(5.90 * 0.70 + 3.50, 2)
+    assert offer == round(10.90 * 0.70, 2) == paid_at_close
+
+
+async def test_a_route_change_keeps_the_hand_set_price(client, db, test_rider, monkeypatch, quiet_dispatch):
+    """$25 by hand on a $10.90 route: a change that adds $3 of route makes it
+    $28, never back to the engine's price."""
+    from services.trip_boost import custom_route_cents
+    rider, _ = test_rider
+    await _payable_rider(db, rider)
+    _patch_route(monkeypatch)
+    _patch_stripe(monkeypatch)
+    resp = await _create_trip(client, rider, custom_fare=25.0)
+    trip_id = resp.json()["id"]
+    assert await custom_route_cents(db, trip_id, 1390) == 2800
+    assert await custom_route_cents(db, trip_id, 1090) == 2500
+    assert await custom_route_cents(db, trip_id, 0) == 1410
+    plain = await _create_trip(client, rider)
+    assert await custom_route_cents(db, plain.json()["id"], 1390) is None
+    src = inspect.getsource(__import__("services.trip_route_pricing", fromlist=["x"]).reprice_quoted_trip)
+    assert "custom_route_cents(db, trip.id, route_original_cents)" in src

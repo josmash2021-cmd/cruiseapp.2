@@ -292,6 +292,8 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
     # Dispatch's own price (owner 2026-12-12): it replaces the quote's, and
     # no promotion rides on it. The quote's lines stay for the receipt, whose
     # "Ajuste" line explains the difference.
+    custom_cents = None
+    engine_cents = int(selection["original_total_cents"])
     if body.custom_fare is not None:
         custom_cents = int(round(float(body.custom_fare) * 100))
         selection = dict(selection)
@@ -309,6 +311,15 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
                   if body.driver_share_percent is not None else None)
     if share_rate is not None:
         data["driver_share_rate"] = share_rate
+        # The quote priced Cruise's promo credit at the tier's 90 %; with
+        # another % the credit follows it, so what the driver is paid at
+        # close is what the offer showed (review 2026-12-12). Same rule as
+        # the quote: $10 off → off × %, free ride → whole fare × %, percent
+        # promo or none → 0.
+        selection = dict(selection)
+        selection["platform_credit_cents"] = int(round(
+            (int(selection["driver_fare_cents"]) - int(selection["promo_total_cents"]))
+            * share_rate))
 
     from services.promotion_redemptions import quote_snapshot_fields
     data.update(quote_snapshot_fields(selection))
@@ -453,6 +464,11 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
             trip.dispatch_tip_payment_intent_id = tip_pi_id
     if target_driver is not None and is_scheduled:
         trip.scheduled_target_driver_id = target_driver.id
+    if custom_cents is not None:
+        # A stop or a new destination keeps dispatch's price (it moves by
+        # what the route change costs), never back to the engine's.
+        from services.trip_boost import remember_custom_fare
+        await remember_custom_fare(db, trip.id, custom_cents, engine_cents)
     await db.commit()
     await db.refresh(trip)
     if tip_pi_id:

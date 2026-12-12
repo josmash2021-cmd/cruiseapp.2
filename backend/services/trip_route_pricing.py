@@ -104,6 +104,12 @@ async def reprice_quoted_trip(db, trip, *, stop=None, destination=None) -> dict 
     surge = await _surge_multiplier(db, trip.pickup_lat, trip.pickup_lng)
     components = _original_fare_components(config, canonical_tier(trip.vehicle_type), route, surge, request)
     route_original_cents = components.pop("total_cents")
+    # A trip dispatch priced by hand keeps that price, moved by what the
+    # route change costs (2026-12-12).
+    from services.trip_boost import custom_route_cents
+    _custom = await custom_route_cents(db, trip.id, route_original_cents)
+    if _custom is not None:
+        route_original_cents = _custom
     stop_fee_cents = int(stop_point.get("extra_cents") or 0) if stop_point else 0
 
     redemption_result = await db.execute(

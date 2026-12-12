@@ -77,6 +77,34 @@ async def add_boost(db, trip, amount_cents: int, rate: float) -> int:
     return total
 
 
+# Dispatch's hand-set price (2026-12-12): the price it typed and what the
+# engine priced that same route at, so a route change can move the hand-set
+# price by what the change costs instead of dropping it.
+_CUSTOM_PREFIX = "trip_custom_fare:"
+_MIN_CUSTOM_CENTS = 300
+
+
+async def remember_custom_fare(db, trip_id: int, custom_cents: int, engine_cents: int) -> None:
+    db.add(AppConfig(key=f"{_CUSTOM_PREFIX}{int(trip_id)}",
+                     value=f"{int(custom_cents)}:{int(engine_cents)}",
+                     description="Dispatch's hand-set price : engine price of that route"))
+    await db.flush()
+
+
+async def custom_route_cents(db, trip_id: int, new_engine_cents: int) -> int | None:
+    """The route price for a reprice of a hand-priced trip: dispatch's price
+    plus what the new route costs over the old one (never under $3).
+    None = the trip was priced by the engine."""
+    raw = (await db.execute(
+        select(AppConfig.value).where(AppConfig.key == f"{_CUSTOM_PREFIX}{int(trip_id)}")
+    )).scalar_one_or_none()
+    try:
+        custom, engine = (int(x) for x in str(raw).split(":"))
+    except (TypeError, ValueError):
+        return None
+    return max(_MIN_CUSTOM_CENTS, custom + int(new_engine_cents) - engine)
+
+
 def reapply_on_reprice(trip, boost: int, rate: float) -> None:
     """A route change rebuilt driver_fare_cents and platform_credit_cents
     from the new price: put the boost back on both."""

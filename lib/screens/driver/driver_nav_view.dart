@@ -694,6 +694,11 @@ class DriverNavViewState extends State<DriverNavView>
   // the new route at once — the map is never left without a line — and the
   // new line draws itself out from the car over 1.4 s.
   List<LatLng> _nextLegPts = [];
+  /// The whole answer [_nextLegPts] came from — its turns, minutes, speed
+  /// limits and signs seed the new leg too, so the flip needs no fetch
+  /// (owner 2026-12-12, "hay como un delay para que empiece la navegación
+  /// hacia el dropoff").
+  RouteResult? _nextLegRoute;
   mapbox.PolylineAnnotation? _nextLegAnnot;
   int _nextLegSeq = 0;
   bool _drawOnNext = false;
@@ -2184,16 +2189,40 @@ class DriverNavViewState extends State<DriverNavView>
     // The next leg's geometry, fetched while driving the last one, starts
     // where the car is now: the new line is there at once.
     final next = _nextLegPts;
+    var seededSteps = false;
     if (_routePts.length < 2 &&
         next.length >= 2 &&
         RouteSplice.haversineM(next.last, _dest) <= _prefetchDestMaxM &&
         RouteSplice.haversineM(next.first, _driverLatLng()) <= 300) {
       _routePts = List.of(next);
       _routeLenM = _polylineLenM(_routePts);
+      // …and its turns, minutes, speed limits and signs (owner 2026-12-12,
+      // "hay como un delay para que empiece la navegación hacia el
+      // dropoff"): the prefetch already carried them, but only the line was
+      // kept, so the guide, the ETA and the limit waited on a fresh fetch
+      // after every pickup.
+      final nr = _nextLegRoute;
+      if (nr != null && identical(nr.points, next)) {
+        _limits = nr.speedLimits;
+        if (nr.steps.isNotEmpty) {
+          _navProgress = NavProgress(nr.steps);
+          seededSteps = true;
+        }
+        _setRouteFurniture(nr.furniture, crossings: nr.crossings);
+      }
     }
     _drawOnNext = true;
     if (_routePts.length >= 2) unawaited(_drawRoute());
-    unawaited(_loadRoute());
+    if (seededSteps) {
+      _placeArrowOnRoute();
+      _updateManeuvers(_driverLatLng());
+      _recomputeNavPhase();
+      // Live traffic from where the car really is, behind the scenes: the
+      // prefetch was asked when the driver set off for the pickup.
+      unawaited(_fetchRoute(kind: _RouteFetchKind.backgroundFill));
+    } else {
+      unawaited(_loadRoute());
+    }
     unawaited(_loadNextLeg(afterDrawOn: true));
   }
 
@@ -2674,21 +2703,23 @@ class DriverNavViewState extends State<DriverNavView>
     final from = _dest;
     if (end == null || kIsWeb) {
       _nextLegPts = [];
+      _nextLegRoute = null;
       return;
     }
-    List<LatLng> pts = const [];
+    RouteResult? result;
     try {
-      final result = await DirectionsService(ApiKeys.webServices).getRoute(
+      result = await DirectionsService(ApiKeys.webServices).getRoute(
         origin: from,
         destination: end,
         language: Localizations.localeOf(context).languageCode,
       );
-      pts = result?.points ?? const [];
     } catch (e) {
       debugPrint('[Nav] next leg fetch failed: $e');
     }
+    final pts = result?.points ?? const <LatLng>[];
     if (!mounted || seq != _nextLegSeq || pts.length < 2) return;
     _nextLegPts = pts;
+    _nextLegRoute = result;
     if (afterDrawOn) {
       await Future<void>.delayed(const Duration(milliseconds: 1200));
       if (!mounted || seq != _nextLegSeq) return;

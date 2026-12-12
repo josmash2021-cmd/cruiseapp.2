@@ -6725,7 +6725,10 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
       unawaited(RiderStopVoice.play(
           es: Localizations.localeOf(context).languageCode == 'es'));
     }
-    Future.delayed(const Duration(milliseconds: 300), () async {
+    // Nav: flip at once (owner 2026-12-12, "hay como un delay").
+    Future.delayed(
+        _navMode ? Duration.zero : const Duration(milliseconds: 300),
+        () async {
       if (!mounted) return;
       setState(() => _rideStarted = true);
       _onRideStartedMiniMap();

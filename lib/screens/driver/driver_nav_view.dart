@@ -596,10 +596,42 @@ class DriverNavViewState extends State<DriverNavView>
 
   /// The panel or the cover card changed height: a new lift goes to the
   /// arrow, and — parked, with no chase frame coming — to the camera too.
+  ///
+  /// Owner 2026-12-12 ("cuando desliza para ir a navegación sucede eso con
+  /// la flecha"): the lift copied the panel's height frame for frame, and
+  /// when the panel swaps its content (waiting at the pickup → driving) its
+  /// height drops at once — the bottom padding went 312 → 159 in ONE frame
+  /// and to 0 in ~0.1 s, and the arrow (and the whole map) jumped ~150 pt.
+  /// The lift now follows its target smoothly ([_kLiftTau], ~95 % in
+  /// 0.36 s, the first frame moves ~40 pt instead of ~150), and every
+  /// camera write and the arrow overlay read that same smoothed value.
   void _onLiftChanged() {
     final lift = _camBottomPad;
+    _liftTarget = lift;
     if ((lift - _camLift.value).abs() < 0.5) return;
-    _camLift.value = lift;
+    _liftLastTick = null;
+    final t = _liftTicker ??= createTicker(_onLiftTick);
+    if (!t.isActive) t.start();
+  }
+
+  double _liftTarget = 0;
+  Duration? _liftLastTick;
+  Ticker? _liftTicker;
+  static const double _kLiftTau = 0.12;
+
+  void _onLiftTick(Duration elapsed) {
+    final last = _liftLastTick;
+    _liftLastTick = elapsed;
+    final dt = last == null ? 1 / 60 : (elapsed - last).inMicroseconds / 1e6;
+    final cur = _camLift.value;
+    final k = 1 - math.exp(-dt.clamp(0.0, 0.1) / _kLiftTau);
+    var next = cur + (_liftTarget - cur) * k;
+    if ((_liftTarget - next).abs() < 0.5) {
+      next = _liftTarget;
+      _liftTicker?.stop();
+    }
+    _camLift.value = next;
+    // Parked (no chase frame coming): this glide writes the pose itself.
     if (DateTime.now().difference(_lastChaseFrameAt) >
         const Duration(milliseconds: 250)) {
       _snapToChasePose();
@@ -635,8 +667,7 @@ class DriverNavViewState extends State<DriverNavView>
         .clamp(0.0, 1.0);
     _coverH =
         _coverFrom + (_coverTo - _coverFrom) * _camGlideCurve.transform(t);
-    _camLift.value = _camBottomPad;
-    _snapToChasePose();
+    _onLiftChanged();
     if (t >= 1.0) _coverTicker?.stop();
   }
 
@@ -1045,6 +1076,7 @@ class DriverNavViewState extends State<DriverNavView>
     _arrowWatchdog?.cancel();
     _arrowHandoffTimer?.cancel();
     _camFlightTimer?.cancel();
+    _liftTicker?.dispose();
     _camLift.dispose();
     _coverTicker?.dispose();
     _riderTicker?.dispose();
@@ -3209,7 +3241,7 @@ class DriverNavViewState extends State<DriverNavView>
       bearing: _followCamBearing(_dot.bearing),
       pitch: _pitch,
       padding: mapbox.MbxEdgeInsets(
-          top: topPad, left: 0, right: 0, bottom: _camBottomPad),
+          top: topPad, left: 0, right: 0, bottom: _camLift.value),
     ));
     _ensureCamSettle();
   }
@@ -3234,7 +3266,7 @@ class DriverNavViewState extends State<DriverNavView>
       bearing: _dot.bearing,
       pitch: _pitch,
       padding: mapbox.MbxEdgeInsets(
-          top: topPad, left: 0, right: 0, bottom: _camBottomPad),
+          top: topPad, left: 0, right: 0, bottom: _camLift.value),
     ));
   }
 

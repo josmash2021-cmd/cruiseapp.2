@@ -29,11 +29,25 @@ void main() {
     });
 
     test('parked, a new lift is written to the camera too', () {
-      final lift = bodyOf(nav, 'void _onLiftChanged() {', maxLen: 500);
-      expect(lift, contains('_camLift.value = lift;'));
-      expect(lift, contains('_snapToChasePose();'),
+      final tick = bodyOf(nav, 'void _onLiftTick(Duration elapsed) {', maxLen: 900);
+      expect(tick, contains('_camLift.value = next;'));
+      expect(tick, contains('_snapToChasePose();'),
           reason: 'no chase frame comes for a parked car: the arrow moved '
               'and the map did not');
+    });
+
+    // Owner 2026-12-12 ("cuando desliza para ir a navegación sucede eso con
+    // la flecha"): the panel swapping from waiting to driving dropped the
+    // padding 312 -> 159 in one frame and the arrow jumped ~150 pt.
+    test('the lift glides to a new panel height, never jumps', () {
+      final lift = bodyOf(nav, 'void _onLiftChanged() {', maxLen: 400);
+      expect(lift, contains('_liftTarget = lift;'));
+      expect(lift, isNot(contains('_camLift.value = lift;')));
+      final tick = bodyOf(nav, 'void _onLiftTick(Duration elapsed) {', maxLen: 900);
+      expect(tick, contains('math.exp(-dt.clamp(0.0, 0.1) / _kLiftTau)'));
+      expect(nav, contains('static const double _kLiftTau = 0.12;'));
+      // Camera and arrow read the SAME smoothed value.
+      expect('bottom: _camLift.value),'.allMatches(nav).length, 2);
     });
 
     test('a moving panel rebuilds the arrow only, not the navigation', () {
@@ -45,7 +59,7 @@ void main() {
 
     test('the cover card moves the arrow with the camera', () {
       final tick = bodyOf(nav, 'void _onCoverTick(Duration elapsed) {', maxLen: 500);
-      expect(tick, contains('_camLift.value = _camBottomPad;'));
+      expect(tick, contains('_onLiftChanged();'));
     });
   });
 

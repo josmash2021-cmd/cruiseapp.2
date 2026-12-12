@@ -1032,6 +1032,10 @@ async def _start_scheduler_agents() -> None:
     # back from the driver, once, through the panel's own delete.
     from services.remove_trip_846 import remove_trip_846
     _safe_create_task(remove_trip_846(lambda: _is_scheduler_leader))
+    # Frances (#593) could not log in with her number (2026-12-12): it was
+    # stored without the 1 and an empty account (#630) took it. Once.
+    from services.fix_phone_593 import fix_phone_593
+    _safe_create_task(fix_phone_593(lambda: _is_scheduler_leader))
     # Any account without its panel record (2026-12-05 web, 2026-12-10 all):
     # at startup and every 6 h the leader writes the missing ones.
     from services.web_account_mirror import mirror_missing_accounts

@@ -66,12 +66,15 @@ class _AccountScreenState extends State<AccountScreen> {
     _loadUser();
     UserSession.photoNotifier.addListener(_onPhotoChanged);
     UserSession.photoUrlNotifier.addListener(_onPhotoChanged);
+    // Name, email or phone changed from the panel (owner 2026-12-12).
+    UserSession.profileChanged.addListener(_onPhotoChanged);
   }
 
   @override
   void dispose() {
     UserSession.photoNotifier.removeListener(_onPhotoChanged);
     UserSession.photoUrlNotifier.removeListener(_onPhotoChanged);
+    UserSession.profileChanged.removeListener(_onPhotoChanged);
     super.dispose();
   }
 

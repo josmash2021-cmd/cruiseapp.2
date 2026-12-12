@@ -59,6 +59,18 @@ router = APIRouter()
 _ACCOUNT_TERMINAL_STATUSES = {"blocked", "deleted", "deactivated", "pending_deletion", "inactive", "suspended"}
 
 
+async def _tell_app_profile_changed(user_id: int, fields) -> None:
+    """The panel changed this person's profile: their app re-reads /auth/me
+    now (owner 2026-12-12, "si cambio una info del perfil desde el dispatcher
+    no se cambia en la app live"). Before, the app only saw it after a cold
+    start. A phone in the background catches up when it comes back
+    (UserSession.refreshProfile on resume). Never fails the edit."""
+    try:
+        await notify_user(user_id, "profile_updated", {"fields": sorted(fields)})
+    except Exception as e:
+        logging.warning("[Admin] profile_updated socket failed for %s: %s", user_id, e)
+
+
 async def _terminate_account_session(db: AsyncSession, user: User, status: str):
     if status not in _ACCOUNT_TERMINAL_STATUSES:
         return
@@ -228,6 +240,7 @@ async def admin_set_user_photo(user_id: int, request: Request, db: AsyncSession 
     url = await store_profile_photo(db, user_id, photo_bytes, ext)
     await db.commit()
     _security_audit_log("ADMIN_PHOTO_CHANGE", "admin", f"user_id={user_id}")
+    await _tell_app_profile_changed(user_id, ["photo_url"])
     return {"ok": True, "user_id": user_id, "photo_url": url}
 
 @router.get("/admin/trips", dependencies=[Depends(_require_dispatch_auth)])
@@ -1673,6 +1686,10 @@ async def admin_update_user(user_id: int, request: Request, db: AsyncSession = D
         except Exception as e:
             logging.warning("Firestore user edit sync failed: %s", e)
     _security_audit_log("ADMIN_USER_EDIT", "admin", f"user_id={user_id} fields={list(body.keys())}")
+    shown = {"first_name", "last_name", "email", "phone",
+             "vehicle_type", "plate_number", "plate_state"} & set(body.keys())
+    if shown:
+        await _tell_app_profile_changed(user.id, shown)
     return _user_dict(user)
 
 

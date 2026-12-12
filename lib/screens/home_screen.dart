@@ -289,6 +289,7 @@ class _HomeScreenState extends State<HomeScreen>
     _runRiderPermissionFlow().whenComplete(() {
       if (mounted) _fetchCurrentLocation();
     });
+    UserSession.profileChanged.addListener(_onProfileChanged);
     // Eagerly load cached user name so greeting never shows "Rider"
     UserSession.getUser().then((user) {
       if (user != null && mounted && _firstName.isEmpty) {
@@ -424,6 +425,18 @@ class _HomeScreenState extends State<HomeScreen>
 
   void _onScheduledRideRefresh() => _refreshScheduledCard(openStarted: true);
 
+  /// The panel changed the rider's name (UserSession.refreshProfile): the
+  /// greeting follows without a cold start.
+  void _onProfileChanged() {
+    UserSession.getUser().then((user) {
+      if (user == null || !mounted) return;
+      setState(() {
+        _firstName = user['firstName'] ?? '';
+        _lastName = user['lastName'] ?? '';
+      });
+    });
+  }
+
   /// Re-reads the reservation card. [openStarted]: also open a ride that
   /// started while Inicio was up (_openStartedTrip).
   void _refreshScheduledCard({bool openStarted = false}) {
@@ -558,6 +571,7 @@ class _HomeScreenState extends State<HomeScreen>
     mapRouteObserver.unsubscribe(this);
     MapSurfaceCoordinator.instance.release(_mapSurfaceOwner);
     HomeScreen.scheduledRideRefresh.removeListener(_onScheduledRideRefresh);
+    UserSession.profileChanged.removeListener(_onProfileChanged);
     // The dot owns the ticker that writes to the notifier, so it goes
     // first. The other order leaves a live ticker pointed at a disposed
     // ValueNotifier.

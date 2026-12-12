@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show ValueNotifier, kIsWeb, debugPrint;
-import 'package:flutter/painting.dart' show PaintingBinding;
+import 'package:flutter/painting.dart' show FileImage, PaintingBinding;
 import 'local_data_service.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -153,6 +153,102 @@ class UserSession {
       return result;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Bumped when [refreshProfile] stored a name, email, phone or photo that
+  /// differs from the one on the phone: screens that stay open (Inicio, the
+  /// account page, the driver menu) read the cache again.
+  static final ValueNotifier<int> profileChanged = ValueNotifier<int>(0);
+
+  static Future<void>? _profileRefresh;
+
+  /// Re-read the profile from the server and keep the phone's copy in step
+  /// (owner 2026-12-12, "si cambio una info del perfil desde el dispatcher
+  /// no se cambia en la app live"). Runs on the panel's `profile_updated`
+  /// socket event and every time the app comes back. Before, only a cold
+  /// start (isLoggedIn) rewrote the cache, so a name the panel fixed stayed
+  /// wrong until the app was closed and opened again. No answer (offline,
+  /// redeploy) leaves the cache alone — never a reason to sign out (#21).
+  static Future<void> refreshProfile() =>
+      _profileRefresh ??= _refreshProfileOnce()
+          .whenComplete(() => _profileRefresh = null);
+
+  static Future<void> _refreshProfileOnce() async {
+    try {
+      final profile = await ApiService.getMe(fresh: true);
+      if (profile == null) return;
+      final existing = await getUser();
+      if (existing == null) return; // signed out meanwhile
+      final uid = profile['id']?.toString() ?? '';
+      final cachedUid = existing['userId'] ?? '';
+      if (uid.isEmpty || (cachedUid.isNotEmpty && cachedUid != uid)) return;
+
+      String keepIfEmpty(String key, String cached) {
+        final v = profile[key]?.toString().trim() ?? '';
+        return v.isNotEmpty ? v : cached;
+      }
+
+      final firstName = keepIfEmpty('first_name', existing['firstName'] ?? '');
+      final lastName = keepIfEmpty('last_name', existing['lastName'] ?? '');
+      // Same rule as isLoggedIn: the server's email/phone win, even empty.
+      final email = profile['email']?.toString() ?? existing['email'] ?? '';
+      final phone = profile['phone']?.toString() ?? existing['phone'] ?? '';
+      final photoUrl = keepIfEmpty('photo_url', existing['photoUrl'] ?? '');
+      final photoChanged = photoUrl != (existing['photoUrl'] ?? '');
+      final changed = photoChanged ||
+          firstName != (existing['firstName'] ?? '') ||
+          lastName != (existing['lastName'] ?? '') ||
+          email != (existing['email'] ?? '') ||
+          phone != (existing['phone'] ?? '');
+      if (!changed) return;
+
+      final role = profile['role']?.toString() ?? existing['role'] ?? 'rider';
+      final gender = profile['gender']?.toString() ?? existing['gender'] ?? '';
+      final paymentMethod = existing['paymentMethod'];
+      final userId = int.tryParse(uid);
+      await saveUser(
+        firstName: firstName,
+        lastName: lastName,
+        email: email,
+        phone: phone,
+        // A new photo: the file on disk is the old picture.
+        photoPath: photoChanged ? '' : existing['photoPath'],
+        photoUrl: photoUrl,
+        gender: gender,
+        paymentMethod: paymentMethod,
+        userId: userId,
+        role: role,
+      );
+      if (photoChanged && photoUrl.isNotEmpty) {
+        photoUrlNotifier.value = photoUrl;
+        final prefs = PrefsCache.instanceSync ?? await PrefsCache.instance;
+        await prefs.setString(_photoUrlKeyForUid(uid), photoUrl);
+        unawaited(ApiService.downloadPhoto(photoUrl).then((path) async {
+          if (path.isEmpty) return;
+          final p = PrefsCache.instanceSync ?? await PrefsCache.instance;
+          await p.setString(_photoKeyForUid(uid), path);
+          // Same file name as the old picture: drop the decoded copy.
+          PaintingBinding.instance.imageCache.evict(FileImage(File(path)));
+          await saveUser(
+            firstName: firstName,
+            lastName: lastName,
+            email: email,
+            phone: phone,
+            photoPath: path,
+            photoUrl: photoUrl,
+            gender: gender,
+            paymentMethod: paymentMethod,
+            userId: userId,
+            role: role,
+          );
+          photoNotifier.value = path;
+        }).catchError((Object _) {}));
+      }
+      debugPrint('[UserSession] profile changed on the server — refreshed');
+      profileChanged.value++;
+    } catch (e) {
+      debugPrint('[UserSession] profile refresh failed: $e');
     }
   }
 

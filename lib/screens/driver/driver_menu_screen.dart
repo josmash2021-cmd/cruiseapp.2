@@ -108,6 +108,12 @@ class _DriverMenuScreenState extends State<DriverMenuScreen>
     if (cachedUrl.isNotEmpty) _photoUrl = cachedUrl;
     UserSession.photoNotifier.addListener(_onPhotoChanged);
     UserSession.photoUrlNotifier.addListener(_onPhotoChanged);
+    // Name changed from the panel while the menu is open (owner 2026-12-12).
+    UserSession.profileChanged.addListener(_onProfileChanged);
+  }
+
+  void _onProfileChanged() {
+    if (mounted) unawaited(_loadProfile());
   }
 
   /// Where the card's own values live between visits.
@@ -222,6 +228,7 @@ class _DriverMenuScreenState extends State<DriverMenuScreen>
     WidgetsBinding.instance.removeObserver(this);
     UserSession.photoNotifier.removeListener(_onPhotoChanged);
     UserSession.photoUrlNotifier.removeListener(_onPhotoChanged);
+    UserSession.profileChanged.removeListener(_onProfileChanged);
     _entranceCtrl.dispose();
     super.dispose();
   }

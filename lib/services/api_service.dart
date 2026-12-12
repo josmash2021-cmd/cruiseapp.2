@@ -1383,7 +1383,9 @@ class ApiService {
   ///
   /// Uses 10s smart cache — profile data is non-critical and rarely changes
   /// within a single session. Cache is invalidated on profile updates.
-  static Future<Map<String, dynamic>?> getMe() async {
+  /// [fresh]: skip the 10 s answer cache — the panel just changed the
+  /// profile and the copy from a moment ago is the old one.
+  static Future<Map<String, dynamic>?> getMe({bool fresh = false}) async {
     final token = await getToken();
     if (token == null) return null;
 
@@ -1392,7 +1394,7 @@ class ApiService {
         Uri.parse('$_baseUrl/auth/me'),
         headers: _jsonHeaders(token),
         cacheTtl: const Duration(seconds: 10),
-        useCache: true,
+        useCache: !fresh,
       );
       if (res.statusCode == 200) return jsonDecode(res.body);
       // Auto-refresh on 401

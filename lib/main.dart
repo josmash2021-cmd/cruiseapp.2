@@ -2295,8 +2295,11 @@ class _UberCloneAppState extends State<UberCloneApp>
       unawaited(_stopRiderPresenceThenGoOffline());
       KeepAliveService.instance.stop();
     } else if (state == AppLifecycleState.resumed) {
-      // getMe marks user as online on the backend
-      ApiService.getMe();
+      // getMe marks user as online on the backend — and its answer now
+      // updates the phone's copy of the profile: a name or photo the panel
+      // changed while the app was away shows without a cold start
+      // (owner 2026-12-12).
+      unawaited(UserSession.refreshProfile());
       unawaited(AccountSessionGuard.check());
       // A trip card left on the lock screen after its trip ended.
       unawaited(LiveActivityService.endOrphanRideCard());

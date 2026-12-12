@@ -411,6 +411,13 @@ class SocketService {
           '[Socket.io] Face check reviewed: approved=${map['approved']}');
     });
 
+    // The panel changed this person's name, email, phone or photo (owner
+    // 2026-12-12): re-read it now instead of after a cold start.
+    _socket!.on('profile_updated', (_) {
+      debugPrint('[Socket.io] profile_updated — refreshing the profile');
+      unawaited(UserSession.refreshProfile());
+    });
+
     _socket!.on('pricing_updated', (data) {
       final map = _toMap(data);
       if (!_pricingUpdatedController.isClosed) {

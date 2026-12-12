@@ -1,0 +1,232 @@
+"""Dispatch sets a trip's price and the driver's share, and raises a trip
+nobody takes (owner 2026-12-12: "si desde el dispatch yo creo un viaje
+también poder modificar el precio y el porcentaje para el driver que la tome
+y si no la toman por un tiempo yo igual poder subir de precio el viaje";
+the owner chose that Cruise pays the raise, and a share of 50-100 %)."""
+import inspect
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import select
+
+from models.database import AppConfig, Trip, User
+from tests.test_dispatch_trip_booking import (
+    _create_trip,
+    _dispatch_headers,
+    _patch_route,
+    _patch_stripe,
+    _payable_rider,
+    _reload,
+)
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+def quiet_dispatch(monkeypatch):
+    monkeypatch.setattr("routers.dispatch._find_nearest_drivers", AsyncMock(return_value=[]))
+    from guardian_agent import guardian_agent
+    monkeypatch.setattr(guardian_agent.unmatched_retry_agent, "dispatch_pending_now", AsyncMock())
+
+
+# ── Price and share at creation ─────────────────────────────────────────
+
+async def test_custom_price_and_share_on_a_card_trip(client, db, test_rider, monkeypatch, quiet_dispatch):
+    rider, _ = test_rider
+    await _payable_rider(db, rider)
+    _patch_route(monkeypatch)
+    store = _patch_stripe(monkeypatch)
+    resp = await _create_trip(client, rider, custom_fare=25.0, driver_share_percent=80)
+    assert resp.status_code == 200, resp.text
+    trip = await _reload(Trip, resp.json()["id"])
+    assert trip.fare == 25.0
+    assert trip.driver_fare_cents == 2500
+    assert trip.platform_credit_cents == 0
+    assert trip.driver_share_rate == 0.80
+    assert trip.funding_source == "rider"
+    assert trip.promotion_redemption_id is None
+    assert store["pis"][trip.stripe_payment_intent_id].amount == 2500
+
+
+async def test_custom_price_on_a_cruise_paid_trip(client, db, test_rider, monkeypatch, quiet_dispatch):
+    rider, _ = test_rider
+    _patch_route(monkeypatch)
+    _patch_stripe(monkeypatch)
+    resp = await _create_trip(client, rider, funding_mode="platform",
+                              custom_fare=30.0, driver_share_percent=70)
+    assert resp.status_code == 200, resp.text
+    trip = await _reload(Trip, resp.json()["id"])
+    assert trip.fare == 0.0
+    assert trip.driver_fare_cents == 3000
+    assert trip.platform_credit_cents == 2100  # 70 % of $30, Cruise pays it
+    assert trip.driver_share_rate == 0.70
+    assert trip.funding_source == "dispatch_courtesy"
+
+
+@pytest.mark.parametrize("over", [
+    {"driver_share_percent": 40},
+    {"driver_share_percent": 101},
+    {"custom_fare": 1.0},
+])
+async def test_out_of_range_values_are_refused(client, test_rider, monkeypatch, over):
+    rider, _ = test_rider
+    _patch_route(monkeypatch)
+    resp = await _create_trip(client, rider, **over)
+    assert resp.status_code == 422
+
+
+async def test_without_overrides_nothing_changes(client, db, test_rider, monkeypatch, quiet_dispatch):
+    rider, _ = test_rider
+    await _payable_rider(db, rider)
+    _patch_route(monkeypatch)
+    _patch_stripe(monkeypatch)
+    resp = await _create_trip(client, rider)
+    trip = await _reload(Trip, resp.json()["id"])
+    assert trip.fare == 10.90 and trip.driver_fare_cents == 1090
+    assert trip.driver_share_rate in (None, 0.90)
+
+
+# ── Raising a trip nobody takes ─────────────────────────────────────────
+
+async def _waiting_trip(client, db, rider, monkeypatch):
+    await _payable_rider(db, rider)
+    _patch_route(monkeypatch)
+    _patch_stripe(monkeypatch)
+    resp = await _create_trip(client, rider)
+    assert resp.status_code == 200, resp.text
+    return resp.json()["id"]
+
+
+async def test_raise_shows_in_every_offer_and_costs_the_rider_nothing(
+        client, db, test_rider, monkeypatch, quiet_dispatch):
+    rider, _ = test_rider
+    trip_id = await _waiting_trip(client, db, rider, monkeypatch)
+    resp = await client.post(f"/admin/trips/{trip_id}/boost", json={"amount": 5},
+                             headers=_dispatch_headers())
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["boost"] == 5.0
+    # 90 % of $10.90 = $9.81, plus the $5 Cruise puts in.
+    assert body["driver_gets"] == 14.81
+    trip = await _reload(Trip, trip_id)
+    assert trip.fare == 10.90, "the rider pays the same"
+    assert trip.platform_credit_cents == 500
+    from services.platform_earnings import driver_offer_dict
+    assert driver_offer_dict(trip)["driver_earnings"] == 14.81
+    page = (await client.get(f"/admin/trips/{trip_id}/page", headers=_dispatch_headers())).json()
+    assert page["money"]["boost"] == 5.0 and page["money"]["can_boost"] is True
+
+
+async def test_raise_limits(client, db, test_rider, monkeypatch, quiet_dispatch):
+    rider, _ = test_rider
+    trip_id = await _waiting_trip(client, db, rider, monkeypatch)
+    url = f"/admin/trips/{trip_id}/boost"
+    assert (await client.post(url, json={"amount": 100}, headers=_dispatch_headers())).status_code == 200
+    assert (await client.post(url, json={"amount": 100}, headers=_dispatch_headers())).status_code == 200
+    over = await client.post(url, json={"amount": 1}, headers=_dispatch_headers())
+    assert over.status_code == 409 and "$200" in over.json()["detail"]
+    assert (await client.post(url, json={"amount": 150}, headers=_dispatch_headers())).status_code == 422
+    assert (await client.post(url, json={"amount": 0.5}, headers=_dispatch_headers())).status_code == 400
+
+
+async def test_no_raise_once_a_driver_has_it(client, db, test_rider, test_driver, monkeypatch, quiet_dispatch):
+    rider, _ = test_rider
+    driver, _ = test_driver
+    trip_id = await _waiting_trip(client, db, rider, monkeypatch)
+    trip = (await db.execute(select(Trip).where(Trip.id == trip_id))).scalar_one()
+    trip.driver_id = driver.id
+    trip.status = "accepted"
+    await db.commit()
+    resp = await client.post(f"/admin/trips/{trip_id}/boost", json={"amount": 5},
+                             headers=_dispatch_headers())
+    assert resp.status_code == 409
+
+
+# ── The raise is paid when the trip ends ────────────────────────────────
+
+async def _completed(db, driver, *, credit, boost):
+    trip = Trip(rider_id=None, driver_id=driver.id, pickup_address="a", dropoff_address="b",
+                pickup_lat=33.5, pickup_lng=-86.8, dropoff_lat=33.55, dropoff_lng=-86.85,
+                fare=10.90, driver_fare_cents=1090 + round(boost / 0.9),
+                platform_credit_cents=credit, platform_credit_applied_cents=0,
+                funding_source="rider", status="completed", vehicle_type="standard",
+                driver_earnings=9.81, completed_at=datetime.now(timezone.utc))
+    db.add(trip)
+    await db.commit()
+    await db.refresh(trip)
+    if boost:
+        db.add(AppConfig(key=f"trip_boost:{trip.id}", value=str(boost)))
+        await db.commit()
+    return trip
+
+
+async def test_a_card_trip_with_a_raise_pays_it(db, test_driver):
+    from services.platform_earnings import credit_platform_funded_earnings
+    driver, _ = test_driver
+    before = float(driver.pending_balance or 0)
+    trip = await _completed(db, driver, credit=500, boost=500)
+    assert await credit_platform_funded_earnings(db, trip) is True
+    await db.commit()
+    trip = (await db.execute(select(Trip).where(Trip.id == trip.id))).scalar_one()
+    assert trip.driver_earnings == 14.81
+    assert trip.platform_credit_applied_cents == 500
+    drv = (await db.execute(select(User).where(User.id == driver.id))).scalar_one()
+    assert round(float(drv.pending_balance or 0) - before, 2) == 5.0
+    # Twice pays nothing more.
+    assert await credit_platform_funded_earnings(db, trip) is False
+
+
+async def test_without_a_raise_a_card_trip_still_owes_nothing(db, test_driver):
+    from services.platform_earnings import credit_platform_funded_earnings
+    driver, _ = test_driver
+    trip = await _completed(db, driver, credit=300, boost=0)
+    assert await credit_platform_funded_earnings(db, trip) is False
+
+
+async def test_a_route_change_keeps_the_raise():
+    from services import trip_route_pricing
+    src = inspect.getsource(trip_route_pricing.reprice_quoted_trip)
+    assert "_boost = await boost_cents(db, trip.id)" in src
+    assert "trip.platform_credit_cents = int(trip.platform_credit_cents or 0) + _boost" in src
+
+
+# ── The panel ───────────────────────────────────────────────────────────
+
+async def test_quote_gives_the_drivers_basis(client, db, test_rider, monkeypatch):
+    """The form shows "El conductor ve $X (N %)" from the same basis the
+    server takes the driver's % from."""
+    from tests.test_dispatch_trip_booking import _quote_payload
+    rider, _ = test_rider
+    await _payable_rider(db, rider)
+    _patch_route(monkeypatch)
+    resp = await client.post("/admin/trips/quote", json=_quote_payload(rider.id),
+                             headers=_dispatch_headers())
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["driver_fare_cents"] > 0
+    assert body["driver_estimate_cents"] == round(body["driver_fare_cents"] * 0.90)
+
+
+def _asset(name):
+    import pathlib
+    return (pathlib.Path(__file__).resolve().parents[1]
+            / "dispatch_panel" / "assets" / name).read_text(encoding="utf-8")
+
+
+async def test_panel_form_sends_price_and_share():
+    js = _asset("index-B68rRA9U.js")
+    assert "guard-pin panel_dispatch_price_share" in js
+    assert "body.custom_fare=input.customFare" in js
+    assert "body.driver_share_percent=input.driverPct" in js
+    assert "driverFareCents:cents(raw.driver_fare_cents)" in js
+    assert '"% para el conductor"' in js
+    assert "El conductor ve " in js
+
+
+async def test_panel_trip_page_raises_the_price():
+    js = _asset("trip-page-Cruise2026.js")
+    assert "guard-pin trip_boost" in js
+    assert "/admin/trips/${page.id}/boost" in js
+    assert "m.can_boost?" in js
+    assert '"Subir precio"' in js

@@ -46,6 +46,7 @@ methods,
 defaultMethod:methods.find(item=>item.is_default===true)??methods[0]??null,
 cruiseCashCents:cents(raw.cruise_cash_balance_cents)??0,
 driverEstimateCents:cents(raw.driver_estimate_cents??snap.driver_fare_cents),
+driverFareCents:cents(raw.driver_fare_cents),
 platformCreditCents:cents(raw.platform_credit_cents??snap.platform_credit_cents),
 expiresAt:typeof raw.expires_at==="string"?raw.expires_at:null,
 };
@@ -77,6 +78,9 @@ if(input.fundingMode==="rider"&&typeof input.paymentMethodId==="number")body.pay
 if(input.tipAmount>0){body.tip_amount=input.tipAmount;body.tip_funding=input.fundingMode==="platform"?"platform":input.tipFunding}
 if(input.notes.trim()!=="")body.notes=input.notes.trim();
 if(input.airportEnd){body.airport_end=input.airportEnd;if(input.airline)body.airline=input.airline}
+/*! guard-pin panel_dispatch_price_share (2026-12-12): precio propio (custom_fare) y % del conductor (driver_share_percent) al crear un viaje - re-aplicar tras rebuild */
+if(typeof input.customFare==="number")body.custom_fare=input.customFare;
+if(typeof input.driverPct==="number"&&input.driverPct!==90)body.driver_share_percent=input.driverPct;
 return body;
 }
 async function Ps(s){
@@ -97,6 +101,7 @@ const driverSeq=a.useRef(0);
 const[quote,setQuote]=a.useState(null),[quoteSig,setQuoteSig]=a.useState(""),[quoting,setQuoting]=a.useState(false),[quoteError,setQuoteError]=a.useState(null),[quoteRetry,bumpQuoteRetry]=a.useState(0);
 const quoteSeq=a.useRef(0);
 const[fundingMode,setFundingMode]=a.useState("rider"),[tipAmount,setTipAmount]=a.useState(""),[tipFunding,setTipFunding]=a.useState("rider");
+const[customFare,setCustomFare]=a.useState(""),[driverPct,setDriverPct]=a.useState("90");
 const[pmChoice,setPmChoice]=a.useState(null);
 a.useEffect(()=>{if(quote===null)return;const ids=(quote.methods||[]).filter(x=>typeof x.id==="number").map(x=>x.id);if(pmChoice===null||!ids.includes(pmChoice)){const d=quote.defaultMethod;setPmChoice(d&&typeof d.id==="number"?d.id:(ids[0]??null))}},[quote]);
 const[saving,setSaving]=a.useState(false),[showErrors,setShowErrors]=a.useState(false),[confirmOpen,setConfirmOpen]=a.useState(false),[createError,setCreateError]=a.useState(null);
@@ -165,6 +170,10 @@ setQuoteError(err instanceof Ce&&err.message!==""?err.message:"No se pudo cotiza
 return()=>{clearTimeout(timer);ctrl.abort()};
 },[currentSig,quoteRetry]);
 const tipValue=tipAmount.trim()===""?0:Number(tipAmount);
+const customValue=customFare.trim()===""?null:Number(customFare.replace(",","."));
+const pctValue=driverPct.trim()===""?90:Number(driverPct);
+const customOk=customValue===null||(Number.isFinite(customValue)&&customValue>=3&&customValue<=2000);
+const pctOk=Number.isInteger(pctValue)&&pctValue>=50&&pctValue<=100;
 const errors={
 rider:rider===null?"Selecciona un rider existente":void 0,
 pickupAddress:pickupAddress.trim()===""?"Obligatorio":U(pickupLat)===null||U(pickupLng)===null?"Elige la dirección de la lista":void 0,
@@ -172,10 +181,16 @@ dropoffAddress:dropoffAddress.trim()===""?"Obligatorio":U(dropoffLat)===null||U(
 scheduled:isScheduled&&scheduledIso===null?(scheduledAt!==""&&pickupZone===null&&(U(pickupLat)===null||U(pickupLng)===null)?"Elige primero la recogida: la hora es la de ese lugar.":"Elige la fecha y hora de la reserva."):void 0,
 target:isScheduled&&targetMode==="driver"&&targetDriver===null?"Elige el driver de la reserva.":void 0,
 tip:tipAmount.trim()!==""&&(!Number.isFinite(tipValue)||tipValue<0||tipValue>DISPATCH_TIP_MAX_USD)?`La propina debe ser entre $0 y $${DISPATCH_TIP_MAX_USD}.`:void 0,
+customFare:customOk?void 0:"El precio debe ser entre $3 y $2,000.",
+driverPct:pctOk?void 0:"Escribe un número entre 50 y 100.",
 };
 const valid=Object.values(errors).every(value=>value===void 0);
 const quoteFresh=quote!==null&&quoteSig===currentSig&&currentSig!==""&&!quoting;
-const payment=quoteFresh?dispatchRiderPayment(quote):null;
+const customCents=customValue!==null&&customOk?Math.round(customValue*100):null;
+const effQuote=quote!==null&&customCents!==null?{...quote,originalCents:customCents,promoCents:customCents,discountCents:0,isFree:false,platformCreditCents:0,driverFareCents:customCents}:quote;
+const driverBasisCents=effQuote===null?null:fundingMode==="platform"?effQuote.originalCents:(effQuote.driverFareCents??effQuote.originalCents);
+const driverSeesCents=driverBasisCents!==null&&pctOk?Math.round(driverBasisCents*pctValue/100):null;
+const payment=quoteFresh?dispatchRiderPayment(effQuote):null;
 const paymentOk=fundingMode==="platform"||(payment!==null&&payment.canCharge);
 const canSubmit=valid&&quoteFresh&&paymentOk&&!saving;
 const submit=async()=>{
@@ -192,6 +207,7 @@ airportEnd:airlinePick?airlinePick.end:null,airline:airlinePick?airlinePick.airl
 scheduledAt:isScheduled?scheduledIso:null,
 targetDriverId:isScheduled&&targetMode==="driver"&&targetDriver!==null?targetDriver.id:null,
 tipAmount:tipValue,tipFunding:fundingMode==="platform"?"platform":tipFunding,
+customFare:customValue!==null&&customOk?Math.round(customValue*100)/100:null,driverPct:pctOk?pctValue:null,
 notes,
 });
 N.success("Viaje creado");
@@ -268,17 +284,19 @@ e.jsx("span",{className:"h-3.5 w-3.5 animate-spin rounded-full border-2 border-p
 ]})
 :quote!==null&&payment!==null?e.jsxs("div",{className:"flex flex-col gap-2",children:[
 e.jsxs("div",{className:"flex flex-wrap items-center gap-x-3 gap-y-1.5",children:[
-quote.isFree&&e.jsx("span",{className:"rounded-chip border border-online/40 bg-online/10 px-2.5 py-1 text-[13px] font-extrabold text-online",children:"GRATIS"}),
-quote.discountCents>0&&e.jsx("span",{className:"text-sm text-textHint line-through",children:ie(quote.originalCents/100)}),
-e.jsx("span",{className:"text-lg font-extrabold text-primary",children:ie(quote.promoCents/100)}),
+effQuote.isFree&&e.jsx("span",{className:"rounded-chip border border-online/40 bg-online/10 px-2.5 py-1 text-[13px] font-extrabold text-online",children:"GRATIS"}),
+customCents!==null&&e.jsx("span",{className:"text-sm text-textHint line-through",children:ie(quote.promoCents/100)}),
+customCents===null&&quote.discountCents>0&&e.jsx("span",{className:"text-sm text-textHint line-through",children:ie(quote.originalCents/100)}),
+e.jsx("span",{className:"text-lg font-extrabold text-primary",children:ie(effQuote.promoCents/100)}),
+customCents!==null&&e.jsx("span",{className:"rounded-chip border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary",children:"Precio puesto a mano"}),
 quote.distanceMiles!==null&&e.jsxs("span",{className:"flex items-center gap-1 text-xs text-textSecondary",children:[e.jsx(G,{className:"h-3 w-3",strokeWidth:2}),quote.distanceMiles.toFixed(1)," mi"]}),
 quote.durationMinutes!==null&&e.jsxs("span",{className:"flex items-center gap-1 text-xs text-textSecondary",children:[e.jsx(je,{className:"h-3 w-3",strokeWidth:2}),Ge(quote.durationMinutes)]}),
 ]}),
 e.jsxs("div",{className:"flex flex-col gap-1 text-xs text-textSecondary",children:[
 e.jsxs("p",{children:["Rider paga: ",e.jsx("span",{className:"font-bold text-textPrimary",children:ie((fundingMode==="platform"?0:payment.riderChargeCents)/100)}),fundingMode!=="platform"&&payment.cruiseCashAppliedCents>0?` (Cruise Cash −${ie(payment.cruiseCashAppliedCents/100)})`:""]}),
-quote.driverEstimateCents!==null&&e.jsxs("p",{children:["Driver estimado: ",e.jsx("span",{className:"font-semibold text-textPrimary",children:ie(quote.driverEstimateCents/100)})]}),
+driverSeesCents!==null&&e.jsxs("p",{children:["El conductor ve: ",e.jsx("span",{className:"font-semibold text-textPrimary",children:ie(driverSeesCents/100)})," (",pctValue,"%)"]}),
 quote.cruiseCashCents>0&&e.jsxs("p",{children:["Cruise Cash disponible: ",ie(quote.cruiseCashCents/100)]}),
-(quote.platformCreditCents??0)>0&&e.jsxs("p",{children:["Costo plataforma: ",ie((quote.platformCreditCents??0)/100)]}),
+(effQuote.platformCreditCents??0)>0&&e.jsxs("p",{children:["Costo plataforma: ",ie((effQuote.platformCreditCents??0)/100)]}),
 e.jsx("p",{children:payment.method!==null?`Método de pago: ${payment.method.display_name}${payment.method.is_default===true?" (predeterminado)":""}`:"Sin método de pago registrado"}),
 ]}),
 quote.pricingVersion!==null&&e.jsx("p",{className:"text-[11px] text-textHint",children:`Precios v${quote.pricingVersion} — la cotización expira en unos minutos`}),
@@ -344,10 +362,18 @@ chip({value:"rider",label:"Se le cobra al pasajero"},fundingMode,setFundingMode)
 chip({value:"platform",label:"Gratis (lo paga Cruise)"},fundingMode,setFundingMode),
 ]}),
 ]}),
+e.jsxs("div",{className:"grid grid-cols-1 gap-3 sm:grid-cols-2",children:[
+e.jsx(q,{label:fundingMode==="platform"?"Lo que vale el viaje ($)":"Precio del viaje ($)",placeholder:quote!==null?(quote.originalCents/100).toFixed(2):"El de la cotización",value:customFare,onChange:ev=>setCustomFare(ev.target.value),inputMode:"decimal",error:showErrors?errors.customFare:void 0}),
+e.jsx(q,{label:"% para el conductor",placeholder:"90",value:driverPct,onChange:ev=>setDriverPct(ev.target.value),inputMode:"numeric",error:showErrors?errors.driverPct:void 0}),
+]}),
+driverSeesCents!==null&&e.jsxs("div",{className:"-mt-1 rounded-xl border border-hairline bg-surfaceHigh/60 px-3.5 py-2.5 text-[13px]",children:[
+e.jsxs("p",{className:"text-textPrimary",children:["El conductor ve ",e.jsx("b",{className:"text-primary",children:ie(driverSeesCents/100)})," (",pctValue,"% de ",ie(driverBasisCents/100),")"]}),
+e.jsx("p",{className:"mt-0.5 text-xs text-textSecondary",children:fundingMode==="platform"?"Lo paga Cruise; el pasajero no paga nada.":customValue!==null?`El pasajero paga ${ie(effQuote.promoCents/100)} (precio puesto a mano, sin promociones).`:`El pasajero paga ${ie(effQuote.promoCents/100)}, el precio de la cotización.`}),
+]}),
 fundingMode==="rider"&&quote!==null&&rider!==null&&e.jsx(a.Suspense,{fallback:null,children:e.jsx(RiderCardPickerLazy,{methods:quote.methods,value:pmChoice,onChange:setPmChoice,riderId:rider.id,person:rider,scheduled:isScheduled,chargeCents:payment!==null?payment.riderChargeCents:null,onAdded:()=>{setQuote(null);setQuoteSig("");bumpQuoteRetry(v=>v+1)}})}),
 fundingMode==="platform"&&e.jsxs("div",{className:"rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-3",children:[
 e.jsx("p",{className:"text-[13px] font-semibold text-primary",children:"Cortesía — el rider no paga nada"}),
-e.jsxs("p",{className:"mt-0.5 text-xs text-textSecondary",children:["La plataforma cubre el viaje",quote!==null&&(quote.platformCreditCents??quote.driverEstimateCents??0)>0?` (costo estimado ${ie(((quote.platformCreditCents??quote.driverEstimateCents??0))/100)})`:"","."]}),
+e.jsxs("p",{className:"mt-0.5 text-xs text-textSecondary",children:["La plataforma cubre el viaje",driverSeesCents!==null&&driverSeesCents>0?` (costo estimado ${ie(driverSeesCents/100)})`:"","."]}),
 ]}),
 fundingMode==="rider"&&quoteFresh&&payment!==null&&!payment.canCharge&&e.jsxs("div",{className:"rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-3",children:[
 e.jsx("p",{className:"text-[13px] font-semibold text-warning",children:"Este rider no tiene método de pago válido"}),
@@ -378,7 +404,8 @@ e.jsxs("span",{children:["Ruta: ",pickupAddress," → ",dropoffAddress]}),
 e.jsxs("span",{children:["Categoría: ",dispatchTierLabel(tier)]}),
 e.jsxs("span",{children:["Cuándo: ",isScheduled&&scheduledIso!==null?ee(new Date(scheduledIso)):"Ahora mismo"]}),
 isScheduled&&e.jsxs("span",{children:["Reserva para: ",targetMode==="driver"&&targetDriver!==null?`Driver: ${dispatchPersonName(targetDriver)}`:"Todos los elegibles"]}),
-quote!==null&&e.jsx("span",{children:fundingMode==="platform"?`Cortesía — la plataforma cubre el viaje (costo estimado ${ie(((quote.platformCreditCents??quote.driverEstimateCents??0))/100)}). El rider paga $0.00.`:`El rider paga ${ie(((payment!==null?payment.riderChargeCents:quote.promoCents))/100)}.`}),
+quote!==null&&e.jsx("span",{children:fundingMode==="platform"?`Cortesía — la plataforma cubre el viaje (costo estimado ${ie((driverSeesCents??0)/100)}). El rider paga $0.00.`:`El rider paga ${ie(((payment!==null?payment.riderChargeCents:effQuote.promoCents))/100)}.`}),
+driverSeesCents!==null&&e.jsx("span",{children:`El conductor ve ${ie(driverSeesCents/100)} (${pctValue}%).`}),
 tipValue>0&&e.jsxs("span",{children:[`Propina: ${ie(tipValue)} — la paga `,fundingMode==="platform"||tipFunding==="platform"?"la plataforma":"el rider","."]}),
 ]})}),
 ]});

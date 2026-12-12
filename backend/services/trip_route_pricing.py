@@ -230,6 +230,17 @@ async def reprice_quoted_trip(db, trip, *, stop=None, destination=None) -> dict 
     else:
         trip.platform_credit_cents = int(round(
             (cruise_cash + amount_off) * vehicle_tiers.driver_share_for_trip(trip)))
+    # Dispatch's raise survives a route change (services/trip_boost.py,
+    # 2026-12-12): back on the driver's basis, and on Cruise's credit unless
+    # this branch kept the old credit (courtesy), which already holds it.
+    from services.trip_boost import boost_cents
+    _boost = await boost_cents(db, trip.id)
+    if _boost > 0:
+        _rate = vehicle_tiers.driver_share_for_trip(trip)
+        trip.driver_fare_cents = int(trip.driver_fare_cents or 0) + int(round(_boost / _rate))
+        driver_fare = trip.driver_fare_cents
+        if not courtesy:
+            trip.platform_credit_cents = int(trip.platform_credit_cents or 0) + _boost
     trip.fare = fare_cents / 100.0
     trip.quoted_distance_miles = route["distance_miles"]
     trip.scheduled_surcharge = components["scheduled_surcharge_cents"] / 100.0

@@ -157,6 +157,9 @@ async def create_admin_quote(db, body: AdminTripQuoteIn) -> dict:
         "cruise_cash_balance_cents": int(balance.balance_cents) if balance else 0,
         "driver_estimate_cents": int(round(
             int(selected["driver_fare_cents"]) * vehicle_tiers.DRIVER_SHARE_RATE)),
+        # What the driver's % is taken from, so the panel can show what the
+        # driver sees when dispatch picks another % (owner 2026-12-12).
+        "driver_fare_cents": int(selected["driver_fare_cents"]),
         "platform_credit_cents": int(selected["platform_credit_cents"]),
     }
 
@@ -269,7 +272,7 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
     data = body.model_dump(exclude={
         "funding_mode", "allow_courtesy_when_unpaid",
         "tip_amount", "tip_funding", "target_driver_id", "payment_method_id",
-        "airport_end", "airline",
+        "airport_end", "airline", "custom_fare", "driver_share_percent",
     })
     data = {k: v for k, v in data.items() if v is not None}
     if is_scheduled:
@@ -285,6 +288,27 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
         quote = await create_ride_quote(db, rider.id, data)
         selection = await load_quote_selection(
             db, rider.id, quote.id, tier_requested, data)
+
+    # Dispatch's own price (owner 2026-12-12): it replaces the quote's, and
+    # no promotion rides on it. The quote's lines stay for the receipt, whose
+    # "Ajuste" line explains the difference.
+    if body.custom_fare is not None:
+        custom_cents = int(round(float(body.custom_fare) * 100))
+        selection = dict(selection)
+        selection.update({
+            "original_total_cents": custom_cents,
+            "promo_total_cents": custom_cents,
+            "driver_fare_cents": custom_cents,
+            "platform_credit_cents": 0,
+            "promotion_grant_id": None,
+            "is_free": False,
+            "funding_source": "rider",
+        })
+    # The driver's share on this trip, 50-100 % (default: the tier's 90 %).
+    share_rate = (body.driver_share_percent / 100.0
+                  if body.driver_share_percent is not None else None)
+    if share_rate is not None:
+        data["driver_share_rate"] = share_rate
 
     from services.promotion_redemptions import quote_snapshot_fields
     data.update(quote_snapshot_fields(selection))
@@ -349,7 +373,8 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
             "rider_promo_total_cents": 0,
             "driver_fare_cents": original_cents,
             "platform_credit_cents": int(round(
-                original_cents * vehicle_tiers.DRIVER_SHARE_RATE)),
+                original_cents * (share_rate if share_rate is not None
+                                  else vehicle_tiers.DRIVER_SHARE_RATE))),
             "platform_credit_applied_cents": 0,
             "cruise_cash_cents": 0,
             "funding_source": COURTESY_FUNDING_SOURCE,

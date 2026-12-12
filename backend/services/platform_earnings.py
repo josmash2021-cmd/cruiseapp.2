@@ -88,13 +88,19 @@ async def credit_platform_funded_earnings(db, trip: Trip) -> bool:
     target = int(trip.platform_credit_cents or 0)
     if target <= 0 or int(trip.platform_credit_applied_cents or 0) >= target:
         return False
+    # Dispatch's raise (services/trip_boost.py, 2026-12-12) is owed on ANY
+    # trip: when the checks below find nothing else Cruise owes, the boost
+    # alone is still paid.
+    from services.trip_boost import boost_cents
+    boost = await boost_cents(db, trip.id)
+    funded = True
     if trip.funding_source == "platform_courtesy":
         result = await db.execute(
             select(RiderPromotionRedemption).where(RiderPromotionRedemption.trip_id == trip.id)
         )
         redemption = result.scalar_one_or_none()
         if redemption is None or redemption.status == "released":
-            return False
+            funded = False
     elif trip.funding_source == "cruise_cash":
         result = await db.execute(
             select(CruiseCashTransaction).where(
@@ -104,7 +110,7 @@ async def credit_platform_funded_earnings(db, trip: Trip) -> bool:
         )
         transactions = result.scalars().all()
         if not transactions or sum(-row.amount_cents for row in transactions) != int(trip.cruise_cash_cents or 0):
-            return False
+            funded = False
     elif trip.funding_source == "dispatch_courtesy":
         # Dispatch-created courtesy (2026-10-26): no promotion redemption
         # exists — the platform owes the 90% by the operator's decision.
@@ -120,8 +126,10 @@ async def credit_platform_funded_earnings(db, trip: Trip) -> bool:
         )
         redemption = result.scalar_one_or_none()
         if redemption is None or redemption.status == "released":
-            return False
+            funded = False
     else:
+        funded = False
+    if not funded and boost <= 0:
         return False
 
     await db.flush()
@@ -132,6 +140,8 @@ async def credit_platform_funded_earnings(db, trip: Trip) -> bool:
     if locked is None or locked.status != "completed" or not locked.driver_id or locked.payout_excluded:
         return False
     target = int(locked.platform_credit_cents or 0)
+    if not funded:
+        target = min(boost, target)
     previous = int(locked.platform_credit_applied_cents or 0)
     if target <= previous:
         return False

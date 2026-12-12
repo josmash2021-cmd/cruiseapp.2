@@ -394,8 +394,41 @@ function CruisePaysDialog({page,rFirst,dFirst,onClose,onDone}){
     el("button",{type:"button",className:"tp-btn gold",disabled:busy,onClick:go},busy?"Guardando…":"Sí, que pague Cruise"))));
 }
 
+// guard-pin trip_boost (owner 2026-12-12): «Subir precio» on a trip nobody
+// has taken — Cruise adds the money to the driver's pay, the rider pays the
+// same, and drivers hear about it again (POST /admin/trips/{id}/boost,
+// services/trip_boost.py). Up to $100 a time, $200 in all.
+const BOOST_STEPS=[2,5,10];
+function BoostDialog({page,onClose,onDone}){
+ const[pick,setPick]=React.useState(5),[other,setOther]=React.useState(""),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(null);
+ React.useEffect(()=>{const k=e=>{if(e.key==="Escape"&&!busy)onClose()};window.addEventListener("keydown",k);return()=>window.removeEventListener("keydown",k)},[onClose,busy]);
+ const m=page.money,already=m.boost||0,room=Math.max(0,200-already);
+ const amount=pick==="other"?Number(String(other).replace(",",".")):pick;
+ const ok=Number.isFinite(amount)&&amount>=1&&amount<=100&&amount<=room+1e-9;
+ const now=m.driver_gets||0;
+ const go=async()=>{if(!ok)return;setBusy(true);setError(null);try{const r=await apiPost(`/admin/trips/${page.id}/boost`,{amount:Math.round(amount*100)/100},{retry:{maxAttempts:1}});onDone(`Listo: el conductor que lo tome gana ${money(r&&r.driver_gets!=null?r.driver_gets:now+amount)}. Les avisamos otra vez a los conductores.`)}catch(e){setError((e&&e.message)||"No se pudo subir. Reintenta.");setBusy(false)}};
+ const chip=v=>el("button",{type:"button",key:String(v),className:"tp-btn sm"+(pick===v?" gold":""),disabled:busy||(v!=="other"&&v>room),onClick:()=>setPick(v)},v==="other"?"Otro":`+${money(v)}`);
+ return el("div",{className:"tp-ov",onMouseDown:e=>{if(e.target===e.currentTarget&&!busy)onClose()}},
+  el("div",{className:"tp-dlg",role:"dialog","aria-modal":"true","aria-label":"Subir precio"},
+   el("div",{className:"tp-dh"},el("h2",null,"Subir precio"),el("button",{type:"button",className:"tp-x","aria-label":"Cerrar",disabled:busy,onClick:onClose},"×")),
+   el("div",{className:"tp-row"},...BOOST_STEPS.map(chip),chip("other")),
+   pick==="other"?el("input",{type:"text",inputMode:"decimal",placeholder:"Cuánto ($)",value:other,autoFocus:true,disabled:busy,onChange:e=>setOther(e.target.value),style:{marginTop:10,width:"100%",height:40,borderRadius:12,border:"1px solid rgba(255,255,255,.16)",background:"#1C1C24",color:"#fff",padding:"0 12px",font:"600 14px Inter,system-ui,sans-serif",boxSizing:"border-box"}}):null,
+   el("div",{style:{marginTop:12}},
+    Row("El conductor gana ahora",money(now)),
+    Row("Con la subida",ok?money(now+amount):"—","gold"),
+    Row("Paga el pasajero",money(m.rider_pays)+" (no cambia)")),
+   el("div",{className:"tp-note"},[
+    "La subida la paga Cruise. Todas las ofertas muestran el precio nuevo y se les avisa otra vez a los conductores cercanos.",
+    already>0?` Ya subió ${money(already)}; puede subir ${money(room)} más.`:" Hasta $100 cada vez y $200 en total.",
+    " No se puede bajar después."].join("")),
+   error?el("div",{className:"tp-note",style:{color:"#FF9A7A"}},error):null,
+   el("div",{className:"tp-row-end"},
+    el("button",{type:"button",className:"tp-btn",disabled:busy,onClick:onClose},"Cancelar"),
+    el("button",{type:"button",className:"tp-btn gold",disabled:busy||!ok,onClick:go},busy?"Guardando…":ok?`Subir ${money(amount)}`:"Subir"))));
+}
+
 function MoneyCard({page,onChanged}){
- const[ask,setAsk]=React.useState(false),[msg,setMsg]=React.useState(null);
+ const[ask,setAsk]=React.useState(false),[boostOpen,setBoostOpen]=React.useState(false),[msg,setMsg]=React.useState(null);
  const m=page.money,tier=tierName(page.vehicle_type),rider=page.rider,driver=page.driver;
  const rFirst=firstName(rider&&rider.name)||"el pasajero",dFirst=firstName(driver&&driver.name)||"el conductor";
  const cancelled=page.status==="cancelled",done=page.status==="completed";
@@ -405,6 +438,7 @@ function MoneyCard({page,onChanged}){
  if(m.cruise_cash>0)rows.push(Row("Cruise Cash",`−${money(m.cruise_cash)}`));
  rows.push(Row(`Paga ${rFirst}`,money(m.rider_pays),"tot"));
  if(driver||m.driver_gets)rows.push(Row(`Gana ${dFirst}${m.driver_rate&&!cancelled?` (${Math.round(m.driver_rate*100)}%)`:""}${!m.driver_final&&!cancelled?" · aprox.":""}`,money(m.driver_gets),"gold"));
+ if(m.boost>0)rows.push(Row("Subida (la paga Cruise)",`+${money(m.boost)}`,"gold"));
  if(m.cruise_puts>0)rows.push(Row("Pone Cruise",money(m.cruise_puts)));
  if(m.cruise_keeps>0)rows.push(Row("Queda a Cruise",money(m.cruise_keeps)));
  if(m.tip>0)rows.push(Row("Propina (toda para el conductor)",money(m.tip)));
@@ -418,8 +452,11 @@ function MoneyCard({page,onChanged}){
   `Se cobra${card?" a la "+card:""} al terminar el viaje${page.reservation?"; se retiene 1 hora antes de la recogida":""}.`;
  return el(Card,{title:"Dinero"},el("div",null,...rows),el("div",{className:"tp-note"},note),
   msg?el("div",{className:"tp-note",style:{color:"#7BE0A6"}},msg):null,
-  m.can_cruise_pay?el("div",null,el("button",{type:"button",className:"tp-btn",onClick:()=>setAsk(true)},"Que pague Cruise")):null,
-  ask?el(CruisePaysDialog,{page,rFirst,dFirst,onClose:()=>setAsk(false),onDone:t=>{setAsk(false);setMsg(t);onChanged&&onChanged()}}):null);
+  m.can_cruise_pay||m.can_boost?el("div",{className:"tp-row"},
+   m.can_boost?el("button",{type:"button",className:"tp-btn",onClick:()=>setBoostOpen(true)},"Subir precio"):null,
+   m.can_cruise_pay?el("button",{type:"button",className:"tp-btn",onClick:()=>setAsk(true)},"Que pague Cruise"):null):null,
+  ask?el(CruisePaysDialog,{page,rFirst,dFirst,onClose:()=>setAsk(false),onDone:t=>{setAsk(false);setMsg(t);onChanged&&onChanged()}}):null,
+  boostOpen?el(BoostDialog,{page,onClose:()=>setBoostOpen(false),onDone:t=>{setBoostOpen(false);setMsg(t);onChanged&&onChanged()}}):null);
 }
 
 // The airport end (2026-11-16): the airport's name, the airline with its

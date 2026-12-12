@@ -486,6 +486,12 @@ class AdminCreateTripIn(BaseModel):
     # reads "FLL · Terminal 1 — United Airlines" like an app airport booking.
     airport_end: Optional[Literal["pickup", "dropoff"]] = None
     airline: Optional[str] = Field(default=None, max_length=80)
+    # Dispatch sets the price and the driver's share (owner 2026-12-12).
+    # custom_fare replaces the quote's price — no promotion applies to it;
+    # what the rider pays (or, "Paga Cruise", what the trip is worth).
+    # driver_share_percent replaces the 90 % on this trip only, 50-100.
+    custom_fare: Optional[float] = Field(default=None, ge=3, le=2000)
+    driver_share_percent: Optional[int] = Field(default=None, ge=50, le=100)
 
 
 class AdminNotificationIn(BaseModel):

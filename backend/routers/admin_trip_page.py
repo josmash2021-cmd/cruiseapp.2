@@ -18,16 +18,18 @@ a rider's GPS is never shown).
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import DispatchOffer, RiderPaymentMethod, Trip, User, Vehicle, get_db
-from services import vehicle_tiers
-from utils.helpers import _resolve_rider_display, is_real_reservation
+from services import trip_boost, vehicle_tiers
+from utils.helpers import _resolve_rider_display, _safe_create_task, is_real_reservation
 from utils.security import _require_dispatch_auth
 from routers.admin_airports import airport_block as _airport_block
 from services.airports import airport_near as _airport_near
@@ -264,8 +266,71 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
         "rider": rider,
         "driver": driver,
         "card": card,
-        "money": _money_block(trip),
+        "money": {
+            **_money_block(trip),
+            # Dispatch's Cruise-paid raise (2026-12-12) and whether it may
+            # still be raised: nobody has taken the trip yet.
+            "boost": (await trip_boost.boost_cents(db, trip.id)) / 100.0,
+            "can_boost": trip_boost.can_boost(trip),
+        },
     }
+
+
+class TripBoostIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    # Dollars, what Cruise adds to the driver's pay on this trip.
+    amount: float = Field(..., gt=0, le=trip_boost.MAX_STEP_CENTS / 100)
+
+
+@router.post("/admin/trips/{trip_id}/boost", dependencies=[Depends(_require_dispatch_auth)])
+async def admin_trip_boost(trip_id: int, body: TripBoostIn,
+                           db: AsyncSession = Depends(get_db)):
+    """«Subir el precio» of a trip nobody takes (owner 2026-12-12): the
+    driver's pay goes up by `amount`, Cruise pays it, the rider pays the
+    same. Every offer shows the new amount and drivers hear about it again."""
+    trip = (await db.execute(
+        select(Trip).where(Trip.id == trip_id).with_for_update()
+        .execution_options(populate_existing=True)
+    )).scalar_one_or_none()
+    if trip is None:
+        raise HTTPException(404, "Trip not found")
+    if not trip_boost.can_boost(trip):
+        raise HTTPException(
+            409, "Solo se puede subir el precio mientras ningún conductor "
+                 "ha tomado el viaje.")
+    cents = int(round(float(body.amount) * 100))
+    if cents < 100:
+        raise HTTPException(400, "Sube al menos $1.")
+    current = await trip_boost.boost_cents(db, trip.id)
+    if current + cents > trip_boost.MAX_TOTAL_CENTS:
+        raise HTTPException(
+            409, f"Un viaje puede subir hasta ${trip_boost.MAX_TOTAL_CENTS // 100} "
+                 f"en total; ya subió ${current / 100:.2f}.")
+    rate = vehicle_tiers.driver_share_for_trip(trip)
+    total = await trip_boost.add_boost(db, trip, cents, rate)
+    is_reservation = (trip.status or "").lower() == "scheduled"
+    await db.commit()
+    await db.refresh(trip)
+    from services.platform_earnings import driver_fare_basis
+    driver_now = round(driver_fare_basis(trip) * rate, 2)
+    logging.info("[TripBoost] trip=%s +$%.2f (total $%.2f) driver now $%.2f",
+                 trip.id, cents / 100, total / 100, driver_now)
+
+    # Drivers hear about it again, with the new amount.
+    async def _renotify(_trip_id: int = trip.id, _reservation: bool = is_reservation):
+        try:
+            if _reservation:
+                from services.scheduled_broadcast import notify_new_scheduled_ride
+                await notify_new_scheduled_ride(_trip_id)
+            else:
+                from guardian_agent import guardian_agent
+                from models.database import SessionLocal
+                await guardian_agent.unmatched_retry_agent.dispatch_pending_now(
+                    session_maker=SessionLocal)
+        except Exception as exc:
+            logging.warning("[TripBoost] re-notify failed for trip %s: %s", _trip_id, exc)
+    _safe_create_task(_renotify(), name=f"trip_boost_{trip.id}")
+    return {"ok": True, "boost": total / 100.0, "driver_gets": driver_now}
 
 
 @router.post("/admin/trips/{trip_id}/cruise-pays", dependencies=[Depends(_require_dispatch_auth)])

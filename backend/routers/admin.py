@@ -59,6 +59,47 @@ router = APIRouter()
 _ACCOUNT_TERMINAL_STATUSES = {"blocked", "deleted", "deactivated", "pending_deletion", "inactive", "suspended"}
 
 
+async def _admin_phone_or_raise(db: AsyncSession, user: User, raw) -> str:
+    """A phone typed in the panel, stored the way login looks it up.
+
+    Owner 2026-12-12 (Frances, #593): the panel wrote whatever was typed —
+    "+3854612042", no country code — and phone login searches only the
+    +1XXXXXXXXXX shapes (_phone_lookup_variants), so the number never found
+    her account: the code went to another rider (#630) that already had it.
+    Now: 10 US digits or 400, stored as +1XXXXXXXXXX, and a number another
+    live account of the same role already uses is a 409 that names it —
+    two accounts on one number means login picks one of them at random.
+    """
+    from routers.auth import _normalize_phone_e164, _phone_lookup_variants
+    text = str(raw or "").strip()
+    variants = _phone_lookup_variants(text)
+    if not variants:
+        # An old value sent back untouched (the panel resends every field)
+        # never blocks editing the name.
+        if text == (user.phone or "").strip():
+            return user.phone
+        raise HTTPException(
+            400, "Teléfono inválido: escribe los 10 dígitos de EE. UU., "
+                 "por ejemplo 385 461 2042.")
+    phone = _normalize_phone_e164(text)
+    clash = (await db.execute(
+        select(User).where(
+            User.id != user.id,
+            User.role == user.role,
+            User.phone.in_(variants),
+            ~User.status.in_(["deleted", "pending_deletion"]),
+        ).order_by(User.id)
+    )).scalars().first()
+    if clash is not None:
+        name = f"{clash.first_name or ''} {clash.last_name or ''}".strip()
+        who = f"la cuenta #{clash.id}" + (f" ({name})" if name else " (sin nombre)")
+        raise HTTPException(
+            409, f"Ese número ya lo tiene {who}. Cámbialo o borra esa "
+                 f"cuenta primero; si no, al entrar con ese número la app "
+                 f"no sabe cuál abrir.")
+    return phone
+
+
 async def _tell_app_profile_changed(user_id: int, fields) -> None:
     """The panel changed this person's profile: their app re-reads /auth/me
     now (owner 2026-12-12, "si cambio una info del perfil desde el dispatcher
@@ -1577,6 +1618,8 @@ async def admin_update_user(user_id: int, request: Request, db: AsyncSession = D
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(404, "User not found")
+    if "phone" in body:
+        body["phone"] = await _admin_phone_or_raise(db, user, body["phone"])
     # Allowed editable fields
     for key in ("first_name", "last_name", "email", "phone", "status"):
         if key in body:

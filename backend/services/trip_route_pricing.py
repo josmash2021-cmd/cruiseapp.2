@@ -17,6 +17,8 @@ from models.database import (
 from services import vehicle_tiers
 from services.payment_security import payment_status_for_intent, stripe_call, stripe_value, validate_trip_hold
 from services.rider_pricing import (
+    MAX_ROUTE_MILES,
+    MAX_ROUTE_MINUTES,
     _original_fare_components,
     _surge_multiplier,
     canonical_tier,
@@ -95,7 +97,8 @@ async def reprice_quoted_trip(db, trip, *, stop=None, destination=None) -> dict 
         "meet_inside": bool(trip.meet_inside),
     }
     route = await route_metrics(request)
-    if not 0 < route["distance_miles"] <= 500 or not 0 < route["duration_minutes"] <= 720:
+    if (not 0 < route["distance_miles"] <= MAX_ROUTE_MILES
+            or not 0 < route["duration_minutes"] <= MAX_ROUTE_MINUTES):
         raise HTTPException(400, "The updated route is not reliable")
     config = await get_pricing_config(db)
     surge = await _surge_multiplier(db, trip.pickup_lat, trip.pickup_lng)

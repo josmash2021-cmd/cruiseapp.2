@@ -29,6 +29,13 @@ PRICING_CONFIG_KEY = "rider_pricing_config"
 PROMO_TIERS = ("standard", "compact", "electric_pro", "premium")
 QUOTE_TIERS = (*PROMO_TIERS, "vip")
 QUOTE_TTL_MINUTES = 10
+# The longest trip a rider can book (owner 2026-12-12, "el límite para pedir
+# viaje quiero que sea más de 1500 millas"; it was 500): any road trip across
+# the lower 48 — Key West to Seattle is ~3,500 mi.
+MAX_ROUTE_MILES = 3500
+# A road answer slower than this is not trusted (it was 12 h, which a 500 mi
+# cap never reached): 3,500 mi at highway pace is ~55 h.
+MAX_ROUTE_MINUTES = 4000
 
 _DEFAULT_RATES = {
     "standard": {"base": 2.00, "per_mile": 1.00, "per_minute": 0.20, "booking_fee": 2.50, "min_fare": 8.00},
@@ -505,9 +512,9 @@ def public_quote(quote: RideQuote) -> dict:
 async def create_ride_quote(db, rider_id: int, data: dict) -> RideQuote:
     request = normalize_quote_request(data)
     route = await route_metrics(request)
-    if not math.isfinite(route["distance_miles"]) or not 0 < route["distance_miles"] <= 500:
-        raise HTTPException(400, "A valid route under 500 miles is required")
-    if not 0 < route["duration_minutes"] <= 720:
+    if not math.isfinite(route["distance_miles"]) or not 0 < route["distance_miles"] <= MAX_ROUTE_MILES:
+        raise HTTPException(400, f"A valid route under {MAX_ROUTE_MILES} miles is required")
+    if not 0 < route["duration_minutes"] <= MAX_ROUTE_MINUTES:
         raise HTTPException(400, "Route duration is not reliable")
     config = await get_pricing_config(db)
     surge = await _surge_multiplier(db, request["pickup_lat"], request["pickup_lng"])

@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.database import RideQuote, Trip
 from services import web_pricing
 from services.rider_pricing import (
+    MAX_ROUTE_MINUTES,
     _default_config,
     _market_multiplier,
     _surge_extra_cents,
@@ -83,7 +84,7 @@ _ALWAYS_SHOWN = ("base_fare", "distance", "time", "booking_fee")
 # Canonical tier -> web rate-card key (services/web_pricing.TIERS).
 _WEB_TIERS = {"standard": "STANDARD", "compact": "COMPACT", "premium": "PREMIUM", "vip": "BLACK"}
 
-_MAX_ROUTE_MINUTES = 720  # same reliability cap create_ride_quote enforces
+_MAX_ROUTE_MINUTES = MAX_ROUTE_MINUTES  # same reliability cap create_ride_quote enforces
 
 
 def to_cents(value: Any) -> int:

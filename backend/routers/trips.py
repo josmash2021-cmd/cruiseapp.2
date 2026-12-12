@@ -2219,7 +2219,8 @@ async def _stop_leg_fee(db: AsyncSession, trip: Trip, stop: dict) -> float:
             "is_scheduled": False, "is_airport": False, "meet_inside": False,
         }
         route = await route_metrics(request)
-        if not 0 < route["distance_miles"] <= 500:
+        from services.rider_pricing import MAX_ROUTE_MILES
+        if not 0 < route["distance_miles"] <= MAX_ROUTE_MILES:
             raise ValueError("unreliable leg")
         config = await get_pricing_config(db)
         surge = await _surge_multiplier(db, trip.pickup_lat, trip.pickup_lng)

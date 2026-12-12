@@ -1487,8 +1487,13 @@ class UnmatchedTripRetryAgent:
                 rider_photo = rider.photo_url or "" if rider else ""
 
                 from services import vehicle_tiers
+                from services.platform_earnings import driver_fare_basis
+                # The driver's share of what the TRIP pays, like every other
+                # offer (dispatch._send_offer_to_driver). trip.fare is what the
+                # RIDER pays: a "Paga Cruise" trip has fare 0 and went out as a
+                # $0 offer; Cruise Cash or a promo shrank it too (2026-12-12).
                 estimated_driver_fare = round(
-                    float(trip.fare or 0.0)
+                    driver_fare_basis(trip)
                     * vehicle_tiers.driver_share_for_trip(trip), 2,
                 )
 

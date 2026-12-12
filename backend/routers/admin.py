@@ -3535,9 +3535,11 @@ def _admin_trip_driver_earnings(trip: Trip) -> float:
     if trip.driver_earnings is not None:
         return float(trip.driver_earnings)
     from services import vehicle_tiers
+    from services.platform_earnings import driver_fare_basis
     tip = float(trip.tip_amount or 0.0)
+    # The trip's basis, not the rider's fare (a "Paga Cruise" trip has fare 0).
     base = round(
-        float(trip.fare or 0.0)
+        driver_fare_basis(trip)
         * vehicle_tiers.driver_share_for_trip(trip), 2,
     )
     return round(base + tip, 2)

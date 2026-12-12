@@ -56,6 +56,7 @@ import 'ride_options_sheet.dart';
 import 'rider_tracking_screen.dart';
 import 'airport_terminal_sheet.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/tier_strings.dart';
 import '../widgets/car_image_3d.dart';
 import '../widgets/electric_bolt_badge.dart';
 import '../widgets/neu_style.dart';

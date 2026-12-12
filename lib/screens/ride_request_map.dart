@@ -783,7 +783,11 @@ extension _RideRequestMap on _RideRequestScreenState {
           ],
           mapbox.CameraOptions(
               pitch: _kCinematicPitch, bearing: _randomBearing),
-          mapbox.MbxEdgeInsets(top: 80, left: 50, bottom: cardInset, right: 50),
+          mapbox.MbxEdgeInsets(
+              top: _routeFitTop(_tierSheet),
+              left: 50,
+              bottom: cardInset,
+              right: 50),
           null,
           null,
         );
@@ -1196,7 +1200,10 @@ extension _RideRequestMap on _RideRequestScreenState {
         // top inset — undoes the cinematic's 55°/15° when the search
         // begins.
         _fitWebRoute(List<LatLng>.from(r.points),
-            durationMs: 1200, pitch: 0, bearing: 0, paddingTop: 90);
+            durationMs: 1200,
+            pitch: 0,
+            bearing: 0,
+            paddingTop: _routeFitTop(_TierSheet.half));
       }
       return;
     }
@@ -1248,7 +1255,11 @@ extension _RideRequestMap on _RideRequestScreenState {
         mapbox.Point(coordinates: mapbox.Position(maxLng, maxLat)),
       ],
       mapbox.CameraOptions(pitch: 0.0, bearing: 0.0),
-      mapbox.MbxEdgeInsets(top: 90, left: 50, bottom: bottomInset, right: 50),
+      mapbox.MbxEdgeInsets(
+          top: _routeFitTop(_TierSheet.half),
+          left: 50,
+          bottom: bottomInset,
+          right: 50),
       null,
       null,
     )
@@ -1923,10 +1934,20 @@ extension _RideRequestMap on _RideRequestScreenState {
         top: _routeFitTop(_tierSheet));
   }
 
-  /// Top padding of a route fit at each sheet height. All the way up the
-  /// route sits in a short band, and a pin's label (51 px above its tip)
-  /// slid under the back button at 70 — 100 keeps it below.
-  double _routeFitTop(_TierSheet size) => size == _TierSheet.full ? 100 : 70;
+  /// Top padding of a route fit at each sheet height. A fit frames only
+  /// the route's LINE, but the top pin stands 37 pt above its tip and its
+  /// label is centred on the pin head: with 60–100 the pin's head sat
+  /// under the phone's clock and its label, held below the status bar,
+  /// slid off the pin (real render, 2026-12-11). Half and down: status
+  /// bar + the labels' 12 of air + the pin head + half a label. All the
+  /// way up there is no room for labels (they hide,
+  /// [_labelsHiddenBySheet]) — only the pin head has to clear the clock.
+  double _routeFitTop(_TierSheet size) {
+    final statusBar = MediaQuery.maybeOf(context)?.padding.top ?? 0.0;
+    return size == _TierSheet.full
+        ? statusBar + 37 + 8
+        : statusBar + 12 + 37 + AnimatedMapLabel.height / 2;
+  }
 
   /// The route always keeps a band of map to sit in. With the sheet all
   /// the way up (owner 2026-11-09: "cuando esté abierto se debe ver
@@ -2094,7 +2115,7 @@ extension _RideRequestMap on _RideRequestScreenState {
     }
     _fitRoute(List<LatLng>.from(s.route!.points),
         preserveCamera: true,
-        topInset: _tierSheet == _TierSheet.full ? _routeFitTop(_tierSheet) : null);
+        topInset: _routeFitTop(_tierSheet));
   }
 
   /// Web: fit the whole route above the sheet. No-op without the browser
@@ -2185,7 +2206,10 @@ extension _RideRequestMap on _RideRequestScreenState {
       web.updateMarkerPosition('dropoff', s.dropoff!.lng, s.dropoff!.lat);
       // A rider who took the camera keeps it — same rule as every native
       // auto-frame.
-      if (!_userTookCamera) _fitWebRoute(pts, durationMs: 500);
+      if (!_userTookCamera) {
+        _fitWebRoute(pts,
+            durationMs: 500, paddingTop: _routeFitTop(_tierSheet));
+      }
       return;
     }
     _webRouteSig = sig;
@@ -2244,7 +2268,7 @@ extension _RideRequestMap on _RideRequestScreenState {
         durationMs: 2200,
         pitch: _kCinematicPitch,
         bearing: _kCinematicBearing,
-        paddingTop: 80);
+        paddingTop: _routeFitTop(_tierSheet));
     // Route draws starting ~25% into the flight, same beat as native.
     await Future.delayed(const Duration(milliseconds: 550));
     if (!mounted) return;
@@ -2339,7 +2363,10 @@ extension _RideRequestMap on _RideRequestScreenState {
         bearing: preserveCamera ? _randomBearing : null,
       ),
       mapbox.MbxEdgeInsets(
-          top: topInset ?? 60, left: 40, bottom: bottomPad, right: 40),
+          top: topInset ?? _routeFitTop(_tierSheet),
+          left: 40,
+          bottom: bottomPad,
+          right: 40),
       null, null,
     ).then((cam) {
       // Longer cinematic fit so the reveal of pickup → dropoff feels
@@ -2366,7 +2393,11 @@ extension _RideRequestMap on _RideRequestScreenState {
       [mapbox.Point(coordinates: mapbox.Position(minLng, minLat)),
        mapbox.Point(coordinates: mapbox.Position(maxLng, maxLat))],
       mapbox.CameraOptions(pitch: _kCinematicPitch, bearing: _randomBearing),
-      mapbox.MbxEdgeInsets(top: 80, left: 50, bottom: bottomInset, right: 50),
+      mapbox.MbxEdgeInsets(
+          top: _routeFitTop(_tierSheet),
+          left: 50,
+          bottom: bottomInset,
+          right: 50),
       null, null,
     ).then((cam) {
       _safeFlyTo(cam, mapbox.MapAnimationOptions(duration: 1200));
@@ -2540,7 +2571,8 @@ extension _RideRequestMap on _RideRequestScreenState {
         _fitWebRoute(pts,
             durationMs: 1100,
             pitch: _kCinematicPitch,
-            bearing: _kCinematicBearing);
+            bearing: _kCinematicBearing,
+            paddingTop: _routeFitTop(_tierSheet));
         return;
       }
       final bounds = LatLngBounds(
@@ -2561,7 +2593,13 @@ extension _RideRequestMap on _RideRequestScreenState {
       final bottomPad = _cameraBottomInset(botSafe);
       final cam = await _mapCtrl?.cameraForCoordinatesPadding(
         coords, mapbox.CameraOptions(),
-        mapbox.MbxEdgeInsets(top: 80, left: 60, bottom: bottomPad, right: 60), null, null,
+        mapbox.MbxEdgeInsets(
+            top: _routeFitTop(_tierSheet),
+            left: 60,
+            bottom: bottomPad,
+            right: 60),
+        null,
+        null,
       );
       // Slower fit so the fly feels fluid instead of snappy.
       if (cam != null) {

@@ -576,6 +576,15 @@ extension _RideRequestWidgets on _RideRequestScreenState {
       );
   }
 
+  /// All the way up the choose-a-ride sheet leaves a thin band of map: the
+  /// route and its pins still show there (owner 2026-11-09), the floating
+  /// labels fade out — up there they sat on the back and recenter buttons
+  /// (real render, 2026-12-11). They come back with the sheet.
+  bool get _labelsHiddenBySheet =>
+      _tierSheet == _TierSheet.full &&
+      (_ctrl.state.phase == RiderPhase.selectingRide ||
+          _ctrl.state.phase == RiderPhase.previewRoute);
+
   List<Widget> _buildFloatingLabels() {
     final s = _ctrl.state;
     final widgets = <Widget>[];
@@ -675,7 +684,7 @@ extension _RideRequestWidgets on _RideRequestScreenState {
                         null
                 ? loc.entrancePin.toUpperCase()
                 : '',
-            visible: _pickupLabelRevealed,
+            visible: _pickupLabelRevealed && !_labelsHiddenBySheet,
             alignEnd: flipLeft,
           ),
         ),
@@ -705,7 +714,7 @@ extension _RideRequestWidgets on _RideRequestScreenState {
             address: s.dropoffLabel,
             pickupText: pickupText,
             dropoffText: dropoffText,
-            visible: _dropoffLabelRevealed,
+            visible: _dropoffLabelRevealed && !_labelsHiddenBySheet,
             alignEnd: !flipRight,
             etaMinutes: etaMinutes,
           ),
@@ -1263,24 +1272,11 @@ extension _RideRequestWidgets on _RideRequestScreenState {
     return '$h12:$mm $ampm';
   }
 
-  /// The tier's own description when it carries one (the real options
-  /// from the controller do); short bilingual fallbacks otherwise.
-  String _tierDescription(RideOption opt) {
-    if (opt.description.trim().isNotEmpty) return opt.description;
-    final s = S.of(context);
-    switch (opt.id) {
-      case 'suburban':
-        return s.tierDescBlack;
-      case 'suv_xl':
-        return s.tierDescPremium;
-      case 'electric_pro':
-        return s.tierDescElectricPro;
-      case 'camry':
-        return s.tierDescCompact;
-      default:
-        return s.tierDescStandard;
-    }
-  }
+  /// The picked tier's line, in the rider's language. Never
+  /// `opt.description`: the quote model writes it in English only and a
+  /// Spanish rider read "Clean • Safe • Efficient" (2026-12-11).
+  String _tierDescription(RideOption opt) =>
+      S.of(context).tierTagline(opt.id);
 
   /// Action panel (2026-08-25, user spec — Lyft foto 4): its OWN floating
   /// card sitting on the sheet — raised surface, rounded corners, visible
@@ -1917,7 +1913,7 @@ extension _RideRequestWidgets on _RideRequestScreenState {
               children: [
                 // Description
                 Text(
-                  opt.description,
+                  _tierDescription(opt),
                   style: const TextStyle(
                     fontSize: 10,
                     color: Color(0xFFE8C547),

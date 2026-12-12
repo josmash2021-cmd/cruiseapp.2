@@ -85,10 +85,22 @@ void main() {
     expect(
         map.contains('return _withRouteBand(_sheetHeightPx + _sheetScreenGap'),
         isTrue);
-    // Up there the labels would slide under the back button at 70.
+    // The fit frames the route's line only: the top pin (37 above its tip)
+    // and its label need room under the clock (2026-12-11: at 60–100 the
+    // pin's head sat under the status bar). All the way up the labels hide.
+    expect(map.contains('statusBar + 12 + 37 + AnimatedMapLabel.height / 2'),
+        isTrue);
+    expect(map.contains('? statusBar + 37 + 8'), isTrue);
+    expect(map.contains('top: topInset ?? 60'), isFalse,
+        reason: 'no fit of the route may ignore the pin room');
+    expect(RegExp(r'MbxEdgeInsets\(top: (60|80|90),').hasMatch(map), isFalse);
+    final widgets = _read('lib/screens/ride_request_widgets.dart');
     expect(
-        map.contains(
-            '_routeFitTop(_TierSheet size) => size == _TierSheet.full ? 100 : 70'),
+        widgets.contains('visible: _pickupLabelRevealed && !_labelsHiddenBySheet'),
+        isTrue);
+    expect(
+        widgets
+            .contains('visible: _dropoffLabelRevealed && !_labelsHiddenBySheet'),
         isTrue);
     expect(map.contains('paddingTop: top,'), isTrue);
     // The route is framed above the REAL sheet: the reporter measures the

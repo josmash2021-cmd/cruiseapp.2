@@ -2767,7 +2767,9 @@ extension _RideRequestController on _RideRequestScreenState {
     if (kIsWeb) {
       // Browser twin of the fit below — same top inset, same tilt.
       _fitWebRoute(List<LatLng>.from(fitPts),
-          durationMs: 1000, pitch: 20, paddingTop: 90);
+          durationMs: 1000,
+          pitch: 20,
+          paddingTop: _routeFitTop(_TierSheet.half));
       return;
     }
     final mc = _mapCtrl;
@@ -2792,7 +2794,11 @@ extension _RideRequestController on _RideRequestScreenState {
         mapbox.Point(coordinates: mapbox.Position(maxLng, maxLat)),
       ],
       mapbox.CameraOptions(pitch: 20.0),
-      mapbox.MbxEdgeInsets(top: 90, left: 50, bottom: bottomInset, right: 50),
+      mapbox.MbxEdgeInsets(
+          top: _routeFitTop(_TierSheet.half),
+          left: 50,
+          bottom: bottomInset,
+          right: 50),
       null,
       null,
     ).then((cam) {

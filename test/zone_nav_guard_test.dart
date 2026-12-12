@@ -141,7 +141,7 @@ void main() {
     });
 
     test('the turn box and the guide name the zone on arrival', () {
-      final bar = bodyOf(nav, 'Widget _buildManeuverBar(S s', maxLen: 1700);
+      final bar = bodyOf(nav, 'Widget _buildManeuverBar(S s', maxLen: 2800);
       expect(bar, contains('? s.heatZoneArrived'));
       final guide = bodyOf(nav, 'Widget _buildGuide(S s, double t) {',
           maxLen: 1400);

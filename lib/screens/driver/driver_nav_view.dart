@@ -4433,12 +4433,27 @@ class DriverNavViewState extends State<DriverNavView>
     // bare street name, which on a freeway says nothing about the exit the
     // driver has to take (user report: "en el freeway no indica las
     // salidas").
-    final useInstruction = !_endRouteVisible && _instructionLabel.isNotEmpty;
+    // The next maneuver is the arrival (owner 2026-12-12, real render of
+    // the trip: right after the pickup the box read Mapbox's "Ha llegado a
+    // su destino · 0.3 mi" — past tense, with the whole ride ahead). Until
+    // the driver is there it says where he is going, like the guide list
+    // below it: "Dejar a María" / "Recoger a María", the distance under it.
+    final arriveNext = !_endRouteVisible && _maneuverType == 'arrive';
+    final first = widget.riderName.trim().split(' ').first;
+    final arriveTitle = _zone
+        ? widget.dropoffAddress
+        : (widget.toPickup
+            ? s.navPickUpName(first)
+            : (_stopLeg ? s.navStopOf(first) : s.navDropOffName(first)));
+    final useInstruction =
+        !_endRouteVisible && !arriveNext && _instructionLabel.isNotEmpty;
     final title = _endRouteVisible
         ? destName
-        : (useInstruction
-            ? _instructionLabel
-            : (_streetLabel.isEmpty ? s.navFollowRoute : _streetLabel));
+        : (arriveNext
+            ? arriveTitle
+            : (useInstruction
+                ? _instructionLabel
+                : (_streetLabel.isEmpty ? s.navFollowRoute : _streetLabel)));
     final subtitle = _endRouteVisible
         ? (widget.toPickup
             ? s.navArrivedPickup

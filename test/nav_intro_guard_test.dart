@@ -117,7 +117,7 @@ void main() {
         .readAsStringSync()
         .replaceAll('\r\n', '\n');
     expect(accept, contains('unawaited(NavIntroScreen.precacheHero(context));'));
-    expect(accept, contains('unawaited(Navigator.of(context).push(NavIntroScreen.route()));'),
+    expect(accept, contains('if (introNav != null) unawaited(introNav.push(NavIntroScreen.route()));'),
         reason: 'pushed without waiting; the route is not opaque so the nav '
             'map is created under the intro');
     expect(accept, isNot(contains('await Navigator.of(context).push(\n      slideFromRightRoute(const NavIntroScreen()')),

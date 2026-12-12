@@ -500,7 +500,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
   void _enforceDriverRole() {
     UserSession.getMode().then((mode) {
       if (mode != 'driver' && mounted) {
-        Navigator.of(context).pushAndRemoveUntil(
+        Navigator.maybeOf(context)?.pushAndRemoveUntil(
           fadeThroughRoute(const WelcomeScreen()),
           (_) => false,
         );
@@ -1128,7 +1128,8 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     // landed on a dark fade while the map loaded. Now it runs while the
     // driver reads the page, and the intro fades off a ready map
     // (NavIntroScreen.route() is not opaque so this screen stays laid out).
-    unawaited(Navigator.of(context).push(NavIntroScreen.route()));
+    final introNav = Navigator.maybeOf(context);
+    if (introNav != null) unawaited(introNav.push(NavIntroScreen.route()));
     // Let the intro finish sliding in before the map work starts under it.
     await Future<void>.delayed(const Duration(milliseconds: 400));
     if (!mounted) {
@@ -2408,7 +2409,9 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     _finishNavTimer?.cancel();
     _finishNavTimer = Timer(const Duration(milliseconds: 1500), () {
       if (!mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(
+      // maybeOf (rule 26): in a timer the screen may already be leaving —
+      // Navigator.of's `!` is a release-only crash right at the trip's end.
+      Navigator.maybeOf(context)?.pushAndRemoveUntil(
         PageRouteBuilder(
           pageBuilder: (_, anim, __) => DriverRateRiderScreen(
             tripId: widget.tripId,
@@ -2529,7 +2532,9 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     _finishNavTimer?.cancel();
     _finishNavTimer = Timer(const Duration(milliseconds: 1500), () {
       if (!mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(
+      // maybeOf (rule 26): in a timer the screen may already be leaving —
+      // Navigator.of's `!` is a release-only crash right at the trip's end.
+      Navigator.maybeOf(context)?.pushAndRemoveUntil(
         PageRouteBuilder(
           pageBuilder: (_, anim, __) => DriverRateRiderScreen(
             tripId: widget.tripId,
@@ -3452,7 +3457,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     // feel dead for as long as the network took.
     if (!mounted) return;
     unawaited(ApiService.getCurrentUserId());
-    Navigator.of(context).push(
+    Navigator.maybeOf(context)?.push(
       chatOpenRoute(ChatScreen(
         recipientName: widget.riderName,
         recipientPhotoUrl: widget.riderPhotoUrl,
@@ -3749,14 +3754,14 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
         // and left them a tap further from everything the menu holds.
         _SheetItem(Icons.grid_view_rounded, s.menu, s.driverMenuSubtitle, () {
           Navigator.pop(context);
-          Navigator.of(context).push(
+          Navigator.maybeOf(context)?.push(
             slideFromRightRoute(const DriverMenuScreen()),
           );
         }),
         _SheetItem(Icons.account_balance_wallet_rounded, s.earningsTitle,
             s.earningsMenuSubtitle, () {
           Navigator.pop(context);
-          Navigator.of(context).push(
+          Navigator.maybeOf(context)?.push(
             slideFromRightRoute(const DriverEarningsScreen()),
           );
         }),
@@ -4163,7 +4168,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
         // A chained ride booked before this cancel is already locked on the
         // backend — hand it to the fresh online screen instead of losing it.
         DriverOnlineScreen.chainedHandoffOffer = ChainedRideStore.take();
-        Navigator.of(context).pushAndRemoveUntil(
+        Navigator.maybeOf(context)?.pushAndRemoveUntil(
           PageRouteBuilder(
             // resuming: the driver never went offline — no "Go" chime replay.
             pageBuilder: (_, __, ___) => const DriverOnlineScreen(resuming: true),
@@ -5302,7 +5307,9 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
   /// [reassigned]: dispatch took the trip away (reassign endpoint) rather
   /// than cancelling it — the online screen shows "Viaje reasignado".
   void _exitAfterRemoteCancel({bool reassigned = false}) {
-    final nav = Navigator.of(context);
+    // maybeOf (rule 26): this runs from the poll / a socket event.
+    final nav = Navigator.maybeOf(context);
+    if (nav == null) return;
     if (nav.canPop()) {
       // The online screen underneath consumes this when it resets to
       // searching (_handoffChainedOffer) — a chained ride booked before the
@@ -5610,11 +5617,13 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     // the driver pressed back — NOT that the trip was cancelled.  The trip
     // stays active in Firestore/backend and the driver home screen will
     // show a Resume button.
-    if (Navigator.of(context).canPop()) {
-      Navigator.of(context).pop('back_to_home');
+    final nav = Navigator.maybeOf(context);
+    if (nav == null) return;
+    if (nav.canPop()) {
+      nav.pop('back_to_home');
     } else {
       // Fallback: if we're the root (shouldn't happen), push a fresh home
-      Navigator.of(context).pushAndRemoveUntil(
+      nav.pushAndRemoveUntil(
         fadeThroughRoute(const DriverOnlineScreen(resuming: true)),
         (route) => false,
       );
@@ -7176,7 +7185,7 @@ class _ProposeSearchSheetState extends State<_ProposeSearchSheet> {
       }
       if (!mounted) return;
       if (det != null) {
-        Navigator.of(context).pop(det);
+        Navigator.maybeOf(context)?.pop(det);
         return;
       }
     } catch (e) {

@@ -421,7 +421,7 @@ void main() {
 
     test('arrived: bar shows the CLIENT ADDRESS, arrow aims at the pin '
         '(user spec 2026-09-19)', () {
-      final bar = bodyOf(nav, 'Widget _buildManeuverBar(S s, {double tuck = 0, Widget? list}) {', maxLen: 1700);
+      final bar = bodyOf(nav, 'Widget _buildManeuverBar(S s, {double tuck = 0, Widget? list}) {', maxLen: 2800);
       expect(
           bar.contains('final title = _endRouteVisible\n'
               '        ? destName'),

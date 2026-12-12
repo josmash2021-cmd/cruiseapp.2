@@ -14,6 +14,7 @@ import '../../services/notification_service.dart';
 import '../../services/scheduled_board_watcher.dart';
 import '../../utils/friendly_load_error.dart';
 import '../../utils/name_helper.dart' as nh;
+import '../../utils/reservation_times.dart';
 import '../../utils/server_time.dart';
 import '../../utils/vehicle_tier_style.dart';
 import '../../widgets/airline_logo.dart';
@@ -112,7 +113,8 @@ class MyReservationsPage extends StatefulWidget {
   State<MyReservationsPage> createState() => _MyReservationsPageState();
 }
 
-class _MyReservationsPageState extends State<MyReservationsPage> {
+class _MyReservationsPageState extends State<MyReservationsPage>
+    with WidgetsBindingObserver {
   List<Map<String, dynamic>> _trips = [];
   bool _loading = true;
   bool _fetching = false;
@@ -128,6 +130,7 @@ class _MyReservationsPageState extends State<MyReservationsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     NotificationService.scheduledRideRefreshNotifier.addListener(_onBoard);
     // Live board: a change anywhere refreshes this page at once.
     ScheduledBoardWatcher.acquire();
@@ -141,6 +144,7 @@ class _MyReservationsPageState extends State<MyReservationsPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     NotificationService.scheduledRideRefreshNotifier.removeListener(_onBoard);
     ScheduledBoardWatcher.release();
     _clock?.cancel();
@@ -148,6 +152,16 @@ class _MyReservationsPageState extends State<MyReservationsPage> {
   }
 
   void _onBoard() => unawaited(_load());
+
+  /// Back from the background: the live board signal may have been asleep
+  /// (or its listener dropped) — read the list again.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      debugPrint('[MyReservations] resumed — reloading');
+      unawaited(_load());
+    }
+  }
 
   Future<void> _restoreNote() async {
     try {
@@ -636,7 +650,7 @@ class _MyReservationsPageState extends State<MyReservationsPage> {
                 : (at == null
                     ? ''
                     : s.goOnlineBy(
-                        _time(at.subtract(const Duration(hours: 1))))),
+                        _time(at.subtract(kReservationGoOnlineLead)))),
             style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.88), fontSize: 15),
           ),

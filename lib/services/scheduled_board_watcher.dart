@@ -29,6 +29,8 @@ class ScheduledBoardWatcher {
   static StreamSubscription<User?>? _authSub;
   static Object? _lastVersion;
   static bool _primed = false;
+  static Timer? _retry;
+  static int _errors = 0;
 
   static void acquire() {
     if (kIsWeb) return;
@@ -63,9 +65,11 @@ class ScheduledBoardWatcher {
     _listen();
   }
 
-  static void _listen() {
+  static void _listen({bool rearm = false}) {
     _sub?.cancel();
-    _primed = false;
+    // A re-arm after an error keeps the last version seen, so a board change
+    // made while the listener was down still fires one refresh.
+    _primed = rearm && _primed;
     _sub = FirebaseFirestore.instance
         .collection('config')
         .doc('scheduled_board')
@@ -79,16 +83,30 @@ class ScheduledBoardWatcher {
       }
       _primed = true;
       _lastVersion = v;
+      _errors = 0;
     }, onError: (Object e) {
-      // A Firestore listen is terminal once it errors. Drop the handle —
-      // the polls keep the board fresh, so this never retries in a loop.
+      // A Firestore listen is terminal once it errors: drop the handle and
+      // set it up again — 2 s, then longer, at most 60 s — or every page
+      // that leans on it (Mis Reservas) goes stale until the app restarts.
       debugPrint('[ScheduledBoard] listen failed: $e');
       _sub?.cancel();
       _sub = null;
+      if (e.toString().contains('permission-denied')) {
+        FirebaseAuthRecovery.ensureSignedIn().ignore();
+      }
+      _errors++;
+      _retry?.cancel();
+      _retry = Timer(Duration(seconds: (2 * _errors).clamp(2, 60)), () {
+        _retry = null;
+        if (_holders > 0 && _sub == null) _listen(rearm: true);
+      });
     });
   }
 
   static void _stop() {
+    _retry?.cancel();
+    _retry = null;
+    _errors = 0;
     _authSub?.cancel();
     _authSub = null;
     _sub?.cancel();

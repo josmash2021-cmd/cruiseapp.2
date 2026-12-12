@@ -73,6 +73,26 @@ class HomeScreen extends StatefulWidget {
   /// (driver claimed, driver cancelled). HomeScreen listens and refreshes.
   static final scheduledRideRefresh = ValueNotifier<int>(0);
 
+  /// Trips whose live map was already shown in this process — opened by
+  /// Inicio, by "Ver mapa" or by a push tap. Inicio opens a ride that
+  /// started by itself only once (2026-11-17, #833): backing out of the
+  /// map leaves the rider on Inicio, the same idea as the latch below.
+  static final Set<int> shownTripIds = {};
+
+  static final Map<int, DateTime> _launchedAt = {};
+
+  /// One opener per trip at a time: a push tap and Inicio's own check can
+  /// fire together when the app comes back — only the first one pushes.
+  static bool claimTripLaunch(int tripId) {
+    final now = DateTime.now();
+    final last = _launchedAt[tripId];
+    if (last != null && now.difference(last) < const Duration(seconds: 20)) {
+      return false;
+    }
+    _launchedAt[tripId] = now;
+    return true;
+  }
+
   /// Process-wide latch for the active-ride auto-resume. Every HomeScreen
   /// built in-session used to start its own false, so backing out of the
   /// tracking screen landed on a FRESH home whose _loadSavedData found the
@@ -305,7 +325,7 @@ class _HomeScreenState extends State<HomeScreen>
     // Imminent ride timer — refreshes every 60 seconds
     _imminentRideTimer = Timer.periodic(
       const Duration(seconds: 60),
-      (_) => _updateImminentRide(),
+      (_) => _onImminentTick(),
     );
     _accountStatusSub =
         SocketService.accountStatusStream.listen(_onAccountStatusPush);
@@ -386,29 +406,67 @@ class _HomeScreenState extends State<HomeScreen>
       _imminentRideTimer?.cancel();
       _imminentRideTimer = Timer.periodic(
         const Duration(seconds: 60),
-        (_) => _updateImminentRide(),
+        (_) => _onImminentTick(),
       );
       // Refresh scheduled ride status so card reflects real-time state
       // Guard: only reload data if home screen is the current route to avoid
       // duplicate tracking screen pushes when resuming from another screen.
       final isCurrent = ModalRoute.of(context)?.isCurrent ?? false;
       if (isCurrent) {
-        _loadNextScheduledRide().then((ride) {
-          if (!mounted) return;
-          setState(() => _nextScheduledRide = ride);
-          _updateImminentRide();
-        });
+        _refreshScheduledCard(openStarted: true);
+        // A ride cached on this phone: drop it if it ended meanwhile.
+        final cached = _activeRide;
+        if (cached != null) unawaited(_verifyActiveRideAgainstBackend(cached));
         unawaited(_loadWelcomePromo());
       }
     }
   }
 
-  void _onScheduledRideRefresh() {
+  void _onScheduledRideRefresh() => _refreshScheduledCard(openStarted: true);
+
+  /// Re-reads the reservation card. [openStarted]: also open a ride that
+  /// started while Inicio was up (_openStartedTrip).
+  void _refreshScheduledCard({bool openStarted = false}) {
     _loadNextScheduledRide().then((ride) {
       if (!mounted) return;
       setState(() => _nextScheduledRide = ride);
       _updateImminentRide();
+      if (openStarted) _openStartedTrip();
     });
+  }
+
+  /// A ride that started while Inicio was already up opens its map by
+  /// itself, like any ride (2026-11-17, trip #833: Frances opened the app
+  /// with the driver already on the way and stayed on Inicio) — a
+  /// reservation that went live, or a ride booked for her elsewhere (the
+  /// panel's "Crear viaje"). Only a cold start used to open them
+  /// (_checkBackendActiveTrip); coming back from the background, a
+  /// foreground push and the minute timer only refreshed the card.
+  /// Once per trip (HomeScreen.shownTripIds): a rider who backs out of the
+  /// map stays on Inicio.
+  void _openStartedTrip() {
+    if (!mounted || _activeRide != null || _pendingSearchTripId != null) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    unawaited(_checkBackendActiveTrip());
+  }
+
+  /// Every minute: the countdown, and — from 75 min before a reservation
+  /// until it ends — one look at the server, so the card follows the ride
+  /// and it opens even when the "va en camino" push never arrives (the
+  /// driver confirms 1 h before).
+  void _onImminentTick() {
+    _updateImminentRide();
+    final ride = _nextScheduledRide;
+    if (ride == null || !mounted) return;
+    if (!Reservation.isLiveTrip(ride)) {
+      final at = Reservation.parseAt(ride['scheduled_at']);
+      if (at == null || at.difference(DateTime.now()).inMinutes > 75) return;
+    }
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    _refreshScheduledCard(openStarted: true);
   }
 
   // ── RouteAware: one live Mapbox surface at a time ──
@@ -485,7 +543,12 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   void didPopNext() {
-    if (!mounted || !_miniMapSuspended) return;
+    if (!mounted) return;
+    // Back from another page (Programar, Billetera…): the card may have
+    // changed meanwhile. Only the card — a ride the rider just backed out
+    // of must not reopen.
+    _refreshScheduledCard();
+    if (!_miniMapSuspended) return;
     unawaited(_acquireMapSurface());
   }
 

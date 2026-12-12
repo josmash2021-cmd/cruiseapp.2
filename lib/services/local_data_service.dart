@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show ValueNotifier, kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -446,6 +446,10 @@ class LocalDataService {
     }
   }
 
+  /// Bumped after every [addNotification] — an open Inbox reloads its
+  /// Notifications tab instead of waiting for the app to be reopened.
+  static final notificationsChanged = ValueNotifier<int>(0);
+
   static Future<void> addNotification({
     required String title,
     required String message,
@@ -469,6 +473,7 @@ class LocalDataService {
       _notificationsKey,
       jsonEncode(updated.map((item) => item.toJson()).toList()),
     );
+    notificationsChanged.value++;
   }
 
   static Future<void> removeNotification(String id) async {

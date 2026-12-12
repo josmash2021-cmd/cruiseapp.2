@@ -1149,8 +1149,8 @@ class S {
       : 'That scheduled ride is no longer available — another driver took it first.';
 
   String get scheduledGoOnlineFirst => _es
-      ? 'Conéctate para tomar esta reserva: empieza en menos de 1 hora.'
-      : 'Go online to take this reservation — it starts in under an hour.';
+      ? 'Conéctate para tomar esta reserva: empieza en menos de 45 minutos.'
+      : 'Go online to take this reservation — it starts in under 45 minutes.';
 
   String get scheduledOutOfState => _es
       ? 'Esta reserva es de otro estado. Solo puedes aceptar reservas del estado donde estás activo.'
@@ -5217,8 +5217,8 @@ class S {
       : 'If the rider is late, the wait is added to your pay';
   String get resDetailRideDetails => _es ? 'Detalles del viaje' : 'Ride details';
   String get resDetailGoOnlineSub => _es
-      ? 'Si no estás en línea 1 hora antes, la reserva vuelve al tablero'
-      : 'Not online 1 hour before, and the reservation goes back to the board';
+      ? 'Si no estás en línea 30 minutos antes, la reserva vuelve al tablero'
+      : 'Not online 30 minutes before, and the reservation goes back to the board';
   String resDetailPickupAt(String time) =>
       _es ? 'Recogida a las $time' : 'Pickup at $time';
   String get resDetailMoreInfo => _es ? 'Más info' : 'More info';
@@ -5252,21 +5252,26 @@ class S {
       ? 'Tu reserva: $day, recogida a las $time'
       : 'Your reservation: $day, pickup at $time';
   String resHowStep1Body(String remindAt) => _es
-      ? 'Es 1 hora antes de la recogida. Si a esa hora no estás en línea, la '
-          'reserva vuelve al tablero y ya no se te ofrece. Si a las $remindAt '
-          'sigues desconectado, te mandamos un aviso.'
-      : "It's 1 hour before pickup. If you're not online by then, the "
+      ? 'Es 30 minutos antes de la recogida. Si a esa hora no estás en línea, '
+          'la reserva vuelve al tablero y ya no se te ofrece. Si a las '
+          '$remindAt sigues desconectado, te mandamos un aviso.'
+      : "It's 30 minutes before pickup. If you're not online by then, the "
           'reservation goes back to the board and is no longer offered to '
           "you. If you're still offline at $remindAt, we send you a reminder.";
   String get resHowStep2Title =>
       _es ? 'Confirma tu viaje' : 'Confirm your ride';
-  String resHowStep2Body(String time) => _es
-      ? 'A las $time te sale como oferta. Acéptala y el viaje empieza: la app '
-          'te lleva a la recogida. Si la rechazas o no contestas a tiempo, la '
-          'reserva vuelve al tablero.'
-      : "At $time it comes to you as an offer. Accept it and the ride starts: "
-          'the app takes you to the pickup. If you reject it or do not answer '
-          'in time, the reservation goes back to the board.';
+  // "como Lyft" (owner 2026-12-10): the offer comes when it is his time to
+  // leave — his drive to the pickup + 5 min, 15 to 60 min before.
+  String get resHowStep2Label => _es ? 'Al salir' : 'Time to go';
+  String get resHowStep2Body => _es
+      ? 'Cuando te toca salir hacia la recogida te sale como oferta: lo que '
+          'tardas en llegar más 5 minutos, entre 15 y 60 minutos antes. '
+          'Acéptala y el viaje empieza: la app te lleva a la recogida. Si la '
+          'rechazas o no contestas a tiempo, la reserva vuelve al tablero.'
+      : 'When it is time to leave for the pickup it comes to you as an offer: '
+          'your drive there plus 5 minutes, 15 to 60 minutes before. Accept it '
+          'and the ride starts: the app takes you to the pickup. If you reject '
+          'it or do not answer in time, the reservation goes back to the board.';
   String get resHowStep3Title => _es
       ? 'Recoge al pasajero y termina el viaje'
       : 'Pick up the rider and finish the ride';
@@ -5276,15 +5281,15 @@ class S {
       : 'Like any other ride. If the rider is late, the wait is added to your '
           'pay.';
   String get resPolYouTitle => _es ? 'Si tú cancelas' : 'If you cancel';
-  String resPolYouBody(String goOnlineBy) => _es
-      ? 'Hasta las $goOnlineBy (1 hora antes) con "Cancelar viaje". A esa hora '
-          'te sale la oferta para confirmarla: rechazarla o no contestar '
-          'también la cancela. El viaje vuelve al tablero para otro conductor '
-          'y al pasajero le avisamos que buscamos otro.'
-      : 'Until $goOnlineBy (1 hour before) with "Cancel ride". At that time '
-          'the confirm offer comes in: rejecting it or not answering cancels '
-          'it too. The ride goes back to the board for another driver and we '
-          'tell the rider we are finding another one.';
+  String resPolYouBody(String cancelBy) => _es
+      ? 'Hasta las $cancelBy (1 hora antes) con "Cancelar viaje". Cuando te '
+          'toque salir te sale la oferta para confirmarla: rechazarla o no '
+          'contestar también la cancela. El viaje vuelve al tablero para otro '
+          'conductor y al pasajero le avisamos que buscamos otro.'
+      : 'Until $cancelBy (1 hour before) with "Cancel ride". When it is time '
+          'to leave the confirm offer comes in: rejecting it or not answering '
+          'cancels it too. The ride goes back to the board for another driver '
+          'and we tell the rider we are finding another one.';
   String get resPolOfflineTitle =>
       _es ? 'Si no te conectas a tiempo' : "If you don't go online in time";
   String resPolOfflineBody(String goOnlineBy) => _es
@@ -5326,19 +5331,23 @@ class S {
       ? '¿Me llegan otros viajes antes de la reserva?'
       : 'Do I get other rides before the reservation?';
   String get resFaqA2 => _es
-      ? 'Sí, hasta 1 hora antes de la recogida. A esa hora te sale tu reserva '
-          'para confirmarla.'
-      : 'Yes, until 1 hour before pickup. At that time your reservation comes '
-          'in for you to confirm.';
+      ? 'Sí, hasta 30 minutos antes de la recogida. Cuando te toca salir te '
+          'sale tu reserva para confirmarla.'
+      : 'Yes, until 30 minutes before pickup. When it is time to leave your '
+          'reservation comes in for you to confirm.';
   String get resFaqQ3 =>
       _es ? '¿Cuándo empieza el viaje?' : 'When does the ride start?';
   String get resFaqA3 => _es
-      ? '1 hora antes de la recogida te sale como oferta. Al aceptarla empieza '
-          'y la app te lleva a la recogida. Si la rechazas o no contestas, '
-          'vuelve al tablero.'
-      : '1 hour before pickup it comes to you as an offer. Accepting it starts '
-          'the ride and the app takes you to the pickup. If you reject it or '
-          'do not answer, it goes back to the board.';
+      ? 'Cuando te toca salir hacia la recogida (lo que tardas en llegar más '
+          '5 minutos, entre 15 y 60 minutos antes) te sale como oferta. Al '
+          'aceptarla empieza y la app te lleva a la recogida. Si la rechazas o '
+          'no contestas, vuelve al tablero. Tienes que estar en línea 30 '
+          'minutos antes.'
+      : 'When it is time to leave for the pickup (your drive there plus 5 '
+          'minutes, 15 to 60 minutes before) it comes to you as an offer. '
+          'Accepting it starts the ride and the app takes you to the pickup. '
+          'If you reject it or do not answer, it goes back to the board. You '
+          'have to be online 30 minutes before.';
   String get resFaqQ4 => _es ? '¿Me pagan la espera?' : 'Am I paid for waiting?';
   String get resFaqA4 => _es
       ? 'Sí. Si el pasajero se demora más de los minutos gratis, la espera se '
@@ -5359,18 +5368,19 @@ class S {
       _es ? '¿Cómo cancelo una reserva?' : 'How do I cancel a reservation?';
   String get resFaqA6 => _es
       ? 'Con "Cancelar viaje" en la página de la reserva, hasta 1 hora antes de '
-          'la recogida. A esa hora, rechazar la oferta para confirmarla también '
-          'la cancela.'
+          'la recogida. Cuando te toca salir, rechazar la oferta para '
+          'confirmarla también la cancela.'
       : 'With "Cancel ride" on the reservation page, up to 1 hour before '
-          'pickup. At that time, rejecting the confirm offer cancels it too.';
+          'pickup. When it is time to leave, rejecting the confirm offer '
+          'cancels it too.';
   String get resFaqSupport => _es ? 'Escribir a Soporte' : 'Write to Support';
 
   // ── The driver's reservations page (owner-approved drawing 2026-11-03) ──
   String get myResNote => _es
-      ? 'Conéctate 1 hora antes de cada recogida: a esa hora te sale la '
-          'oferta para confirmarla.'
-      : 'Go online 1 hour before each pickup: that is when the offer to '
-          'confirm it comes in.';
+      ? 'Conéctate 30 minutos antes de cada recogida. Cuando te toque salir te '
+          'llega la oferta para confirmarla.'
+      : 'Go online 30 minutes before each pickup. When it is time to leave the '
+          'offer to confirm it comes in.';
   String get myResCardTitle => _es ? 'Viaje reservado' : 'Reserved ride';
   String myResIn(String duration) =>
       _es ? 'en $duration' : 'in $duration';
@@ -5394,8 +5404,8 @@ class S {
   String resvGoOnlineBold(String time) =>
       _es ? 'Conéctate antes de las $time' : 'Go online by $time';
   String get resvGoOnlineRest => _es
-      ? ' y a esa hora te llega la oferta para confirmar el viaje.'
-      : " and that's when the offer to confirm the ride comes in.";
+      ? ' y cuando te toque salir te llega la oferta para confirmar el viaje.'
+      : ' and when it is time to leave the offer to confirm the ride comes in.';
   String get resvMissed => _es
       ? 'Si no te conectas a tiempo o rechazas esa oferta, la reserva vuelve '
           'al tablero y ya no se te ofrece.'

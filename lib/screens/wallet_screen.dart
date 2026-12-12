@@ -18,7 +18,8 @@ class WalletScreen extends StatefulWidget {
   State<WalletScreen> createState() => _WalletScreenState();
 }
 
-class _WalletScreenState extends State<WalletScreen> {
+class _WalletScreenState extends State<WalletScreen>
+    with WidgetsBindingObserver {
   static const _gold = Color(0xFFE8C547);
 
   bool _loading = true;
@@ -29,13 +30,25 @@ class _WalletScreenState extends State<WalletScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadMethods();
     _loadCruiseCash();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back in the app (a card added from the panel, Cruise Cash credited):
+    // refresh in place, without the loading shimmer.
+    if (state == AppLifecycleState.resumed) {
+      _loadMethods(silent: true);
+      _loadCruiseCash();
+    }
   }
 
   Future<void> _loadCruiseCash() async {
@@ -47,12 +60,14 @@ class _WalletScreenState extends State<WalletScreen> {
     } catch (_) {/* silent */}
   }
 
-  Future<void> _loadMethods() async {
+  Future<void> _loadMethods({bool silent = false}) async {
     if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final methods = await ApiService.getRiderPaymentMethods();
       if (!mounted) return;
@@ -61,10 +76,13 @@ class _WalletScreenState extends State<WalletScreen> {
             .where((m) => _isAllowedMethodType(m['method_type'] as String? ?? ''))
             .toList();
         _loading = false;
+        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
       debugPrint('[Wallet] methods load error: $e');
+      // A failed background refresh keeps what is on screen.
+      if (silent) return;
       setState(() {
         _error = 'Failed to load payment methods';
         _loading = false;

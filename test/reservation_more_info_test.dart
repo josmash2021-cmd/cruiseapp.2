@@ -99,7 +99,7 @@ void main() {
     await pumpPage(tester);
     await openRow(tester, 'res-faq');
     const q2 = '¿Me llegan otros viajes antes de la reserva?';
-    const a2Start = 'Sí, hasta 1 hora antes de la recogida.';
+    const a2Start = 'Sí, hasta 30 minutos antes de la recogida.';
     expect(find.textContaining(a2Start), findsNothing);
     await tester.tap(find.text(q2));
     await tester.pumpAndSettle();

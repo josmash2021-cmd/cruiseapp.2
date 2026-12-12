@@ -13,6 +13,7 @@ import '../services/calendar_service.dart';
 import '../widgets/feathered_image.dart';
 import '../widgets/neu_style.dart';
 import '../widgets/reservation_card.dart';
+import 'home_screen.dart';
 import 'ride_booking_confirmed_screen.dart';
 import 'schedule_datetime_screen.dart';
 import 'schedule_flow_entry.dart';
@@ -32,7 +33,8 @@ class ScheduleHubScreen extends StatefulWidget {
   State<ScheduleHubScreen> createState() => _ScheduleHubScreenState();
 }
 
-class _ScheduleHubScreenState extends State<ScheduleHubScreen> {
+class _ScheduleHubScreenState extends State<ScheduleHubScreen>
+    with WidgetsBindingObserver {
   static const _gold = Color(0xFFE8C547);
 
   bool _calendarConnected = false;
@@ -58,7 +60,25 @@ class _ScheduleHubScreenState extends State<ScheduleHubScreen> {
     super.initState();
     _restoreCalendarState();
     _loadRides();
+    // A driver took one, it was cancelled or it started: the list follows
+    // the push (and the app coming back) without reopening the page.
+    WidgetsBinding.instance.addObserver(this);
+    HomeScreen.scheduledRideRefresh.addListener(_onRidesSignal);
   }
+
+  @override
+  void dispose() {
+    HomeScreen.scheduledRideRefresh.removeListener(_onRidesSignal);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_loadRides());
+  }
+
+  void _onRidesSignal() => unawaited(_loadRides());
 
   /// Active reservations = not terminal and still in the future (same
   /// filter HomeScreen._loadNextScheduledRide applies to this endpoint).
@@ -89,6 +109,10 @@ class _ScheduleHubScreenState extends State<ScheduleHubScreen> {
   Future<void> _openRide(Map<String, dynamic> t) async {
     final r = Reservation.fromTrip(t);
     if (r == null) return;
+    // Under way ("Ver mapa"): the live map, as on Inicio.
+    final id0 = r.id;
+    if (r.isLive && id0 != null && await _openLiveRide(id0)) return;
+    if (!mounted) return;
     final cancelled = await Navigator.of(context).push<bool>(
       slideFromRightRoute(RideBookingConfirmedScreen.reservation(r)),
     );
@@ -107,6 +131,29 @@ class _ScheduleHubScreenState extends State<ScheduleHubScreen> {
       });
     }
     unawaited(_loadRides());
+  }
+
+  /// A reservation under way opens its live map, built from a fresh read
+  /// (the card's row can be minutes old). False = not live any more, or it
+  /// could not be read: the caller opens the reservation's page instead.
+  Future<bool> _openLiveRide(int id) async {
+    try {
+      final fresh =
+          await ApiService.getTrip(id).timeout(const Duration(seconds: 10));
+      if (!mounted) return true;
+      if (!Reservation.isLiveTrip(fresh)) return false;
+      final live = liveReservationTrackingScreen(fresh);
+      final nav = Navigator.maybeOf(context);
+      if (live == null || nav == null) return false;
+      // Shown in this process: Inicio does not open it again by itself.
+      HomeScreen.shownTripIds.add(id);
+      await nav.push(slideUpFadeRoute(live));
+      if (mounted) unawaited(_loadRides());
+      return true;
+    } catch (e) {
+      debugPrint('[ScheduleHub] live reservation $id could not be read: $e');
+      return false;
+    }
   }
 
   /// The card reads "connected" from our flag AND the live OS grant — a

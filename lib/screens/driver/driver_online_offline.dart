@@ -922,10 +922,10 @@ extension _DriverOnlineOfflineChrome on _DriverOnlineScreenState {
       return;
     }
     // Dispatch GO switch (2026-10-23, owner spec — instant): a paused GO
-    // never even starts the gates — the tap only explains.
+    // never even starts the gates — the tap only explains (after asking
+    // the server whether the pause still holds).
     if (_goOnlineDisabled) {
-      HapticService.mediumImpact();
-      _showGoOnlineDisabledDialog();
+      _onPausedGoTap();
       return;
     }
     // Zone selection gate (2026-10-11, user spec: "si no ha seleccionado o
@@ -1315,6 +1315,29 @@ extension _DriverOnlineOfflineChrome on _DriverOnlineScreenState {
     );
   }
 
+  /// A tap on a paused GO (dispatch switch or maintenance). The flag is the
+  /// last thing the server said, and the socket event that lifts it can be
+  /// missed (socket down, app in the background) — so ask again before
+  /// explaining a pause that no longer exists. Lifted = the tap carries on
+  /// as a normal GO tap with the fresh gates.
+  void _onPausedGoTap() async {
+    if (_goPausedRecheck) return;
+    _goPausedRecheck = true;
+    try {
+      await _checkVehicleDocStatus();
+    } finally {
+      _goPausedRecheck = false;
+    }
+    if (!mounted) return;
+    if (_goOnlineDisabled) {
+      HapticService.mediumImpact();
+      _showGoOnlineDisabledDialog();
+      return;
+    }
+    debugPrint('[DriverOnline] GO pause lifted server-side — continuing');
+    _goTapAction()?.call();
+  }
+
   /// Dispatch GO switch (2026-10-23, owner spec — instant): the tap on a
   /// paused GO never flips — it only explains. The socket listener and the
   /// terminal 403 path land here too.
@@ -1584,7 +1607,7 @@ extension _DriverOnlineOfflineChrome on _DriverOnlineScreenState {
     if (restRemaining != null && restRemaining > Duration.zero) {
       return () => _showRestRemaining(restRemaining);
     }
-    if (_goOnlineDisabled) return _showGoOnlineDisabledDialog;
+    if (_goOnlineDisabled) return _onPausedGoTap;
     final faceState = _faceGateState;
     if (faceState == 2) return null;
     if (faceState == 1) return _onFaceVerifyTap;
@@ -2569,7 +2592,7 @@ extension _DriverOnlineOfflineChrome on _DriverOnlineScreenState {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    s.goOnlineBy(fmt.format(at.subtract(const Duration(hours: 1)))),
+                    s.goOnlineBy(fmt.format(at.subtract(kReservationGoOnlineLead))),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

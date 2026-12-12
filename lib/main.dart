@@ -60,6 +60,7 @@ import 'services/analytics_service.dart';
 import 'services/firebase_auth_recovery.dart';
 import 'services/prefs_cache.dart';
 import 'services/socket_service.dart';
+import 'services/driver_trip_launch.dart';
 import 'services/rider_presence_service.dart';
 import 'services/support_bubble_controller.dart';
 import 'screens/chat_screen.dart';
@@ -994,6 +995,13 @@ double _haversineKm(LatLng a, LatLng b) {
 /// trip and hand it to DriverTripAcceptScreen, the same screen a successful
 /// accept lands on. The type is shared with the rider-facing notification of
 /// the same name, so the role gate comes first.
+/// Foreground pushes after which a trip or reservation on screen is re-read.
+const _tripRefreshPushTypes = {
+  'scheduled_claimed', 'scheduled_driver_cancelled',
+  'driver_assigned', 'driver_en_route', 'driver_arrived',
+  'trip_completed', 'trip_canceled', 'trip_cancelled',
+};
+
 void _handleDriverAssigned(RemoteMessage message) {
   final tripId = int.tryParse('${message.data['trip_id'] ?? ''}');
   if (tripId == null) return;
@@ -1042,6 +1050,9 @@ void _handleDriverAssigned(RemoteMessage message) {
 
       final nav = _navigatorKey.currentState;
       if (nav == null) return;
+      // The online map's own check (resume / foreground push) may be
+      // opening this same trip right now — only one of them pushes.
+      if (!DriverTripLaunch.claim(tripId)) return;
       final distKm = _haversineKm(driverPos, pickup);
       final etaMin = offerLegMinutes(km: distKm);
       nav.push(MaterialPageRoute(
@@ -1112,6 +1123,10 @@ void _navigateToScheduledTracking(int tripId, {bool reservationsOnly = false}) {
 
     final nav = _navigatorKey.currentState;
     if (nav == null) return;
+    // Inicio's own check may be opening this ride right now (app back
+    // from the background) — only one of them pushes.
+    if (!HomeScreen.claimTripLaunch(tripId)) return;
+    HomeScreen.shownTripIds.add(tripId);
     nav.push(MaterialPageRoute(
       builder: (_) => RiderTrackingScreen(
         pickupLatLng: LatLng(pickupLat, pickupLng),
@@ -1854,6 +1869,20 @@ Future<void> heavyInit() async {
               return;
             }
 
+            // Screens that show a trip or a reservation re-read it on these
+            // (2026-11-17, #833: a ride that started, a driver who arrived,
+            // a cancel, a claim). This sits BEFORE the banner-only return
+            // below: most of these are not in-app types, so a bump placed
+            // after it never ran. Inicio opens a ride that started; the
+            // driver's map opens a trip the server assigned to him. With no
+            // listener mounted it is a no-op.
+            if (_tripRefreshPushTypes.contains(type)) {
+              HomeScreen.scheduledRideRefresh.value++;
+            }
+            if (type == 'driver_assigned') {
+              DriverOnlineScreen.assignedTripNotifier.value++;
+            }
+
             // Check if this notification type is allowed in-app
             final isAllowedInApp = riderInAppTypes.contains(type) ||
                 driverInAppTypes.contains(type);
@@ -1906,10 +1935,6 @@ Future<void> heavyInit() async {
               }
             }
 
-            // Scheduled ride status changed — refresh home screen card
-            if (type == 'scheduled_claimed' || type == 'scheduled_driver_cancelled') {
-              HomeScreen.scheduledRideRefresh.value++;
-            }
 
             // ── Account approval / rejection (driver + rider) ──
             // When dispatch approves or rejects, navigate the user instantly
@@ -2277,6 +2302,10 @@ class _UberCloneAppState extends State<UberCloneApp>
       unawaited(LiveActivityService.endOrphanRideCard());
       KeepAliveService.instance.start();
       _requestRiderPresenceSync();
+      // The socket gives up after 5 attempts (until the network changes):
+      // a phone back from a long background had no live events at all —
+      // dispatch lifting a pause, trip updates — until a cold start.
+      SocketService.reconnectIfStarted();
     }
   }
 

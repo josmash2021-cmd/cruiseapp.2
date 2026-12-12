@@ -72,7 +72,9 @@ void main() {
   group('claim error mapping', () {
     final claimStart = screen.indexOf('Future<void> _claimTrip');
     final claimBlock = claimStart >= 0
-        ? screen.substring(claimStart, claimStart + 3200)
+        // 4000: the taken-on-card branch (2026-11-16) pushed the 409
+        // line past the old 3200-char window.
+        ? screen.substring(claimStart, claimStart + 4000)
         : '';
 
     test('403 maps to the out-of-state sentence', () {

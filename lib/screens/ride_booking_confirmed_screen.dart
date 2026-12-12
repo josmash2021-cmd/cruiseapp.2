@@ -18,6 +18,8 @@ import '../models/lat_lng.dart';
 import '../l10n/app_localizations.dart';
 import '../services/api_service.dart';
 import '../services/directions_service.dart';
+import '../services/local_data_service.dart';
+import '../utils/trip_stops.dart';
 import '../widgets/map/circular_pin_renderer.dart';
 import '../widgets/neu_style.dart';
 import '../widgets/reservation_card.dart';
@@ -29,6 +31,7 @@ import '../widgets/tracking/vehicle_identity.dart';
 import '../widgets/user_profile_photo.dart';
 import '../services/map_controller_cache.dart';
 import 'home_screen.dart';
+import 'rider_tracking_screen.dart';
 import 'schedule_cancel_policy_screen.dart';
 import 'schedule_hub_screen.dart';
 import 'set_pickup_location_screen.dart' show PickupNoteSheet;
@@ -140,8 +143,55 @@ double estimatedReservationCancelFee(Reservation r, DateTime now) {
   return fare > 0 && fare < fee ? fare : fee;
 }
 
+/// The live map of a reservation that has started — the same screen, built
+/// field for field the way Inicio's `_openScheduledRideLive` builds it, from
+/// a fresh GET /trips/{id}. Null without a driver or both ends' coordinates.
+/// The tracking screen goes home on its own when the trip ends, so the
+/// callback only clears the cached ride.
+RiderTrackingScreen? liveReservationTrackingScreen(Map<String, dynamic> fresh) {
+  final tripId = (fresh['id'] as num?)?.toInt();
+  final pickupLat = (fresh['pickup_lat'] as num?)?.toDouble();
+  final pickupLng = (fresh['pickup_lng'] as num?)?.toDouble();
+  final dropoffLat = (fresh['dropoff_lat'] as num?)?.toDouble();
+  final dropoffLng = (fresh['dropoff_lng'] as num?)?.toDouble();
+  if (tripId == null || fresh['driver_id'] == null) return null;
+  if (pickupLat == null || pickupLng == null ||
+      dropoffLat == null || dropoffLng == null) {
+    return null;
+  }
+  final status = (fresh['status'] ?? '').toString().toLowerCase();
+  return RiderTrackingScreen(
+    pickupLatLng: LatLng(pickupLat, pickupLng),
+    dropoffLatLng: LatLng(dropoffLat, dropoffLng),
+    driverName: (fresh['driver_name'] ?? 'Driver').toString(),
+    driverPhone: (fresh['driver_phone'] ?? '').toString().isNotEmpty
+        ? (fresh['driver_phone']).toString()
+        : null,
+    driverRating: (fresh['driver_rating'] as num?)?.toDouble() ?? 4.9,
+    vehicleMake: (fresh['vehicle_make'] ?? '').toString(),
+    vehicleModel: (fresh['vehicle_model'] ?? '').toString(),
+    vehicleColor: (fresh['vehicle_color'] ?? '').toString(),
+    vehiclePlate: (fresh['vehicle_plate'] ?? '').toString(),
+    vehicleYear: (fresh['vehicle_year'] ?? '').toString(),
+    rideName: (fresh['vehicle_type'] ?? 'Ride').toString(),
+    price: (fresh['fare'] as num?)?.toDouble() ?? 0,
+    pickupLabel: (fresh['pickup_address'] ?? '').toString(),
+    dropoffLabel: (fresh['dropoff_address'] ?? '').toString(),
+    tripId: tripId,
+    firestoreTripId: 'sql_$tripId',
+    stopLatLng: parseTripStop(fresh)?.point,
+    stopLabel: parseTripStop(fresh)?.label ?? '',
+    driverPhotoUrl: (fresh['driver_photo_url'] ?? '').toString(),
+    driverId: (fresh['driver_id'] ?? '').toString(),
+    initialStatus: status,
+    onTripComplete: () {
+      LocalDataService.clearActiveRide();
+    },
+  );
+}
+
 class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   static const _gold = Color(0xFFE8C547);
 
   /// "Cancelar reserva", a solid red that white text reads on.
@@ -210,6 +260,14 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   int? _fetchedMinutes;
   bool _cancelling = false;
 
+  /// The reservation as the server last answered — re-read on a push, on
+  /// resume and every 30 s, so a driver taking it, a cancel or its start
+  /// shows without closing the app (owner 2026-11-17).
+  Reservation? _reservation;
+  Timer? _reservationTimer;
+  bool _refreshing = false;
+  bool _refreshAgain = false;
+
   bool get _isDetail => widget.reservation != null;
   List<LatLng>? get _routePoints => widget.routePoints ?? _fetchedRoute;
 
@@ -267,11 +325,25 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
       });
     }
     if (_hasMapData) unawaited(_acquireMapSurface());
-    if (_isDetail) unawaited(_loadRoute());
+    if (_isDetail) {
+      unawaited(_loadRoute());
+      _reservation = widget.reservation;
+      WidgetsBinding.instance.addObserver(this);
+      HomeScreen.scheduledRideRefresh.addListener(_onReservationSignal);
+      _reservationTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        final st = WidgetsBinding.instance.lifecycleState;
+        if (st == null || st == AppLifecycleState.resumed) {
+          unawaited(_refreshReservation());
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
+    _reservationTimer?.cancel();
+    HomeScreen.scheduledRideRefresh.removeListener(_onReservationSignal);
+    WidgetsBinding.instance.removeObserver(this);
     MapSurfaceCoordinator.instance.release(_mapSurfaceOwner);
     _enterCtrl.dispose();
     _pulseCtrl.dispose();
@@ -281,6 +353,71 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
     _dropoffMotion.dispose();
     _clockTimer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _isDetail) {
+      unawaited(_refreshReservation());
+    }
+  }
+
+  void _onReservationSignal() => unawaited(_refreshReservation());
+
+  /// Re-read the reservation. Cancelled or completed → back with `true`
+  /// (the list fades the card out); started → this page becomes the live
+  /// map; otherwise the page redraws with what changed (a driver took it).
+  /// Leaving waits until this page is on top: a pop under the cancel dialog
+  /// or the policy page would close THAT route instead.
+  Future<void> _refreshReservation() async {
+    final id = _reservation?.id;
+    if (id == null || _leaving || _cancelling) return;
+    if (_refreshing) {
+      _refreshAgain = true;
+      return;
+    }
+    _refreshing = true;
+    try {
+      final fresh =
+          await ApiService.getTrip(id).timeout(const Duration(seconds: 10));
+      if (!mounted || _leaving || _cancelling) return;
+      final status = (fresh['status'] ?? '').toString().toLowerCase();
+      final onTop = ModalRoute.of(context)?.isCurrent == true;
+      if (const {'cancelled', 'canceled', 'completed'}.contains(status)) {
+        if (!onTop) return;
+        debugPrint('[ReservationPage] trip $id is $status — closing');
+        _leaving = true;
+        Navigator.maybeOf(context)?.pop(true);
+        return;
+      }
+      // Once per trip, like Inicio: a map the rider already backed out of
+      // (a push tap opened it over this page) is not opened again — the
+      // page just shows the driver; "Ver mapa" in the list reopens it.
+      if (Reservation.isLiveTrip(fresh) &&
+          !HomeScreen.shownTripIds.contains(id)) {
+        final live = liveReservationTrackingScreen(fresh);
+        if (live != null) {
+          if (!onTop) return;
+          if (HomeScreen.claimTripLaunch(id)) {
+            debugPrint('[ReservationPage] trip $id is $status — opening the live map');
+            HomeScreen.shownTripIds.add(id);
+            _leaving = true;
+            Navigator.maybeOf(context)?.pushReplacement(slideUpFadeRoute(live));
+            return;
+          }
+        }
+      }
+      final r = Reservation.fromTrip(fresh);
+      if (r != null) setState(() => _reservation = r);
+    } catch (e) {
+      debugPrint('[ReservationPage] refresh failed: $e');
+    } finally {
+      _refreshing = false;
+      if (_refreshAgain && mounted && !_leaving) {
+        _refreshAgain = false;
+        unawaited(_refreshReservation());
+      }
+    }
   }
 
   /// Claim the one live Mapbox surface before mounting the map.
@@ -804,7 +941,8 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   }
 
   Widget _sheet(S s, MediaQueryData media) {
-    final r = widget.reservation;
+    // The fresh copy (null right after booking, like widget.reservation).
+    final r = _reservation;
     final minutes = widget.routeMinutes ?? _fetchedMinutes;
     final arrival = minutes != null && minutes > 0
         ? widget.scheduledAt.add(Duration(minutes: minutes))

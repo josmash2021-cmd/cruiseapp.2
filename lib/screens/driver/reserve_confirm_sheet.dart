@@ -5,6 +5,7 @@ import 'package:intl/intl.dart' show DateFormat;
 
 import '../../l10n/app_localizations.dart';
 import '../../services/haptic_service.dart';
+import '../../utils/reservation_times.dart';
 
 const _kGold = Color(0xFFE8C547);
 
@@ -96,7 +97,7 @@ class ReserveConfirmCard extends StatelessWidget {
     final s = S.of(context);
     final isEs = Localizations.localeOf(context).languageCode == 'es';
     final at = pickupAt;
-    final goBy = at?.subtract(const Duration(hours: 1));
+    final goBy = at?.subtract(kReservationGoOnlineLead);
     final bottom = MediaQuery.of(context).padding.bottom;
     void close([bool ok = false]) => Navigator.maybeOf(context)?.pop(ok);
 

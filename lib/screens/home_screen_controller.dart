@@ -1001,12 +1001,13 @@ extension _HomeScreenController on _HomeScreenState {
         if (mounted) {
           final status = (fresh['status'] ?? '').toString().toLowerCase();
           // If trip is actively in progress, open tracking screen
-          const activeStatuses = {
-            'accepted', 'en_route', 'en_route_to_pickup',
-            'arriving', 'arrived', 'in_trip', 'in_progress',
-            'near_destination',
-          };
-          if (activeStatuses.contains(status) && fresh['driver_id'] != null) {
+          // Reservation.liveStatuses: the old list here lacked
+          // 'driver_en_route' — "Ver mapa" on a reservation whose driver
+          // was on the way opened the reservation page, not the map.
+          if ((Reservation.liveStatuses.contains(status) ||
+                  status == 'near_destination') &&
+              fresh['driver_id'] != null) {
+            HomeScreen.shownTripIds.add(tripId);
             final pickupLat = (fresh['pickup_lat'] as num?)?.toDouble();
             final pickupLng = (fresh['pickup_lng'] as num?)?.toDouble();
             final dropoffLat = (fresh['dropoff_lat'] as num?)?.toDouble();
@@ -1235,6 +1236,15 @@ extension _HomeScreenController on _HomeScreenState {
         return;
       }
 
+      // Its map was already shown in this process (the rider backed out to
+      // Inicio): the card stays, "Ver mapa" reopens it. A cold start is a
+      // new process, so it always opens.
+      if (tripId != null &&
+          (!HomeScreen.shownTripIds.add(tripId) ||
+              !HomeScreen.claimTripLaunch(tripId))) {
+        _didAutoResumeRide = false;
+        return;
+      }
       await Navigator.of(context).push(
         slideUpFadeRoute(
           RiderTrackingScreen(

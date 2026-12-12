@@ -17,12 +17,15 @@ void main() {
   final list = read('lib/screens/driver/my_reservations_page.dart');
   final l10n = read('lib/l10n/app_localizations.dart');
 
-  test('the gold card: title, deadline 1 h before, pickup time', () {
+  test('the gold card: title, deadline 30 min before, pickup time', () {
     expect(l10n, contains("_es ? '\$price Viaje reservado' : '\$price Reserved ride'"));
     expect(l10n, contains("_es ? 'Conéctate antes de las \$time' : 'Go online by \$time'"));
     expect(offline, contains('s.reservedRideTitle('));
+    // "como Lyft" (owner 2026-12-10): online 30 min before, not 1 hour.
     expect(offline,
-        contains('s.goOnlineBy(fmt.format(at.subtract(const Duration(hours: 1))))'));
+        contains('s.goOnlineBy(fmt.format(at.subtract(kReservationGoOnlineLead)))'));
+    expect(read('lib/utils/reservation_times.dart'),
+        contains('const Duration kReservationGoOnlineLead = Duration(minutes: 30);'));
     expect(offline, contains('Color(0xFFE8C547)'));
     expect(offline, contains('const Color _resInk = Color(0xFF14141A);'),
         reason: 'top-level const — part-file rule #16');

@@ -144,7 +144,11 @@ extension _RiderTrackingController on _RiderTrackingScreenState {
       // riders who land on the tracking screen with widget.driverId == null.
       // Without those entries the rider could see the route but never the
       // moving car, because the listener was never started.
+      // 'requested' = back in the dispatch queue: the SSE / socket /
+      // Firestore paths already hand it to the back-in-queue branch, but a
+      // rider who was in the background when it happened only has this poll.
       const actionableStatuses = {
+        'requested',
         'accepted', 'driver_en_route', 'driver_enroute', 'enroute',
         'completed', 'cancelled', 'canceled',
         'arrived', 'driver_arrived', 'arrived_pickup', 'arrived_at_pickup',
@@ -155,6 +159,34 @@ extension _RiderTrackingController on _RiderTrackingScreenState {
       // status string we haven't seen before sneaks in from a future
       // backend change.
       final driverId = data['driver_id']?.toString() ?? '';
+
+      // Dispatch reassigned the trip while the app was in the background:
+      // the "requested" in between was never seen, and the poll wakes up to
+      // ANOTHER driver already assigned. Everything on this screen (name,
+      // photo, car, plate) is the driver it was opened with, so it is the
+      // same hand-back — route it through the back-in-queue branch, which
+      // leaves this screen for one built with the new driver. Only before
+      // pickup (the branch itself ignores it later) and only against the
+      // SQL id this poll returns, the same format the screen was given.
+      String bare(String? id) {
+        final v = (id ?? '').trim();
+        return v.startsWith('sql_') ? v.substring(4) : v;
+      }
+      const preArrivalStatuses = {
+        'accepted', 'driver_en_route', 'driver_enroute', 'enroute',
+        'arrived', 'driver_arrived', 'arrived_pickup', 'arrived_at_pickup',
+      };
+      final openedWith = bare(widget.driverId);
+      if (openedWith.isNotEmpty &&
+          driverId.isNotEmpty &&
+          driverId != '0' &&
+          bare(driverId) != openedWith &&
+          preArrivalStatuses.contains(status)) {
+        debugPrint('[RiderTracking] ↩️ Poll: driver $openedWith → $driverId '
+            '(status=$status) — reassigned, handing back');
+        _onTripStatusUpdate({'status': 'requested'});
+        return;
+      }
       final needsBootstrap = driverId.isNotEmpty &&
           driverId != '0' &&
           (_rtdbDriverId == null || _rtdbDriverId != driverId);
@@ -1382,6 +1414,12 @@ extension _RiderTrackingController on _RiderTrackingScreenState {
         //
         // An explicit pop does not consult canPop, so the result is really
         // delivered to whoever pushed this screen.
+        //
+        // Inicio opens a ride's map by itself only once (shownTripIds);
+        // with a NEW driver it is a new ride for the rider, so it may open
+        // again once he is on the way (2026-11-17).
+        final releasedTrip = widget.tripId;
+        if (releasedTrip != null) HomeScreen.shownTripIds.remove(releasedTrip);
         _nav?.pop('driver_released');
       }
       return;

@@ -177,6 +177,9 @@ class _DriverEarningsScreenState extends State<DriverEarningsScreen>
   @override
   void initState() {
     super.initState();
+    // dispose() already removed it, but nothing ever added it: the resume
+    // refresh below never ran.
+    WidgetsBinding.instance.addObserver(this);
     _enforceDriverRole();
     _chartCtrl = AnimationController(
       vsync: this,
@@ -226,6 +229,7 @@ class _DriverEarningsScreenState extends State<DriverEarningsScreen>
     // year all roll over on some day, and a cache that is refused a day
     // early costs one fetch.
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     final cached = prefs.getString(cacheKey);
     final cachedDay = prefs.getString('${cacheKey}_day');
     if (cached != null && cachedDay == _localDayKey() && _loading) {
@@ -346,6 +350,11 @@ class _DriverEarningsScreenState extends State<DriverEarningsScreen>
       _chartCtrl.stop();
     } else if (state == AppLifecycleState.resumed) {
       _chartCtrl.forward();
+      // A trip that closed, a tip or a payout while away: read the money
+      // again instead of showing what it was when the app left.
+      debugPrint('[Earnings] resumed — refreshing');
+      _fetchEarnings();
+      _fetchPayoutData();
     }
   }
 

@@ -1661,6 +1661,10 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
       // earliest possible moment to notice — the watchdog would take up to
       // half a minute more, and that is half a minute of frozen car.
       _liveGps?.onAppResumed();
+      // Away in the background the 8 s poll and the Firestore listener may
+      // both have been asleep: a cancel / reassign / completion from
+      // dispatch lands now, not on the next tick.
+      unawaited(_checkTripStatusNow());
     }
   }
 

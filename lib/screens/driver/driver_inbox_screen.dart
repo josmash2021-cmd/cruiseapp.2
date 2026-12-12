@@ -16,7 +16,7 @@ class DriverInboxScreen extends StatefulWidget {
 }
 
 class _DriverInboxScreenState extends State<DriverInboxScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const _gold = Color(0xFFE8C547);
   static const _card = Color(0xFF1C1C1E);
 
@@ -27,9 +27,20 @@ class _DriverInboxScreenState extends State<DriverInboxScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _enforceDriverRole();
     _tabCtrl = TabController(length: 3, vsync: this);
     _fetchNotifications();
+  }
+
+  /// Back from the background: notices that landed meanwhile show up
+  /// without leaving and re-opening the inbox.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      debugPrint('[DriverInbox] resumed — reloading');
+      _fetchNotifications(silent: true);
+    }
   }
 
   void _enforceDriverRole() {
@@ -43,8 +54,10 @@ class _DriverInboxScreenState extends State<DriverInboxScreen>
     });
   }
 
-  Future<void> _fetchNotifications() async {
-    setState(() => _loading = true);
+  /// [silent]: a refresh (pull or resume) keeps the list on screen instead
+  /// of swapping it for the spinner.
+  Future<void> _fetchNotifications({bool silent = false}) async {
+    if (!silent) setState(() => _loading = true);
     try {
       final notifs = await ApiService.getNotifications();
       if (!mounted) return;
@@ -150,6 +163,7 @@ class _DriverInboxScreenState extends State<DriverInboxScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tabCtrl.dispose();
     super.dispose();
   }
@@ -307,31 +321,53 @@ class _DriverInboxScreenState extends State<DriverInboxScreen>
                     );
                   }
                   final items = _filtered(tabIndex);
+                  // Pull to refresh on the list and on the empty state alike.
+                  const pull = AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  );
+                  Widget refreshable(Widget child) => RefreshIndicator(
+                        color: _gold,
+                        backgroundColor: neuSurface,
+                        onRefresh: () => _fetchNotifications(silent: true),
+                        child: child,
+                      );
                   if (items.isEmpty) {
-                    return Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+                    return refreshable(LayoutBuilder(
+                      builder: (_, box) => ListView(
+                        physics: pull,
                         children: [
-                          Icon(
-                            Icons.inbox_rounded,
-                            color: Colors.white.withValues(alpha: 0.15),
-                            size: 56,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            s.noMessages,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.3),
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
+                          SizedBox(
+                            height: box.maxHeight,
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.inbox_rounded,
+                                    color:
+                                        Colors.white.withValues(alpha: 0.15),
+                                    size: 56,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    s.noMessages,
+                                    style: TextStyle(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.3),
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ],
                       ),
-                    );
+                    ));
                   }
-                  return ListView.builder(
-                    physics: const BouncingScrollPhysics(),
+                  return refreshable(ListView.builder(
+                    physics: pull,
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     itemExtent: 88,
                     itemCount: items.length,
@@ -348,7 +384,7 @@ class _DriverInboxScreenState extends State<DriverInboxScreen>
                       ),
                       child: _buildItem(items[i]),
                     ),
-                  );
+                  ));
                 }),
               ),
             ),

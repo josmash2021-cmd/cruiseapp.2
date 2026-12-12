@@ -52,6 +52,7 @@ import '../../utils/mapbox_safe.dart';
 import '../../utils/place_label.dart';
 import '../../utils/trip_notes.dart';
 import '../../utils/trip_stops.dart';
+import '../../utils/reservation_times.dart';
 import '../../utils/route_splice.dart';
 import '../../services/local_cache.dart';
 import '../../services/firebase_auth_recovery.dart';
@@ -102,6 +103,7 @@ import 'driver_trip_accept_screen.dart';
 import 'trip_accepted_overlay.dart';
 import 'scheduled_rides_map_screen.dart';
 import '../../services/driver_trip_island.dart';
+import '../../services/driver_trip_launch.dart';
 import '../../services/live_activity_service.dart';
 import '../../services/network_service.dart';
 import '../../services/notification_service.dart';
@@ -225,6 +227,12 @@ class DriverOnlineScreen extends StatefulWidget {
   /// is how the LIVE screen learns it — the app may have been open on the
   /// searching map when the push landed.
   static final ValueNotifier<int> shiftEndedNotifier = ValueNotifier(0);
+
+  /// The server assigned a trip straight to this driver (reservation
+  /// confirm / fallback, push `driver_assigned`) while the app is in the
+  /// foreground: main.dart bumps this and the live screen runs its
+  /// direct-assignment check at once instead of waiting for a poll.
+  static final ValueNotifier<int> assignedTripNotifier = ValueNotifier(0);
 
   /// Dispatch decided the pending dress-code selfie (pushes
   /// `face_check_rejected` / `face_check_approved`, 2026-10-23): the live
@@ -1318,6 +1326,7 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
     DriverOnlineScreen.removeOfferNotifier
         .addListener(_applyRemoveInjectedOffer);
     DriverOnlineScreen.shiftEndedNotifier.addListener(_onShiftEndedPush);
+    DriverOnlineScreen.assignedTripNotifier.addListener(_onAssignedTripPush);
     DriverOnlineScreen.faceReviewNotifier.addListener(_onFaceReviewPush);
     // A chained ride handed over by a cancelled trip: already locked on the
     // backend, so it runs the accept flow without re-locking — the same
@@ -1656,6 +1665,8 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
   /// GO is disabled because dispatch turned maintenance on (not because
   /// this driver was paused): the dialog shows the maintenance copy.
   bool _goDisabledMaintenance = false;
+  /// A paused-GO tap is asking the server whether the pause still holds.
+  bool _goPausedRecheck = false;
   // The "You're now online!" intro fires ~10 s after the shift is truly
   // live (owner spec 2026-10-23) — armed at the end of _enterOnlineMode,
   // no longer keyed off the GO tap.
@@ -1992,6 +2003,15 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
         // the driver watched the route disappear seconds after coming back.
         _startPolling(force: true); // _startPolling already calls _connectSse()
         _startClock();
+        // A trip the server assigned while we were away (reservation
+        // confirm / fallback) never comes as an offer, and the throttled
+        // check in _poll only counts down here — look for it now.
+        unawaited(_checkDirectlyAssignedTrip());
+      } else {
+        // Offline: dispatch may have paused / un-paused GO, lifted the
+        // maintenance page or approved a document while we were away and
+        // the socket event that says so died with the background.
+        unawaited(_checkVehicleDocStatus());
       }
       _startEarningsRefresh();
       _startScheduledPoll();
@@ -2056,6 +2076,9 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
       ApiService.logClientEvent('map_remount', 'via=didPopNext');
       unawaited(_remountMapSurface());
     }
+    // The direct-assignment check skips while another page covers this
+    // map; back on top, look again (a reservation may have started).
+    if (mounted && _driverOnline) unawaited(_checkDirectlyAssignedTrip());
   }
 
   @override
@@ -2090,6 +2113,8 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
     ScheduledBoardWatcher.release();
     _heatDetach();
     DriverOnlineScreen.shiftEndedNotifier.removeListener(_onShiftEndedPush);
+    DriverOnlineScreen.assignedTripNotifier
+        .removeListener(_onAssignedTripPush);
     DriverOnlineScreen.faceReviewNotifier.removeListener(_onFaceReviewPush);
     _faceReviewTimer?.cancel();
     _restTickTimer?.cancel();

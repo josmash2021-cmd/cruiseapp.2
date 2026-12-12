@@ -6,6 +6,7 @@ import '../config/app_theme.dart';
 import '../l10n/app_localizations.dart';
 import '../services/api_service.dart';
 import '../services/local_data_service.dart';
+import '../services/support_bubble_controller.dart';
 import '../services/user_session.dart';
 import '../widgets/neu_style.dart';
 import '../widgets/verified_avatar.dart';
@@ -147,16 +148,57 @@ class _NotificationsTab extends StatefulWidget {
   State<_NotificationsTab> createState() => _NotificationsTabState();
 }
 
-class _NotificationsTabState extends State<_NotificationsTab> {
+class _NotificationsTabState extends State<_NotificationsTab>
+    with WidgetsBindingObserver {
   static const _gold = Color(0xFFE8C547);
 
   List<AppNotificationItem> _notifications = [];
   bool _loading = true;
+  bool _reloading = false;
+  bool _reloadAgain = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    // A push saved while the tab is open, or the app coming back: the list
+    // follows without leaving the Inbox.
+    LocalDataService.notificationsChanged.addListener(_onNotificationsChanged);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    LocalDataService.notificationsChanged
+        .removeListener(_onNotificationsChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_reload());
+  }
+
+  void _onNotificationsChanged() => unawaited(_reload());
+
+  /// One reload at a time; a signal during one runs it once more after.
+  Future<void> _reload() async {
+    if (_reloading) {
+      _reloadAgain = true;
+      return;
+    }
+    _reloading = true;
+    try {
+      do {
+        _reloadAgain = false;
+        await _load();
+      } while (_reloadAgain && mounted);
+    } catch (e) {
+      debugPrint('[Inbox] notifications reload error: $e');
+    } finally {
+      _reloading = false;
+    }
   }
 
   Future<void> _load() async {
@@ -476,12 +518,25 @@ class _MessagesTabState extends State<_MessagesTab> {
   bool _loading = true;
   bool _hasSupportChat = false;
 
+  /// The live support chat the bubble last reported — support writing first
+  /// makes the pinned row appear without reopening the Inbox.
+  int? _bubbleChatSeen;
+
   @override
   void initState() {
     super.initState();
     _cleanExpiredChats();
     _attachListener();
     _loadSupportChat();
+    _bubbleChatSeen = SupportBubbleController.instance.chatId;
+    SupportBubbleController.instance.addListener(_onBubbleChat);
+  }
+
+  void _onBubbleChat() {
+    final live = SupportBubbleController.instance.chatId;
+    if (!mounted || live == null || live == _bubbleChatSeen) return;
+    _bubbleChatSeen = live;
+    if (!_hasSupportChat) unawaited(_loadSupportChat());
   }
 
   /// The Messages tab also surfaces the rider's support conversation (if
@@ -514,6 +569,7 @@ class _MessagesTabState extends State<_MessagesTab> {
 
   @override
   void dispose() {
+    SupportBubbleController.instance.removeListener(_onBubbleChat);
     _chatSub?.cancel();
     super.dispose();
   }

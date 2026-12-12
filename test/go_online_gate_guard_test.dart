@@ -51,6 +51,15 @@ void main() {
     expect(
         offline,
         contains('if (_goOnlineDisabled) {\n'
+            '      _onPausedGoTap();\n'
+            '      return;\n'
+            '    }'));
+    // The paused tap re-reads can_go_online first (2026-11-17: a pause
+    // lifted while the socket was down stayed "paused" until a restart);
+    // still paused = it only explains.
+    expect(
+        offline,
+        contains('    if (_goOnlineDisabled) {\n'
             '      HapticService.mediumImpact();\n'
             '      _showGoOnlineDisabledDialog();\n'
             '      return;\n'
@@ -61,7 +70,7 @@ void main() {
     final rest = compactOffline
         .indexOf('return () => _showRestRemaining(restRemaining);');
     final gate = compactOffline
-        .indexOf('if (_goOnlineDisabled) return _showGoOnlineDisabledDialog;');
+        .indexOf('if (_goOnlineDisabled) return _onPausedGoTap;');
     expect(rest, isNonNegative);
     expect(gate, greaterThan(rest));
     expect(compactOffline, contains('onTap: _goTapAction(),'));

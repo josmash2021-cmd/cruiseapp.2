@@ -90,7 +90,8 @@ void main() {
     expect(offline, contains('onTap: _goTapAction(),'));
     final action = body(offline, 'VoidCallback? _goTapAction() {', 900);
     expect(action, contains('_showRestRemaining'));
-    expect(action, contains('_showGoOnlineDisabledDialog'));
+    // Paused GO: re-reads can_go_online, then explains (2026-11-17).
+    expect(action, contains('_onPausedGoTap'));
     expect(action, contains('_onFaceVerifyTap'));
     expect(action, contains('_onGoTap'));
     // online=false: pop to home + the normal offline exit, never mid-trip.

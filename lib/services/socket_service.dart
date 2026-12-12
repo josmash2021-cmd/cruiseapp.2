@@ -617,6 +617,18 @@ class SocketService {
     _heartbeatTimer = null;
   }
 
+  /// App back in the foreground: reconnect a socket this session already
+  /// started that is no longer connected. socket_io stops retrying after
+  /// 5 attempts and only a network change revived it, so a phone back from
+  /// a long background had no live events until a cold start (2026-11-17).
+  /// No socket yet (signed out, never started) → nothing: [init] is the
+  /// session's job, not the resume's.
+  static void reconnectIfStarted() {
+    if (_disposed || _socket == null || _connected) return;
+    debugPrint('[Socket.io] 🔄 Reconnect on resume');
+    _socket!.connect();
+  }
+
   /// Force a reconnection (useful when app comes to foreground)
   static void reconnect() {
     if (_disposed) {

@@ -8,7 +8,9 @@ import '../../config/page_transitions.dart';
 import '../../l10n/app_localizations.dart';
 import '../../services/api_service.dart';
 import '../../services/haptic_service.dart';
+import '../../services/notification_service.dart';
 import '../../utils/name_helper.dart' as nh;
+import '../../utils/reservation_times.dart';
 import '../../utils/server_time.dart';
 import '../../utils/trip_stops.dart';
 import '../../widgets/verified_avatar.dart';
@@ -147,7 +149,8 @@ class ReservationDetailPage extends StatefulWidget {
   State<ReservationDetailPage> createState() => _ReservationDetailPageState();
 }
 
-class _ReservationDetailPageState extends State<ReservationDetailPage> {
+class _ReservationDetailPageState extends State<ReservationDetailPage>
+    with WidgetsBindingObserver {
   static const _gold = Color(0xFFE8C547);
   static const _red = Color(0xFFFF6B6B);
 
@@ -155,6 +158,8 @@ class _ReservationDetailPageState extends State<ReservationDetailPage> {
   /// does not carry them).
   Map<String, dynamic>? _trip;
   bool _cancelling = false;
+  bool _fetchingTrip = false;
+  bool _left = false;
 
   /// The "More info" page on screen (null = the reservation itself), and the
   /// last one opened — it stays built while it slides back out.
@@ -196,13 +201,81 @@ class _ReservationDetailPageState extends State<ReservationDetailPage> {
       _sub = solo;
       _shownSub = solo;
     }
+    unawaited(_fetchTrip());
+    // The FAQ / policy alone show no live reservation — nothing to follow.
+    if (solo == null) {
+      WidgetsBinding.instance.addObserver(this);
+      NotificationService.scheduledRideRefreshNotifier.addListener(_onBoard);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    NotificationService.scheduledRideRefreshNotifier.removeListener(_onBoard);
+    super.dispose();
+  }
+
+  void _onBoard() => unawaited(_fetchTrip(follow: true));
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_fetchTrip(follow: true));
+    }
+  }
+
+  /// Reads the trip (rider name, photo, rating). With [follow] — the live
+  /// board moved or the app came back — a reservation that is no longer
+  /// this driver's (released, cancelled, reassigned) closes the page.
+  Future<void> _fetchTrip({bool follow = false}) async {
     final id = (widget.reservation['id'] as num?)?.toInt();
-    if (id != null) {
-      ApiService.getTrip(id, riderStats: true).then((t) {
-        if (mounted) setState(() => _trip = t);
-      }).catchError((Object e) {
-        debugPrint('[ReservationDetail] trip load failed: $e');
-      });
+    if (id == null || _fetchingTrip || _left) return;
+    _fetchingTrip = true;
+    try {
+      final t = await ApiService.getTrip(id, riderStats: true);
+      if (!mounted) return;
+      if (follow && _solo == null) {
+        const held = {'scheduled_accepted', 'scheduled_active'};
+        final status = (t['status'] ?? '').toString().toLowerCase();
+        final driverId = int.tryParse('${t['driver_id'] ?? ''}');
+        final me = driverId == null ? null : await ApiService.getCurrentUserId();
+        if (!mounted) return;
+        if (!held.contains(status) || (me != null && driverId != me)) {
+          debugPrint('[ReservationDetail] trip $id is $status '
+              '(driver $driverId) — no longer ours, closing');
+          _leave();
+          return;
+        }
+      }
+      setState(() => _trip = t);
+    } catch (e) {
+      debugPrint('[ReservationDetail] trip load failed: $e');
+      // 403 / 404: the trip is gone, or no longer this driver's to see.
+      if (follow &&
+          mounted &&
+          _solo == null &&
+          e is ApiException &&
+          (e.statusCode == 403 || e.statusCode == 404)) {
+        _leave();
+      }
+    } finally {
+      _fetchingTrip = false;
+    }
+  }
+
+  /// Closes THIS page — never whatever route sits above it (a trip screen
+  /// may have opened on top since).
+  void _leave() {
+    if (_left || _cancelling) return;
+    final route = ModalRoute.of(context);
+    final nav = Navigator.maybeOf(context);
+    if (route == null || nav == null || !route.isActive) return;
+    _left = true;
+    if (route.isCurrent) {
+      nav.pop();
+    } else {
+      nav.removeRoute(route);
     }
   }
 
@@ -519,7 +592,8 @@ class _ReservationDetailPageState extends State<ReservationDetailPage> {
   /// The "More info" page [sub], built for [at] (the pickup time).
   Widget _buildSub(S s, _ResSub sub, DateTime? at, bool isEs, double bottom) {
     String t(DateTime? d) => d == null ? '—' : _time(d);
-    final goBy = at?.subtract(const Duration(hours: 1));
+    final goBy = at?.subtract(kReservationGoOnlineLead);
+    final cancelBy = at?.subtract(kReservationCancelLead);
     final lead = at == null ? null : _subLead(s, at, isEs);
     final back = _disc(Icons.arrow_back_rounded, _closeSub,
         key: const ValueKey('res-sub-back'));
@@ -536,16 +610,16 @@ class _ReservationDetailPageState extends State<ReservationDetailPage> {
             title: s.goOnlineBy(t(goBy)),
             // The server's reminder goes out 15 min before that deadline,
             // only to a driver still offline (main.py).
-            body: s.resHowStep1Body(
-                t(goBy?.subtract(const Duration(minutes: 15)))),
+            body: s.resHowStep1Body(t(at?.subtract(kReservationReminderLead))),
           ),
-          // At the deadline the reservation comes in as an offer to confirm
-          // (owner 2026-11-03): accept starts it, reject or silence frees it.
+          // When it is his time to leave the reservation comes in as an offer
+          // to confirm (owner 2026-11-03; "como Lyft" 2026-12-10): accept
+          // starts it, reject or silence frees it.
           _howStep(
             icon: Icons.event_available_rounded,
-            label: t(goBy),
+            label: s.resHowStep2Label,
             title: s.resHowStep2Title,
-            body: s.resHowStep2Body(t(goBy)),
+            body: s.resHowStep2Body,
           ),
           _howStep(
             icon: Icons.hail,
@@ -563,7 +637,7 @@ class _ReservationDetailPageState extends State<ReservationDetailPage> {
           _policyCard(
             icon: Icons.event_busy_rounded,
             title: s.resPolYouTitle,
-            body: s.resPolYouBody(t(goBy)),
+            body: s.resPolYouBody(t(cancelBy)),
           ),
           _policyCard(
             icon: Icons.wifi_off_rounded,
@@ -851,7 +925,7 @@ class _ReservationDetailPageState extends State<ReservationDetailPage> {
   Widget _buildMain(S s, bool isEs, double bottom) {
     final r = _r;
     final at = parseServerTime(r['scheduled_at']);
-    final goBy = at?.subtract(const Duration(hours: 1));
+    final goBy = at?.subtract(kReservationGoOnlineLead);
     final fare = (r['fare'] as num?)?.toDouble() ?? 0;
     final rider = nh.shortName((r['rider_name'] ?? '').toString());
     final firstName = rider.split(' ').first;

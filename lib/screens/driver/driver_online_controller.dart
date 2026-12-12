@@ -1429,6 +1429,15 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
     }());
   }
 
+  /// Foreground `driver_assigned` push (main.dart bumps
+  /// [DriverOnlineScreen.assignedTripNotifier]): open the trip the server
+  /// just assigned without waiting for the throttled poll check.
+  void _onAssignedTripPush() {
+    if (!mounted || !_driverOnline) return;
+    debugPrint('[DriverOnline] driver_assigned push — checking assigned trip');
+    unawaited(_checkDirectlyAssignedTrip());
+  }
+
   void _onShiftRestKick() {
     if (!mounted) return;
     unawaited(_exitOnlineMode().then((_) => _checkVehicleDocStatus()));
@@ -3799,6 +3808,13 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
       final trip = await ApiService.getActiveTrip();
       if (!mounted || trip == null) return;
       if (_phase != _Phase.searching || _isPaused || _tripId != null) return;
+      // An offer card is up: the driver is answering it, never hijack it.
+      if (_pendingOffers.isNotEmpty) return;
+      // Something is on top of this map — typically a trip screen the push
+      // tap opened (main.dart), which this screen never hears about. Pushing
+      // from under it stacks a second trip screen (rule #12); didPopNext
+      // looks again once this map is back on top.
+      if (ModalRoute.of(context)?.isCurrent != true) return;
       final status = (trip['status'] ?? '').toString().toLowerCase();
       const liveStatuses = {
         'accepted',
@@ -3815,6 +3831,14 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
       final tripDriver = int.tryParse('${trip['driver_id'] ?? ''}');
       if (tripDriver == null || tripDriver != _driverId) return;
       _handledAssignedTripIds.add(tripId);
+      // The tap on the `driver_assigned` push (main.dart) may be opening
+      // this same trip right now — only one of us pushes it (rule #12).
+      // Marked handled either way, so a later poll never opens it twice.
+      if (!DriverTripLaunch.claim(tripId)) {
+        debugPrint(
+            '[DriverOnline] assigned trip $tripId already being opened — skip');
+        return;
+      }
       debugPrint(
           '[DriverOnline] directly-assigned trip $tripId detected — handing off');
       // The accept flow routes anything whose `scheduled_at` is still ≥3 min

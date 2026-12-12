@@ -1172,6 +1172,11 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
     // The rider's floating support bubble steps aside while this chat is
     // open, and looks again when it closes.
     SupportBubbleController.instance.supportChatOpened();
+    // Support may write first while this screen sits on the welcome header
+    // with no chat (no poll yet). The bubble learns of it from the push it
+    // swallows while this screen is open — join that chat from here.
+    _bubbleChatSeen = SupportBubbleController.instance.chatId;
+    SupportBubbleController.instance.addListener(_onBubbleChat);
     _queueDuration = AiSupportService.randomQueueWait();
     // Cache first (synchronous, before the first build); the network only
     // ever updates in place from the post-frame callback below.
@@ -1184,6 +1189,7 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
 
   @override
   void dispose() {
+    SupportBubbleController.instance.removeListener(_onBubbleChat);
     SupportBubbleController.instance.supportChatClosed();
     _pollTimer?.cancel();
     _typingDebounce?.cancel();
@@ -1204,6 +1210,40 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
   /// setState that survives the screen being popped mid-await.
   void _setState(VoidCallback fn) {
     if (mounted) setState(fn);
+  }
+
+  /// The bubble's live chat this screen already knows about (the one at
+  /// open, or one it joined) — never joined twice, and a chat this screen
+  /// just ended is not brought back before the bubble catches up.
+  int? _bubbleChatSeen;
+  bool _joiningBubbleChat = false;
+
+  /// No chat on screen yet and the bubble now knows of a live one (support
+  /// wrote first): resume it the usual way so the 3 s poll starts. Same
+  /// open-chat check as _initChat first — the bubble can still name a chat
+  /// that just closed, and resuming that would create an empty new one.
+  void _onBubbleChat() {
+    final live = SupportBubbleController.instance.chatId;
+    if (!mounted || live == null || live == _bubbleChatSeen) return;
+    if (_chatId != null || _joiningBubbleChat || _sending) return;
+    _bubbleChatSeen = live;
+    _joiningBubbleChat = true;
+    debugPrint('[SupportChat] support opened chat $live — joining it');
+    () async {
+      try {
+        final chats = await ApiService.getSupportChats();
+        if (!mounted || _chatId != null) return;
+        if (!chats.any((c) => (c['status'] ?? 'open').toString() == 'open')) {
+          return;
+        }
+        if (await _ensureChat()) await _loadMessages();
+      } catch (e) {
+        debugPrint('[SupportChat] joining chat $live failed: $e');
+        _bubbleChatSeen = null; // the next bubble look tries again
+      } finally {
+        _joiningBubbleChat = false;
+      }
+    }();
   }
 
   /// Paint the first frame from the last known chat (2026-10-29 owner spec:

@@ -246,7 +246,11 @@ class _ScheduledRidesMapScreenState extends State<ScheduledRidesMapScreen>
   }
 
   void _onScheduledRidePush() {
-    if (mounted) _loadAvailable(force: true);
+    if (!mounted) return;
+    _loadAvailable(force: true);
+    // "Tus viajes (N)": a reservation released, cancelled or reassigned
+    // moves the board too — the badge must not wait for the next claim.
+    _loadMyRidesCount();
   }
 
   // ─────────────────────────────────────────────

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../utils/vehicle_tier_style.dart';
 import '../../widgets/neu_style.dart';
@@ -20,7 +22,8 @@ class DriverVehicleScreen extends StatefulWidget {
   State<DriverVehicleScreen> createState() => _DriverVehicleScreenState();
 }
 
-class _DriverVehicleScreenState extends State<DriverVehicleScreen> {
+class _DriverVehicleScreenState extends State<DriverVehicleScreen>
+    with WidgetsBindingObserver {
   static const _gold = Color(0xFFE8C547);
 
   // Multi-vehicle (2026-08-29): the screen lists every vehicle the driver
@@ -28,11 +31,57 @@ class _DriverVehicleScreenState extends State<DriverVehicleScreen> {
   List<Map<String, dynamic>> _vehicles = const [];
   bool _loading = true;
 
+  /// Re-reads the garage every 25 s while a car waits on dispatch, so an
+  /// approval lands on screen without leaving the page (same cadence as
+  /// the documents page).
+  Timer? _reviewPoll;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _enforceDriverRole();
     _fetchVehicles();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _reviewPoll?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      debugPrint('[DriverVehicle] resumed — reloading');
+      _fetchVehicles();
+    }
+  }
+
+  /// A car dispatch still has to decide on: not usable yet, nothing missing
+  /// on the driver's side, not rejected.
+  bool _awaitsReview(Map<String, dynamic> v) {
+    final status = (v['approval_status'] ?? 'pending').toString().toLowerCase();
+    final ready = status == 'approved' && v['documents_approved'] == true;
+    final missing = (v['missing_vehicle_docs'] as List?)?.isNotEmpty ?? false;
+    return !ready && !missing && status != 'rejected';
+  }
+
+  void _syncReviewPoll() {
+    if (_vehicles.any(_awaitsReview)) {
+      _reviewPoll ??= Timer.periodic(const Duration(seconds: 25), (_) {
+        if (!mounted) return;
+        if (WidgetsBinding.instance.lifecycleState !=
+            AppLifecycleState.resumed) {
+          return;
+        }
+        _fetchVehicles();
+      });
+    } else {
+      _reviewPoll?.cancel();
+      _reviewPoll = null;
+    }
   }
 
   void _enforceDriverRole() {
@@ -87,6 +136,7 @@ class _DriverVehicleScreenState extends State<DriverVehicleScreen> {
         }).toList();
         _loading = false;
       });
+      _syncReviewPoll();
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }

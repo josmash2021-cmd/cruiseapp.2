@@ -54,6 +54,8 @@ class _ScheduledRideDetailsScreenState extends State<ScheduledRideDetailsScreen>
   bool _cancelling = false;
   bool _autoStarted = false;
   late final AnimationController _pulseCtrl;
+  Timer? _statusPollTimer;
+  bool _refreshing = false;
 
   @override
   void initState() {
@@ -81,12 +83,30 @@ class _ScheduledRideDetailsScreenState extends State<ScheduledRideDetailsScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1500),
     )..repeat(reverse: true);
+    // Live while on screen: dispatch may cancel, reassign or move the
+    // reservation, and resume alone left this page stale until the app was
+    // closed. A ride already on its way (opened from Mis Reservas) is not
+    // one the endpoint lists — polling it would close the page.
+    const onTheWay = {'driver_en_route', 'en_route_to_pickup', 'arrived',
+        'driver_arrived', 'in_trip', 'in_progress'};
+    if (!onTheWay.contains((widget.trip['status'] ?? '').toString())) {
+      _statusPollTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+        if (!mounted || _starting || _cancelling) return;
+        if (WidgetsBinding.instance.lifecycleState !=
+            AppLifecycleState.resumed) {
+          return;
+        }
+        if (ModalRoute.of(context)?.isCurrent != true) return;
+        unawaited(_refreshTripStatus());
+      });
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _countdownTimer?.cancel();
+    _statusPollTimer?.cancel();
     _pulseCtrl.dispose();
     super.dispose();
   }
@@ -100,16 +120,28 @@ class _ScheduledRideDetailsScreenState extends State<ScheduledRideDetailsScreen>
 
   /// Re-fetch trip status from backend when app resumes.
   Future<void> _refreshTripStatus() async {
+    if (_refreshing) return;
+    _refreshing = true;
     try {
       final data = await ApiService.getActiveScheduledTrip();
-      if (!mounted) return;
+      if (!mounted || _starting || _cancelling) return;
       final hasTrip = data['has_scheduled_trip'] == true;
-      if (!hasTrip) {
+      final trip = data['trip'] as Map<String, dynamic>?;
+      // The endpoint gives the driver's NEXT reservation: another id means
+      // this one left (cancelled, released, reassigned) — never show its
+      // countdown under this ride's details.
+      final otherTrip = trip != null &&
+          (trip['id'] as num?)?.toInt() != (widget.trip['id'] as num?)?.toInt();
+      if (!hasTrip || otherTrip) {
+        // Only while this page is on top: if the driver already left it,
+        // a pop here would close the screen underneath.
+        if (ModalRoute.of(context)?.isCurrent != true) return;
         // Trip was cancelled or completed while away
-        Navigator.of(context).pop('refreshed');
+        debugPrint('[ScheduledRide] reservation $_tripId no longer held — closing');
+        _statusPollTimer?.cancel();
+        Navigator.maybeOf(context)?.pop('refreshed');
         return;
       }
-      final trip = data['trip'] as Map<String, dynamic>?;
       if (trip == null) return;
       final status = (trip['status'] ?? '').toString();
       // If trip already started (driver_en_route or beyond), navigate to trip screen
@@ -128,6 +160,8 @@ class _ScheduledRideDetailsScreenState extends State<ScheduledRideDetailsScreen>
       }
     } catch (e) {
       debugPrint('[ScheduledRide] Refresh failed: $e');
+    } finally {
+      _refreshing = false;
     }
   }
 

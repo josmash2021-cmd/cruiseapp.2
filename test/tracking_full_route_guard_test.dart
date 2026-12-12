@@ -153,8 +153,13 @@ void main() {
       expect(body.contains('_nearDestFramePoints'), isFalse,
           reason: 'nearDestination shares the full-trip frame, no zoom-in');
       expect(body.contains('_nearFitAnchor'), isFalse);
-      expect(body.contains('_lastApproachFitSig'), isTrue,
-          reason: 'the approach also re-fits only on route-content changes');
+      // The approach is the exception (owner 2026-12-11, "si el driver ya
+      // se va acercando la cámara no va manteniendo centrada la ruta
+      // automático smooth"): the car's road to the pickup stays framed on
+      // every frame, gliding — the trip after pickup still fits once.
+      expect(body.contains('_followCameraFrame();'), isTrue,
+          reason: 'the approach follows the car, smoothly');
+      expect(body.contains('_lastApproachFitSig'), isFalse);
     });
 
     test('the fit is keyed on route content, never on the car position', () {
@@ -209,12 +214,10 @@ void main() {
       expect(view, isNot(contains('_kResumeFollowAfterPanMs')));
       expect(view.split('if (_userControllingCamera) return;').length - 1, 2,
           reason: 'native and web both leave the camera with the rider');
-      expect(view, contains('_lastApproachFitSig'),
-          reason: 'approach has its own content-only fit signature');
-      expect(view.split('Object.hash(_tripFitSignature(), _approachRouteFetched)')
-          .length - 1, 2,
-          reason: 'both platforms include the approach route in the fit key, '
-              'not the moving car');
+      expect(view, isNot(contains('_lastApproachFitSig')),
+          reason: 'the approach follows the car now (owner 2026-12-11)');
+      expect(view, contains('final framePts = isOnTrip ? _tripFramePoints() : _followFramePoints();'),
+          reason: 'the web approach follows too, one eased fit a second');
       // The "Show route" pill became the arrow button (owner 2026-12-11):
       // only after a real pan it fades in; a tap brings the whole route back.
       final ind = File('lib/widgets/tracking/trip_phase_indicator.dart')

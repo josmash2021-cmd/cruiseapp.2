@@ -914,6 +914,12 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
 
     final isOnTrip =
         _phase == _TrackPhase.onTrip || _phase == _TrackPhase.nearDestination;
+    if (_approachFollows && !kIsWeb) {
+      // The approach frames itself every frame: re-seed and let the next
+      // frame glide back in. A fit here would fight that glide.
+      _mapCamera?.resetFollowFraming();
+      return;
+    }
     if (isOnTrip || _phase == _TrackPhase.arriving) {
       // Re-seed only for this manual fit; no automatic chase is re-enabled.
       _mapCamera?.resetFollowFraming();
@@ -1066,25 +1072,17 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
     if (_framedPhaseKind != 0) {
       _framedPhaseKind = 0;
       _mapCamera!.resetFollowFraming();
-      _lastApproachFitSig = 0;
     }
-    final sig = Object.hash(_tripFitSignature(), _approachRouteFetched);
-    if (sig != _lastApproachFitSig || _needsTripReframe) {
-      _lastApproachFitSig = sig;
-      _needsTripReframe = false;
-      // Before pickup the WHOLE trip (owner 2026-11-03): the car's road to
-      // the pickup and, fainter, the trip after it.
-      final pts = _wholeTripPoints();
-      if (pts.isNotEmpty) {
-        unawaited(_mapCamera!.fitBounds(
-          points: pts,
-          topPadding: _frameTopPad,
-          bottomPadding: _frameBottomPad,
-          leftPadding: kTrackFrameSidePad,
-          rightPadding: kTrackFrameButtonsPad,
-        ));
-      }
-    }
+    // The driver is on the way (owner 2026-12-11, "si el driver está lejos
+    // no se ve ruta completa… si ya se va acercando la cámara no va
+    // manteniendo centrada la ruta automático smooth"): the car, the road it
+    // still has to drive and the pickup stay framed between the top guide
+    // and the sheet on EVERY frame, tightening as the gap closes. It glides
+    // (a few % of the way per frame toward a target refreshed ~3 times a
+    // second), so it never jumps. Before, the approach was fit once per
+    // route change and then held — the car drove out of a frame cut for
+    // where it had been, and a far driver was clamped at zoom 11.
+    _followCameraFrame();
   }
 
   /// Identity of the trip frame's CONTENT, not of the camera: the route
@@ -1446,6 +1444,10 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
             textureView: true,
             onMapCreated: (ctrl) async {
               _map = ctrl;
+              // onStyleLoaded waits for this set before replacing it — see
+              // there. Completed on every way out of this callback.
+              final mgrsReady = Completer<void>();
+              _mapMgrsReady = mgrsReady.future;
               // Cache controller for reuse across rider screens
               MapControllerCache.instance.cache(ctrl);
               // Reset car annotation — old one was destroyed with previous map instance.
@@ -1475,11 +1477,11 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
               final poly = await ctrl.annotations.createPolylineAnnotationManager(
                 below: 'road-label',
               );
-              if (!mounted) return;
+              if (!mounted) return mgrsReady.complete();
               _polylineAnnotMgr = poly;
 
               final point = await ctrl.annotations.createPointAnnotationManager();
-              if (!mounted) return;
+              if (!mounted) return mgrsReady.complete();
               _pointAnnotMgr = point;
               try {
                 await ctrl.style.setStyleLayerProperty(point.id, 'icon-pitch-alignment', 'viewport');
@@ -1488,11 +1490,12 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
                 await ctrl.style.setStyleLayerProperty(point.id, 'icon-ignore-placement', true);
                 await ctrl.style.setStyleLayerProperty(point.id, 'icon-anchor', 'bottom');
               } catch (_) {}
-              if (!mounted) return;
+              if (!mounted) return mgrsReady.complete();
               // Separate annotation manager for car icon (icon-anchor: center, on top)
               final car = await ctrl.annotations.createPointAnnotationManager();
-              if (!mounted) return;
               _carAnnotMgr = car;
+              mgrsReady.complete();
+              if (!mounted) return;
 
               // Initialize new modular map components (AFTER managers are created)
               _mapAnnotations = TrackingMapAnnotations(map: ctrl, pointAnnotMgr: _pointAnnotMgr);
@@ -1589,9 +1592,24 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
               });
               await _applyDarkNavyGoldTheme(_map!);
 
-              // Annotation managers are DESTROYED on style reload — Mapbox
-              // clears all annotations AND managers when the style changes.
-              // We MUST null them out AND recreate them, then redraw everything.
+              // The managers are NOT destroyed by a style load (Mapbox v11
+              // keeps them and their annotations; the plugin never removes
+              // one on its own). The first style load comes right after
+              // onMapCreated made its set, so making a second set here left
+              // the first one's car — and pins — frozen on the map next to
+              // the live ones: the rider's "se duplica el carrito"
+              // (2026-12-11). Retire the old set first, then make the new.
+              final styledMap = _map!;
+              try {
+                await (_mapMgrsReady ?? Future<void>.value())
+                    .timeout(const Duration(seconds: 3));
+              } catch (_) {}
+              if (!mounted || !identical(_map, styledMap)) return;
+              final oldMgrs = <mapbox.BaseAnnotationManager?>[
+                _polylineAnnotMgr,
+                _pointAnnotMgr,
+                _carAnnotMgr,
+              ];
               _carAnnot = null;
               _carAnnotCreating = false;
               _carAnnotMgr = null;
@@ -1610,6 +1628,13 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
               // Reset flags so static annotations (pins + dimmed route) are recreated
               _staticAnnotsDone = false;
               _dropoffPinAdded = false;
+              for (final old in oldMgrs) {
+                if (old == null) continue;
+                try {
+                  await styledMap.annotations.removeAnnotationManager(old);
+                } catch (_) {}
+              }
+              if (!mounted || !identical(_map, styledMap)) return;
 
               // Recreate annotation managers
               try {
@@ -3267,19 +3292,22 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
       if (sig == _lastTripFitSig && !_needsTripReframe) return;
       _lastTripFitSig = sig;
     } else {
-      if (_framedPhaseKind != 0) {
-        _framedPhaseKind = 0;
-        _lastApproachFitSig = -1;
+      if (_framedPhaseKind != 0) _framedPhaseKind = 0;
+      // Same as the phone (owner 2026-12-11): the approach keeps the car's
+      // road to the pickup framed — one fit a second, eased over that same
+      // second, so the camera moves continuously instead of in jumps.
+      if (!_needsTripReframe &&
+          DateTime.now().difference(_lastWebCamMove).inMilliseconds < 1000) {
+        return;
       }
-      if (sig == _lastApproachFitSig && !_needsTripReframe) return;
-      _lastApproachFitSig = sig;
     }
     _needsTripReframe = false;
-    final framePts = isOnTrip ? _tripFramePoints() : _approachFramePoints();
+    final framePts = isOnTrip ? _tripFramePoints() : _followFramePoints();
     if (framePts.isEmpty) return;
     final now = DateTime.now();
     _lastWebCamMove = now;
-    _webAutoCameraUntil = now.add(const Duration(milliseconds: 800));
+    _webAutoCameraUntil =
+        now.add(Duration(milliseconds: isOnTrip ? 800 : 1200));
     web.fitBounds(
       [
         for (final p in framePts)
@@ -3290,7 +3318,8 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
       paddingBottom: mq.padding.bottom + 16 + _bottomCardHeight + 32,
       paddingLeft: 60,
       paddingRight: 60,
-      durationMs: 400,
+      durationMs: isOnTrip ? 400 : 1000,
+      maxZoom: isOnTrip ? null : 16.5,
     );
   }
 

@@ -29,6 +29,7 @@ class WebMapControllerStub extends WebMapController {
     int durationMs = 1000,
     double? pitch,
     double? bearing,
+    double? maxZoom,
   }) {}
 
   @override

@@ -20,8 +20,17 @@ extension _RiderTrackingCameraModes on _RiderTrackingScreenState {
     _mapCamera?.stopNavigationChase();
     _mapCamera?.resetFollowFraming();
     _setState(() {});
-    if (!follow) _fitWholeTrip();
+    // While the driver comes, the camera already keeps their road to the
+    // pickup framed on its own (owner 2026-12-11): handing it back is all
+    // the button has to do — a whole-trip fly here would fight that glide.
+    if (!follow && !_approachFollows) _fitWholeTrip();
   }
+
+  /// The driver is on the way: the camera keeps the car, the road still
+  /// ahead and the pickup framed, every frame, tightening smoothly as the
+  /// gap closes (owner 2026-12-11, "si el driver ya se va acercando la cámara
+  /// no va manteniendo centrada la ruta automático smooth").
+  bool get _approachFollows => _phase == _TrackPhase.arriving;
 
   bool get _camOnTrip =>
       _phase == _TrackPhase.onTrip || _phase == _TrackPhase.nearDestination;
@@ -128,6 +137,10 @@ extension _RiderTrackingCameraModes on _RiderTrackingScreenState {
       screenSize: mq.size,
       topPadding: _frameTopPad,
       bottomPadding: _frameBottomPad,
+      leftPadding: kTrackFrameSidePad,
+      rightPadding: kTrackFrameButtonsPad,
+      // A driver 30 km away still fits whole (zoom ~9.5 on a phone).
+      minZoom: 5.0,
       maxZoom: arrived ? 17.0 : 16.5,
     );
   }

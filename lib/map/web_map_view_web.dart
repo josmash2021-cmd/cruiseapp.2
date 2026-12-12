@@ -370,6 +370,7 @@ class WebMapControllerWeb extends WebMapController {
     int durationMs = 1000,
     double? pitch,
     double? bearing,
+    double? maxZoom,
   }) {
     if (points.isEmpty) return;
     if (points.length == 1) {
@@ -412,6 +413,7 @@ class WebMapControllerWeb extends WebMapController {
           // browser twin of the native cinematic's unified controller.
           if (pitch != null) 'pitch': pitch,
           if (bearing != null) 'bearing': bearing,
+          if (maxZoom != null) 'maxZoom': maxZoom,
         }) as JSObject,
       );
     } catch (_) {}

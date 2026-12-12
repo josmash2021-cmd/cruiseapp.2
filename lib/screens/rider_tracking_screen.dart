@@ -263,6 +263,10 @@ class _RiderTrackingScreenState extends State<RiderTrackingScreen>
   double _webCarBearing = -1;
   mapbox.PointAnnotationManager? _pointAnnotMgr;  // for pins (icon-anchor: bottom)
   mapbox.PointAnnotationManager? _carAnnotMgr;     // for car (icon-anchor: center)
+  /// Done once onMapCreated has made this map's annotation managers —
+  /// onStyleLoaded waits for it before retiring them (rider duplicate
+  /// car, 2026-12-11).
+  Future<void>? _mapMgrsReady;
   mapbox.PolylineAnnotationManager? _polylineAnnotMgr;
   
   // New modular map components (gradual migration)
@@ -860,9 +864,6 @@ class _RiderTrackingScreenState extends State<RiderTrackingScreen>
   /// content change and then holds.
   int _lastTripFitSig = 0;
 
-  /// Content signature the approach frame was last fit to, with the same
-  /// no-auto-recenter rule for the driver → pickup leg.
-  int _lastApproachFitSig = 0;
 
   /// Forces the next fit when the route content changes or a real off-route
   /// reroute replaces the drawn leg — never because the rider panned.

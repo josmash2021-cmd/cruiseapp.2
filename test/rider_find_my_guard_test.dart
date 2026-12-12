@@ -580,7 +580,10 @@ void main() {
       expect(body.contains('_tripFramePoints()'), isTrue,
           reason: 'nearDestination and onTrip share the full route');
       expect(body.contains('_lastTripFitSig'), isTrue);
-      expect(screen.contains('_lastApproachFitSig'), isTrue);
+      // The approach follows the car's road to the pickup on every frame
+      // (owner 2026-12-11) — no content-only fit key for it any more.
+      expect(body.contains('_followCameraFrame();'), isTrue);
+      expect(screen.contains('_lastApproachFitSig'), isFalse);
       expect(screen.contains('LatLng? _nearFitAnchor'), isFalse);
     });
 

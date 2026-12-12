@@ -51,6 +51,9 @@ abstract class WebMapController {
     int durationMs = 1000,
     double? pitch,
     double? bearing,
+    // Closest the fit may go (null = no cap). The rider's approach follow
+    // uses 16.5 so a driver pulling up never zooms the map to the curb.
+    double? maxZoom,
   });
 
   /// Current zoom level.

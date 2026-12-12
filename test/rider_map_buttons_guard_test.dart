@@ -50,11 +50,13 @@ void main() {
     expect(modes, contains('..._remainingRoutePts(),'));
     expect(modes, contains('..._tripRoutePts,'));
     expect(modes, contains('cam.updateFollowFrame('));
-    expect(modes, contains('if (!follow) _fitWholeTrip();'));
+    // While the driver comes the camera frames the approach by itself
+    // (owner 2026-12-11): the button just hands it back.
+    expect(modes, contains('if (!follow && !_approachFollows) _fitWholeTrip();'));
     // The route is framed above the resting sheet and clear of the buttons.
     expect(modes, contains('double get _frameBottomPad => _bottomCardHeight + 32;'));
     expect(modes, contains('rightPadding: kTrackFrameButtonsPad,'));
-    expect(view, contains('final pts = _wholeTripPoints();'));
+    expect(modes, contains('final pts = _wholeTripPoints();'));
     expect(view, contains('if (_camFollow && _phase != _TrackPhase.completed) {'));
     expect(modes, contains('List<LatLng> _remainingRoutePts()'),
         reason: 'what is LEFT of the leg, not the whole leg');

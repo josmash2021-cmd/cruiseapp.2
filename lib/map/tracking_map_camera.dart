@@ -91,7 +91,11 @@ class TrackingMapCamera {
     double leftPadding = 44,
     double rightPadding = 44,
     int durationMs = 800,
-    double minZoom = 11.0,
+    // 5, not 11 (owner 2026-12-11, "si el driver está lejos no se ve ruta
+    // completa"): at 11 a phone shows ~9 km across, so a driver further out
+    // or a long trip was cut at the edges. 5 still keeps a bogus point from
+    // zooming out to the planet.
+    double minZoom = 5.0,
     double maxZoom = 16.0,
   }) async {
     if (_map == null || points.isEmpty) return;
@@ -587,10 +591,21 @@ class TrackingMapCamera {
     required Size screenSize,
     required double topPadding,
     required double bottomPadding,
-    double minZoom = 10.5,
+    double leftPadding = 32,
+    double rightPadding = 32,
+    double minZoom = 5.0,
     double maxZoom = 16.5,
   }) {
     if (_map == null || points.isEmpty) return;
+    // The box the route is framed in. Without it the route's centre went to
+    // the SCREEN centre — under the tall sheet at the bottom — while the
+    // zoom was sized for the box between the top guide and the sheet.
+    final framePad = mapbox.MbxEdgeInsets(
+      top: topPadding,
+      left: leftPadding,
+      bottom: bottomPadding,
+      right: rightPadding,
+    );
 
     final now = DateTime.now();
     final dtSec = _lastFollowFrameAt == null
@@ -636,6 +651,8 @@ class TrackingMapCamera {
         screenSize,
         topPadding,
         bottomPadding,
+        leftPadding: leftPadding,
+        rightPadding: rightPadding,
         minZoom: minZoom,
         maxZoom: maxZoom,
       );
@@ -658,6 +675,7 @@ class TrackingMapCamera {
                 zoom: _followTargetZoom,
                 bearing: 0,
                 pitch: 0,
+                padding: framePad,
               ),
               mapbox.MapAnimationOptions(duration: 850),
             )
@@ -708,6 +726,7 @@ class TrackingMapCamera {
           // Flat and north-up: the rider is reading a route, not driving it.
           bearing: 0,
           pitch: 0,
+          padding: framePad,
         ),
       )
           .then((_) {
@@ -1013,15 +1032,20 @@ double chaseAnchorY(double screenH, double topPadding, double bottomPadding) {
 /// area (the screen minus the cards at the top and bottom).
 ///
 /// Top-level and public so it can be unit-tested: it is pure arithmetic
-/// derived from Mapbox's own metres-per-pixel relation
-/// (`156543.03392 * cos(lat) / 2^zoom`), and a sign or unit slip in here
-/// would silently frame the whole approach wrong.
+/// derived from Mapbox's own metres-per-pixel relation for its 512-px tiles
+/// (`78271.51696 * cos(lat) / 2^zoom` metres per logical pixel), and a sign
+/// or unit slip in here would silently frame the whole approach wrong. It
+/// used 156543 — the 256-px tile figure — which framed everything one zoom
+/// level too close: the route came out twice the size of its box and ran
+/// off both edges.
 double zoomToFitSpan(
   LatLng a,
   LatLng b,
   Size screen,
   double topPadding,
   double bottomPadding, {
+  double leftPadding = 32,
+  double rightPadding = 32,
   double minZoom = 11.0,
   double maxZoom = 17.0,
 }) {
@@ -1030,7 +1054,7 @@ double zoomToFitSpan(
 
   // 32 px breathing room on each side; never let the usable box hit zero
   // (a card taller than the screen would otherwise divide by ~0).
-  final visibleW = math.max(screen.width - 64.0, 80.0);
+  final visibleW = math.max(screen.width - leftPadding - rightPadding, 80.0);
   final visibleH = math.max(screen.height - topPadding - bottomPadding, 80.0);
 
   // Floor the span so the zoom stops tightening once the two points sit on
@@ -1041,7 +1065,7 @@ double zoomToFitSpan(
   final spanY = math.max((b.latitude - a.latitude).abs() * 111320.0, 80.0);
 
   double zoomFor(double spanM, double px) =>
-      math.log(156543.03392 * cosLat * px / spanM) / math.ln2;
+      math.log(78271.51696 * cosLat * px / spanM) / math.ln2;
 
   final z = math.min(zoomFor(spanX, visibleW), zoomFor(spanY, visibleH));
   if (z.isNaN || z.isInfinite) return 15.0;

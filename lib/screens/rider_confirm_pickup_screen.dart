@@ -244,6 +244,16 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   Duration _mapLastTick = Duration.zero;
   bool _markersSyncing = false;
 
+  /// [_syncMiniMapMarkers] is running / was asked again while it ran.
+  /// Three callers (the GPS handler, the map tick and the layer setup)
+  /// used to overlap: each saw "no marker yet" while the first create was
+  /// still in flight and made its own — two cars and two gold dots.
+  bool _markerSyncRunning = false;
+  bool _markerSyncAgain = false;
+
+  /// The layer setup in flight: map-created and style-loaded both run it.
+  Future<void>? _layersSetup;
+
   /// Throttle for the distance/bearing refresh that rides the map ticker —
   /// the rider's own GPS can go quiet while the driver walks the last
   /// metres over, and the readout + arrow must not freeze on the last fix.
@@ -1477,17 +1487,41 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     }
   }
 
-  /// Rebuild everything the style load destroyed: annotation managers are
-  /// wiped when the style (re)loads, taking the rider dot and the car with
-  /// them. Runs once from map-created and again on every style-loaded — the
-  /// only two moments a fresh manager certainly sticks.
-  Future<void> _setupMiniMapLayers(mapbox.MapboxMap ctrl) async {
+  /// (Re)make the rider dot and car managers and draw them. Runs once from
+  /// map-created and again on every style-loaded — the only two moments a
+  /// fresh manager certainly sticks — and each run retires the set before it.
+  Future<void> _setupMiniMapLayers(mapbox.MapboxMap ctrl) {
+    // One at a time: the style-loaded run used to start while the
+    // map-created one was still awaiting, and both made managers.
+    final run = (_layersSetup ?? Future<void>.value())
+        .catchError((Object _) {})
+        .then((_) => _setupMiniMapLayersOnce(ctrl));
+    _layersSetup = run;
+    return run;
+  }
+
+  Future<void> _setupMiniMapLayersOnce(mapbox.MapboxMap ctrl) async {
+    if (!mounted || _miniMap != ctrl) return;
     try {
-      // A style reload killed the native side of these handles already —
-      // null them so the sync below re-creates instead of updating ghosts.
+      // A style load does NOT wipe the managers (Mapbox v11 keeps them and
+      // their annotations; the plugin never removes one by itself). Both
+      // runs of this used to make a fresh set next to the old one, and the
+      // old car and gold rider dot stayed frozen beside the live ones — the
+      // rider's "se duplica el carrito y el dot dorado" (2026-12-11).
+      // Retire the old set before making the new one.
+      final oldMgrs = <mapbox.BaseAnnotationManager?>[_riderDotMgr, _carMgr];
+      _riderDotMgr = null;
+      _carMgr = null;
       _riderDotAnnot = null;
       _riderHaloAnnot = null;
       _carAnnot = null;
+      for (final old in oldMgrs) {
+        if (old == null) continue;
+        try {
+          await ctrl.annotations.removeAnnotationManager(old);
+        } catch (_) {}
+      }
+      if (!mounted || _miniMap != ctrl) return;
 
       final dots = await ctrl.annotations.createCircleAnnotationManager();
       if (!mounted || _miniMap != ctrl) return;
@@ -1582,6 +1616,22 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   /// driver car to its smoothed position. Called on the map tick, on every
   /// accepted rider fix, and once after the map sets up.
   Future<void> _syncMiniMapMarkers() async {
+    if (_markerSyncRunning) {
+      _markerSyncAgain = true; // the running pass goes once more
+      return;
+    }
+    _markerSyncRunning = true;
+    try {
+      do {
+        _markerSyncAgain = false;
+        await _syncMiniMapMarkersOnce();
+      } while (_markerSyncAgain && mounted);
+    } finally {
+      _markerSyncRunning = false;
+    }
+  }
+
+  Future<void> _syncMiniMapMarkersOnce() async {
     final dots = _riderDotMgr;
     final rLat = _riderRaw?.latitude, rLng = _riderRaw?.longitude;
     if (dots != null && rLat != null && rLng != null) {

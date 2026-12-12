@@ -145,13 +145,13 @@ class TestPinGeneration:
 
 
 @pytest.mark.asyncio
-async def test_confirm_answers_before_the_push(
+async def test_confirm_answers_at_once_and_sends_no_push(
         client, db, test_rider, test_driver, fs_fake, monkeypatch):
     """Owner 2026-12-12, "cuando el conductor mete el código se tarda": the
     answer waited for an FCM round trip to the driver's OWN phone, and the
-    blocking Firestore write ran on the event loop. The driver is answered
-    first; the write runs in a worker thread and the push goes after."""
-    import asyncio
+    blocking Firestore write ran on the event loop. Then the owner approved
+    https://claude.ai/artifact/RYCSVoCtDLb1KcKF3QPm1H: no push at all — the
+    code card turns green in the app. The write runs in a worker thread."""
     import threading
     rider, _ = test_rider
     driver, dtoken = test_driver
@@ -159,14 +159,12 @@ async def test_confirm_answers_before_the_push(
     await db.commit()
     trip = await _make_trip(db, rider, driver)
 
-    push_started = asyncio.Event()
-    release_push = asyncio.Event()
+    pushes = []
 
-    async def _slow_push(*args, **kwargs):
-        push_started.set()
-        await release_push.wait()
+    async def _push(*args, **kwargs):
+        pushes.append(kwargs.get("data") or args)
 
-    monkeypatch.setattr(trips_router, "_send_fcm_push_async", _slow_push)
+    monkeypatch.setattr(trips_router, "_send_fcm_push_async", _push)
     loop_thread = threading.get_ident()
     write_threads = []
     real_sync = fs_fake.sync_rider_confirmed_pickup
@@ -177,18 +175,16 @@ async def test_confirm_answers_before_the_push(
 
     monkeypatch.setattr(fs_fake, "sync_rider_confirmed_pickup", _sync)
 
-    resp = await asyncio.wait_for(client.post(
+    resp = await client.post(
         f"/trips/{trip.id}/pickup-pin/confirm",
         json={"pin": "KMFE"},
         headers=_driver_headers(dtoken),
-    ), timeout=5)
+    )
     assert resp.status_code == 200, resp.text
     assert fs_fake.confirmed == [trip.id]
     assert write_threads and write_threads[0] != loop_thread, (
         "the Firestore write must run off the event loop")
-    # The push was launched, and it never held the answer above.
-    await asyncio.wait_for(push_started.wait(), timeout=2)
-    release_push.set()
+    assert pushes == [], "no push to the driver who typed the code"
 
 
 @pytest.mark.asyncio

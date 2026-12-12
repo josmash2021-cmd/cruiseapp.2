@@ -314,7 +314,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
   bool _pinSubmitting = false;
   bool _pinLocked = false;
   Timer? _pinLockTimer;
-  String? _pinError; // 'invalid' | 'locked'
+  String? _pinError; // 'invalid' | 'locked' | 'network'
 
   /// True exactly while [_buildSlideWaitingForRider] is the active phase
   /// widget — never before arriving, never after the ride started.
@@ -2821,7 +2821,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
 
   void _onPinChanged(String value) {
     if (_pinLocked || _pinSubmitting) return;
-    if (_pinError == 'invalid') _pinError = null;
+    if (_pinError == 'invalid' || _pinError == 'network') _pinError = null;
     if (value.length == 4) {
       _pinFocusNode.unfocus();
       _submitPickupPin();
@@ -2844,10 +2844,9 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
       // on this flag, so its late write causes no double haptic/banner.
       setState(() => _riderConfirmedPickup = true);
       _showConfirmBanner();
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-        content: Text(S.of(context).pickupCodeMatched),
-        behavior: SnackBarBehavior.floating,
-      ));
+      // No gold bar (owner 2026-12-12, https://claude.ai/artifact/RYCSVoCtDLb1KcKF3QPm1H):
+      // the green boxes and the unlocked slider already say it, and the bar
+      // sat on "Desliza para recoger" right when it had to be used.
     } on ApiException catch (e) {
       if (!mounted) return;
       _pinCtrl.clear();
@@ -2871,22 +2870,15 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
         });
       } else {
         // 409 / 422 / 503 — nothing client-side to fix, or a transient
-        // write failure on a correct code: neutral note, fresh boxes.
-        setState(() {});
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-          content: Text(S.of(context).networkError),
-          behavior: SnackBarBehavior.floating,
-        ));
+        // write failure on a correct code: a neutral note INSIDE the code
+        // card, fresh boxes — never a bar over the slider (2026-12-12).
+        setState(() => _pinError = 'network');
       }
     } catch (e) {
       debugPrint('[Driver] pickup PIN confirm failed: $e');
       if (!mounted) return;
       _pinCtrl.clear();
-      setState(() {});
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-        content: Text(S.of(context).networkError),
-        behavior: SnackBarBehavior.floating,
-      ));
+      setState(() => _pinError = 'network');
     } finally {
       if (mounted) setState(() => _pinSubmitting = false);
     }
@@ -2900,7 +2892,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     const pinGold = Color(0xFFE8C547);
     const pinRed = Color(0xFFEF4444);
     final pin = _pinCtrl.text;
-    final hasError = _pinError != null;
+    final hasError = _pinError == 'invalid' || _pinError == 'locked';
     final accent = hasError ? pinRed : pinGold;
     // The boxes count as part of the field (see _buildNavPickupCode).
     return TextFieldTapRegion(
@@ -3021,6 +3013,15 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
                 ),
               ),
             ],
+            if (_pinError == 'network') ...[
+              const SizedBox(height: 8),
+              Text(
+                s.pickupCodeNetwork,
+                style: const TextStyle(
+                  color: pinGold, fontSize: 11.5, fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -3040,7 +3041,8 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     const green = Color(0xFF4ADE80);
     final pin = _pinCtrl.text;
     final ok = _riderConfirmedPickup;
-    final hasError = !ok && _pinError != null;
+    final hasError = !ok && (_pinError == 'invalid' || _pinError == 'locked');
+    final netNote = !ok && _pinError == 'network';
     // The boxes count as part of the field: without the tap region,
     // onTapOutside closed the keyboard on finger-down and onTap opened it
     // again — a flicker on every tap.
@@ -3185,6 +3187,16 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
                     : s.pickupCodeInvalid,
                 style: const TextStyle(
                     color: red, fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ],
+            // The code did not reach the server: said here, in gold, where
+            // the driver is looking — not on a bar over the slider.
+            if (netNote) ...[
+              const SizedBox(height: 8),
+              Text(
+                s.pickupCodeNetwork,
+                style: const TextStyle(
+                    color: gold, fontSize: 12.5, fontWeight: FontWeight.w600),
               ),
             ],
           ],

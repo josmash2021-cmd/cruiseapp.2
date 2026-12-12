@@ -1998,19 +1998,10 @@ async def confirm_pickup_pin(trip_id: int, body: PickupPinIn,
     if not synced:
         raise HTTPException(503, "Could not notify the driver app")
 
-    # The driver who typed the code is answered NOW; the push to their own
-    # phone goes after (it held this answer — and "Desliza para recoger" —
-    # for a whole FCM round trip).
-    if user.fcm_token:
-        _safe_create_task(_send_fcm_push_async(
-            user.fcm_token,
-            title="Tu pasajero está contigo",
-            body="El código de recogida coincidió — puedes iniciar el viaje.",
-            title_en="Your rider is with you",
-            body_en="The pickup code matched — you can start the trip.",
-            locale=user_lang(user),
-            data={"type": "rider_confirmed_pickup", "trip_id": str(trip.id)},
-        ), name=f"pin_push_{trip.id}")
+    # No push to the driver who typed the code (owner 2026-12-12,
+    # https://claude.ai/artifact/RYCSVoCtDLb1KcKF3QPm1H): it showed "Tu
+    # pasajero está contigo" over the navigation and filled the Bandeja, while
+    # the code card already turns green and unlocks the slider in the app.
 
     logging.info("[PickupPin] Trip %s confirmed by driver %s via PIN", trip.id, user.id)
     return {"status": "ok", "synced": True}

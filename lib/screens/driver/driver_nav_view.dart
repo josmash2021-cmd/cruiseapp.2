@@ -394,6 +394,12 @@ class DriverNavViewState extends State<DriverNavView>
   // the dropoff leg; on the pickup leg it is nobody's business yet.
   mapbox.PointAnnotation? _stopAnnot;
   bool _annotWriteBusy = false;
+
+  /// A native arrow may be on the map with no handle: a create or update
+  /// that timed out can still land natively. While the overlay draws the
+  /// arrow nothing else would clear it — the watchdog sweeps it (owner
+  /// 2026-12-12, "no tenga un duplicado de flecha").
+  bool _nativeArrowMaybeLeft = false;
   // Every annotation pigeon call is bounded by this (audit D1): a call the
   // dead PlatformView never answers must not hold the latch above forever.
   static const _annotIpcTimeout = Duration(milliseconds: 1500);
@@ -1005,12 +1011,10 @@ class DriverNavViewState extends State<DriverNavView>
       // dot — after the slide to pick up there is nobody left to show.
       _riderFixAt = null;
       if (_riderLabelPos != null) setState(() => _riderLabelPos = null);
-      final pin = _riderPinAnnot;
       _riderPinAnnot = null;
       final mgr = _riderMgr;
-      if (mgr != null && pin != null) {
-        mgr.delete(pin).catchError((Object _) {});
-      }
+      // Every rider pin, not just the handle we hold (rule 17).
+      if (mgr != null) mgr.deleteAll().catchError((Object _) {});
       _onDestinationChanged();
     } else if (!widget.toPickup &&
         oldWidget.dropoffLatLng != widget.dropoffLatLng) {
@@ -3415,6 +3419,7 @@ class DriverNavViewState extends State<DriverNavView>
       // handle so the next tick — or the watchdog — recreates it.
       debugPrint('[Nav] arrow create/update failed: $e');
       _driverAnnot = null;
+      _nativeArrowMaybeLeft = true;
       _lastSentLat = null;
       _lastSentLng = null;
       _lastSentBearing = null;
@@ -3480,10 +3485,15 @@ class DriverNavViewState extends State<DriverNavView>
     _lastSentLat = null;
     _lastSentLng = null;
     _lastSentBearing = null;
-    if (annot == null || mgr == null) return;
-    unawaited(
-        mgr.delete(annot).timeout(_annotIpcTimeout).catchError((Object e) {
+    if (mgr == null) return;
+    if (annot == null && !_nativeArrowMaybeLeft) return;
+    _nativeArrowMaybeLeft = false;
+    // deleteAll, not delete(annot): this manager holds only the arrow, and a
+    // delete by id that fails silently (rule 17) — or a create that timed
+    // out and landed anyway — left a frozen second arrow next to the overlay.
+    unawaited(mgr.deleteAll().timeout(_annotIpcTimeout).catchError((Object e) {
       debugPrint('[Nav] arrow delete failed: $e');
+      _nativeArrowMaybeLeft = true; // the watchdog tries again
     }));
   }
 
@@ -3504,7 +3514,10 @@ class DriverNavViewState extends State<DriverNavView>
         await _dot.build(this, _onDotTick, onFrame: _onDotFrame);
         if (!mounted) return;
       }
-      if (_arrowOverlayMode) return;
+      if (_arrowOverlayMode) {
+        if (_nativeArrowMaybeLeft) _deleteNativeArrow();
+        return;
+      }
       if (_driverAnnot == null) unawaited(_updateDriverAnnotation());
     });
   }
@@ -3570,6 +3583,16 @@ class DriverNavViewState extends State<DriverNavView>
             isPickup: true,
             radius: 32,
           );
+          if (!mounted || !identical(mgr, _riderMgr) || !widget.toPickup) {
+            return;
+          }
+          // Rule 17 (owner 2026-12-12, "no tenga un duplicado… de la
+          // ubicación del pasajero"): this manager holds only the rider's
+          // pin. An update that failed nulled the handle below while the old
+          // pin stayed on the map — the next create made a second one.
+          try {
+            await mgr.deleteAll();
+          } catch (_) {}
           if (!mounted || !identical(mgr, _riderMgr) || !widget.toPickup) {
             return;
           }

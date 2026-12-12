@@ -6315,6 +6315,11 @@ class S {
   String get pickupCodeTooManyAttempts => _es
       ? 'Demasiados intentos — intenta más tarde'
       : 'Too many attempts — try again later';
+  /// The code did not reach the server (2026-12-12): shown inside the
+  /// code card, never as a bar over the slider.
+  String get pickupCodeNetwork => _es
+      ? 'No se pudo verificar. Revisa tu conexión e inténtalo otra vez.'
+      : "Couldn't verify the code. Check your connection and try again.";
   String get pickupCodeMatched => _es
       ? 'Código confirmado — ya puedes iniciar'
       : 'Code confirmed — you can start now';

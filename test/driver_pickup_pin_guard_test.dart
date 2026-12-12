@@ -135,7 +135,10 @@ void main() {
           reason: 'the pill must morph into Start Ride immediately, '
               'not a Firestore round-trip later');
       expect(body.contains('HapticService.heavyImpact()'), isTrue);
-      expect(body.contains('pickupCodeMatched'), isTrue);
+      // No gold bar on success (owner 2026-12-12,
+      // https://claude.ai/artifact/RYCSVoCtDLb1KcKF3QPm1H): the boxes turn
+      // green and the slider unlocks — the bar covered that slider.
+      expect(body.contains('showSnackBar'), isFalse);
     });
 
     test('403 → red shake + pickupCodeInvalid, boxes cleared for retry', () {
@@ -160,9 +163,14 @@ void main() {
           reason: 'locked-out input must not open the keyboard');
     });
 
-    test('409/503/network → neutral SnackBar, retry stays possible', () {
+    test('409/503/network → neutral note inside the card, retry stays possible',
+        () {
       final body = bodyOf('Future<void> _submitPickupPin() async {');
-      expect(body.contains('networkError'), isTrue);
+      expect(body.contains("_pinError = 'network'"), isTrue);
+      expect(body.contains('showSnackBar'), isFalse,
+          reason: 'never a bar over "Desliza para recoger" (2026-12-12)');
+      expect(src.contains('if (netNote) ...['), isTrue);
+      expect(src.contains('s.pickupCodeNetwork'), isTrue);
       expect(body.contains('_pinSubmitting = false'), isTrue,
           reason: 'the submitting flag must reset or retry is impossible');
     });

@@ -83,7 +83,12 @@ void main() {
       expect(wd.contains('_dot.build(this, _onDotTick, onFrame: _onDotFrame)'),
           isTrue);
       expect(wd.contains('if (_driverAnnot == null)'), isTrue);
-      expect(wd.contains('if (_arrowOverlayMode) return;'), isTrue,
+      // While following the overlay owns the arrow: the watchdog only
+      // sweeps a possible ghost (2026-12-12), never creates a native one.
+      final overlay = wd.indexOf('if (_arrowOverlayMode) {');
+      expect(overlay, isNonNegative);
+      final branch = wd.substring(overlay, wd.indexOf('return;', overlay));
+      expect(branch.contains('_updateDriverAnnotation'), isFalse,
           reason: 'while following the overlay owns the arrow — no native '
               'create from the watchdog');
     });
@@ -143,9 +148,11 @@ void main() {
       expect(fly.contains('map.flyTo('), isFalse,
           reason: 'a native flyTo while following races the per-frame '
               'setCamera and the camera jumps');
-      final del = bodyOf(nav, 'void _deleteNativeArrow() {', maxLen: 600);
+      final del = bodyOf(nav, 'void _deleteNativeArrow() {', maxLen: 1200);
       final nullIdx = del.indexOf('_driverAnnot = null;');
-      final delIdx = del.indexOf('mgr.delete(annot)');
+      // deleteAll on the arrow's own manager (2026-12-12): a delete by
+      // handle that failed silently left a second arrow.
+      final delIdx = del.indexOf('mgr.deleteAll()');
       expect(nullIdx, isNonNegative);
       expect(delIdx, greaterThan(nullIdx),
           reason: 'house rule: null the handle BEFORE the fire-and-forget '

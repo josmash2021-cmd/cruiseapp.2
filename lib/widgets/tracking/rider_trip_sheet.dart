@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
@@ -70,8 +71,18 @@ final SpringDescription _riderSheetSpring =
 
 const double _kScrimBlur = 14;
 const double _kScrimDim = 0.34;
-const double _kCommitDrag = 48;
-const double _kCommitSpeed = 300; // px/s
+// A swipe opens or closes it (owner 2026-12-13: "si lo deslizan no se abre
+// todo, hay que dejarlo presionado y arrastrarlo"). The drag is measured
+// from the finger's DOWN point (DragStartBehavior.down), so the 18 px the
+// recognizer needs before it starts count too, and a short swipe whose
+// speed reads 0 (too few samples for an estimate) still commits at 24 px.
+const double _kCommitDrag = 24;
+const double _kCommitSpeed = 150; // px/s
+
+// The resting face takes touches until the sheet is clearly opening, not
+// only at exactly 0: a close that stops a hair short (a body pull whose
+// scroll ended without its notification) left every face button dead.
+const double _kFaceLive = 0.35;
 
 /// The handle strip on top of both the face and the body.
 const double _kHandleH = 24;
@@ -84,7 +95,8 @@ class _RiderTripSheetState extends State<RiderTripSheet>
     ..addStatusListener((st) {
       if ((st == AnimationStatus.completed ||
               st == AnimationStatus.dismissed) &&
-          !_dragging) {
+          !_dragging &&
+          !_bodyPulling) {
         final v = _sheet.value;
         if (v != 0 && v != 1) _sheet.value = v < 0.5 ? 0 : 1;
         if (_sheet.value == 0) widget.onClosed?.call();
@@ -96,6 +108,10 @@ class _RiderTripSheetState extends State<RiderTripSheet>
   double _drag = 0;
   double _dragFrom = 0;
   bool _dragging = false;
+  // A scroll in the open body that may move the sheet (pull down at its
+  // top). Kept apart from [_dragging]: a scroll whose end notification
+  // never arrives must not keep the sheet from settling for good.
+  bool _bodyPulling = false;
   double _pull = 0;
   bool _hint = false;
   bool _hintDone = false;
@@ -155,6 +171,9 @@ class _RiderTripSheetState extends State<RiderTripSheet>
     // search field): a field that stays focused at opacity 0 keeps the
     // keyboard up over the resting sheet.
     if (!open) FocusManager.instance.primaryFocus?.unfocus();
+    // Settling = no finger is moving the sheet any more.
+    _dragging = false;
+    _bodyPulling = false;
     final v = -velocityPx / _travel;
     final sim =
         SpringSimulation(_riderSheetSpring, _sheet.value, open ? 1.0 : 0.0, v);
@@ -215,7 +234,7 @@ class _RiderTripSheetState extends State<RiderTripSheet>
   bool _onBodyScroll(ScrollNotification n) {
     if (n is ScrollStartNotification && n.dragDetails != null) {
       _pull = 0;
-      _dragging = true;
+      _bodyPulling = true;
       _sheet.stop();
     } else if (n is OverscrollNotification &&
         n.dragDetails != null &&
@@ -228,8 +247,8 @@ class _RiderTripSheetState extends State<RiderTripSheet>
         (n.scrollDelta ?? 0) > 0) {
       _pull = math.max(0.0, _pull - n.scrollDelta!);
       _sheet.value = (1 - _pull / _travel).clamp(0.0, 1.0);
-    } else if (n is ScrollEndNotification && _dragging) {
-      _dragging = false;
+    } else if (n is ScrollEndNotification && _bodyPulling) {
+      _bodyPulling = false;
       if (_pull <= 0 && _sheet.value > 0 && _sheet.value < 1) {
         // A scroll that began mid-open stopped the spring: finish it.
         _settle(_sheet.value >= 0.5);
@@ -261,7 +280,12 @@ class _RiderTripSheetState extends State<RiderTripSheet>
             overscroll: false,
             physics: const ClampingScrollPhysics(),
           ),
-          child: SingleChildScrollView(child: widget.body),
+          child: SingleChildScrollView(
+            // the pull-down that closes it counts from the finger's down
+            // point too, like the sheet's own drag
+            dragStartBehavior: DragStartBehavior.down,
+            child: widget.body,
+          ),
         ),
       ),
     );
@@ -273,13 +297,14 @@ class _RiderTripSheetState extends State<RiderTripSheet>
         final sheet = GestureDetector(
           key: const ValueKey('rider-sheet'),
           behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
           onVerticalDragStart: _dragStart,
           onVerticalDragUpdate: _dragUpdate,
           onVerticalDragEnd: _dragEnd,
           onVerticalDragCancel: _dragCancel,
           // A tap anywhere on the resting sheet (outside its buttons) opens it.
           onTap: () {
-            if (_sheet.value < 0.02) _setOpen(true);
+            if (_sheet.value < _kFaceLive) _setOpen(true);
           },
           child: GlassSurface(
             blur: kGlassSheetBlurOpen,
@@ -324,7 +349,7 @@ class _RiderTripSheetState extends State<RiderTripSheet>
                   },
                   children: [
                     IgnorePointer(
-                      ignoring: t > 0.02,
+                      ignoring: t > _kFaceLive,
                       child: Opacity(
                         opacity: (1 - t / 0.4).clamp(0.0, 1.0),
                         child: widget.face,

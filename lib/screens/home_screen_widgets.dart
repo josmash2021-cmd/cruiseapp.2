@@ -1036,73 +1036,13 @@ extension _HomeScreenWidgets on _HomeScreenState {
               Positioned.fill(
                 child: ListenableBuilder(
                   listenable: _miniDotFrame,
-                  builder: (_, __) => Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // "You" tag — gold bubble with a tail, exactly the
-                        // tooltip style the rider pointed at: gold fill,
-                        // black bold text, tiny diamond tail underneath.
-                        // Painted ~20px lower than its layout slot so the
-                        // tail tip lands exactly on the dot's white ring
-                        // (the ring's top edge sits ~25px inside the 64px
-                        // overlay box; layout itself stays put, so the dot
-                        // keeps marking the real position).
-                        Transform.translate(
-                          offset: const Offset(0, 20),
-                          child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: _gold,
-                                borderRadius: BorderRadius.circular(9),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.45),
-                                    blurRadius: 6,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
-                              ),
-                              child: Text(
-                                S.of(context).cruiseYouColumn,
-                                style: const TextStyle(
-                                  color: Colors.black,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 0.3,
-                                ),
-                              ),
-                            ),
-                            // The tail — a gold square rotated 45°, tucked
-                            // under the bubble so it reads as one tooltip.
-                            Transform.translate(
-                              offset: const Offset(0, -4),
-                              child: Transform.rotate(
-                                angle: 0.785398,
-                                child: Container(
-                                  width: 8,
-                                  height: 8,
-                                  color: _gold,
-                                ),
-                              ),
-                            ),
-                          ],
-                          ),
-                        ),
-                        const SizedBox(height: 1),
-                        // Always the plain gold dot — never the arrow. The
-                        // rider's own spot reads as a place, not a vehicle.
-                        GoldLocationDotOverlay(
-                          bearing: _homeDot.bearing,
-                          heading: false,
-                          size: 64,
-                        ),
-                      ],
-                    ),
+                  // The dot's centre is the card's centre = the rider's fix
+                  // (the camera is held there). HomeYouMarker hangs the "Tú"
+                  // tag off the dot; the old Center(Column[tag, dot]) put the
+                  // dot ~16 px (~35 m) south of the real spot (2026-12-13).
+                  builder: (_, __) => HomeYouMarker(
+                    label: S.of(context).cruiseYouColumn,
+                    bearing: _homeDot.bearing,
                   ),
                 ),
               ),

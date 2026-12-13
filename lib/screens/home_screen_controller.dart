@@ -411,20 +411,24 @@ extension _HomeScreenController on _HomeScreenState {
     _lastGpsFixAt = DateTime.now();
     _locationSub?.cancel();
     _locationSub = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.bestForNavigation,
-        distanceFilter: 0, // Every GPS fix
-      ),
+      // Same settings as the stream in _fetchCurrentLocation (2026-12-13):
+      // the bare LocationSettings floors Android at one fix per 5 s, so on
+      // the preloaded start (most opens) the dot lagged the rider.
+      locationSettings: riderLocationSettings(distanceFilter: 0),
     ).listen(
       (Position p) {
         if (!mounted) return;
         _lastGpsFixAt = DateTime.now();
         final ll = LatLng(p.latitude, p.longitude);
         _currentLatLng = ll;
+        _headingSource.onFix(p);
         // Feed the mini map dot + throttled follow camera (same hooks as
         // the listener in _fetchCurrentLocation — the preloaded startup
-        // path runs its stream here).
-        _feedHomeDot(ll.latitude, ll.longitude);
+        // path runs its stream here), with the fix's accuracy and time so
+        // SmoothMotion weighs it like the other path does.
+        _feedHomeDot(ll.latitude, ll.longitude,
+            accuracyM: p.accuracy,
+            timestampMs: p.timestamp.millisecondsSinceEpoch.toDouble());
         _recenterHomeMiniMap();
       },
       onError: (e) {

@@ -1828,13 +1828,45 @@ _RATE_LIMIT = 3000        # max requests per IP per window (1500+ users + SSE + 
 _RATE_WINDOW = 60         # per this many seconds
 
 
-async def _rate_limit_check(path: str, method: str, client_ip: str) -> tuple[int, dict] | None:
+def _rate_limit_subject(scope) -> str | None:
+    """Who a request counts against: the signed-in account, when it carries
+    a valid access token (2026-12-13). Nearly every driver reaches the server
+    through the same two addresses (152.233.23.193/.194), so a per-address
+    bucket was ONE bucket for the whole fleet: a reservation pushed to 42
+    drivers made every app refresh at once and, for a minute, everyone got
+    429 — going online, claiming the reservation (#862, 2026-12-12 2:26 PM),
+    notifications. Only a token signed with our secret counts (a made-up
+    "Bearer" string cannot buy a fresh bucket); anything else stays per IP."""
+    for name, value in scope.get("headers") or ():
+        if name != b"authorization":
+            continue
+        try:
+            raw = value.decode("latin-1")
+        except Exception:
+            return None
+        if not raw.startswith("Bearer "):
+            return None
+        try:
+            from utils.security import decode_access_token
+            payload = decode_access_token(raw[7:].strip())
+            if payload.get("type") != "access":
+                return None
+            return f"user{int(payload['sub'])}"
+        except Exception:
+            return None
+    return None
+
+
+async def _rate_limit_check(path: str, method: str, client_ip: str,
+                            subject: str | None = None) -> tuple[int, dict] | None:
     """One rate-limit decision (ported verbatim from rate_limit_middleware).
 
     Returns (status, payload) when the request must be short-circuited,
-    None when it may pass. The logic is identical to the old middleware —
-    only the plumbing around it changed.
+    None when it may pass. `subject` (the signed-in account, see
+    _rate_limit_subject) replaces the IP for the general API tier and the
+    flood cap; sign-in and payments stay per IP.
     """
+    who = subject or client_ip
     # Staging load-test escape hatch (NEVER set in prod): the per-IP tiers
     # throttle real clients, and a load test IS thousands of clients from
     # one build machine — without this we measured the limiter, not the
@@ -1874,7 +1906,7 @@ async def _rate_limit_check(path: str, method: str, client_ip: str) -> tuple[int
                 _check = _tiered_rate_limiter.check(f"pay:{client_ip}", max_requests=30, window_seconds=60)
             else:
                 # General API: 100 req/min per IP
-                _check = _tiered_rate_limiter.check(f"api:{client_ip}", max_requests=100, window_seconds=60)
+                _check = _tiered_rate_limiter.check(f"api:{who}", max_requests=100, window_seconds=60)
             # Await if the limiter is async (Redis backend), otherwise it's already done
             if inspect.isawaitable(_check):
                 await _check
@@ -1886,7 +1918,7 @@ async def _rate_limit_check(path: str, method: str, client_ip: str) -> tuple[int
     # in multi-instance deployments when REDIS_URL is configured.
     try:
         _check = _tiered_rate_limiter.check(
-            f"ddos:{client_ip}", max_requests=_RATE_LIMIT, window_seconds=_RATE_WINDOW
+            f"ddos:{who}", max_requests=_RATE_LIMIT, window_seconds=_RATE_WINDOW
         )
         if inspect.isawaitable(_check):
             await _check
@@ -2045,7 +2077,8 @@ class CoreGatewayMiddleware:
         client_ip = client[0] if client else "unknown"
 
         # ── Layer 3: rate limiting ──
-        blocked = await _rate_limit_check(path, method, client_ip)
+        blocked = await _rate_limit_check(
+            path, method, client_ip, _rate_limit_subject(scope))
         if blocked is not None:
             await _asgi_json_response(send, blocked[1], blocked[0])
             return

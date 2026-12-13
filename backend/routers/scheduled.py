@@ -473,6 +473,8 @@ async def claim_scheduled_trip(
     db.add(offer)
     await db.commit()
     await db.refresh(trip)
+    from services.socketio_service import notify_rider_ride_changed
+    _safe_create_task(notify_rider_ride_changed(trip.rider_id, trip.id, trip.status))
     # His access to the trip doc (firestore.rules) before the answer.
     if _HAS_FIRESTORE:
         await firestore_sync.grant_trip_access_now(trip.id, user.id)
@@ -680,6 +682,8 @@ async def start_scheduled_trip(
 
     trip.status = "driver_en_route"
     await db.commit()
+    from services.socketio_service import notify_rider_ride_changed
+    _safe_create_task(notify_rider_ride_changed(trip.rider_id, trip.id, "driver_en_route"))
 
     logging.info("[Scheduled] Driver %d started scheduled trip %d", user.id, trip.id)
 

@@ -2849,6 +2849,9 @@ async def update_trip_status(trip_id: int, request: Request, status: str = Query
         except Exception as e:
             logging.error("[Split] credit failed for trip %s: %s", trip_id, e)
 
+    from services.socketio_service import notify_rider_ride_changed
+    _safe_create_task(notify_rider_ride_changed(trip.rider_id, trip.id, canonical_new))
+
     # --- FCM push notifications ===
     try:
         rider_res = await db.execute(select(User).where(User.id == trip.rider_id))

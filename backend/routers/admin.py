@@ -446,6 +446,9 @@ async def admin_update_trip(trip_id: int, body: AdminUpdateTripIn, db: AsyncSess
     # the panel never reached Socket.io, the SSE bus or the rider's phone:
     # the apps only learned it from the Firestore mirror or their polls
     # (owner 2026-11-05: "funciona lento, no responde a veces").
+    if "status" in update_data or "driver_id" in update_data:
+        from services.socketio_service import notify_rider_ride_changed
+        _safe_create_task(notify_rider_ride_changed(trip.rider_id, trip.id, trip.status))
     if "status" in update_data:
         try:
             _safe_create_task(emit_trip_status(

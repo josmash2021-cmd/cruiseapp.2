@@ -2728,6 +2728,8 @@ async def _release_reservation(db, trip, now, minutes_until, why: str) -> bool:
         db.add(DispatchOffer(trip_id=trip.id, driver_id=released_driver_id,
                              status=RELEASED_OFFLINE))
     await db.commit()
+    from services.socketio_service import notify_rider_ride_changed
+    _safe_create_task(notify_rider_ride_changed(trip.rider_id, trip.id, trip.status))
     logging.warning(
         "[Reserved] trip=%d released (%s): driver %s (%.0f min until pickup) "
         "— back on the board, not for that driver",

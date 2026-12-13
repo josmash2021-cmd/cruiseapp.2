@@ -26,6 +26,14 @@ import 'network_service.dart';
 ///   SocketService.driverLocationStream.listen((data) => ...);
 ///   SocketService.tripStatusStream.listen((data) => ...);
 class SocketService {
+  /// The server says one of this rider's rides changed (2026-12-13, owner:
+  /// "debe actualizarse en tiempo real sin necesidad de cerrar y abrir la
+  /// aplicación"): a reservation started, a driver took it or let it go.
+  /// main.dart forwards it to HomeScreen.scheduledRideRefresh, the signal
+  /// Inicio, the reservation page and Programar already obey — so it lands
+  /// at once even when the push is late or never arrives.
+  static final rideChanged = ValueNotifier<int>(0);
+
   static io.Socket? _socket;
   static bool _initialized = false;
   static bool _connected = false;
@@ -352,6 +360,11 @@ class SocketService {
       _tripStatusController.add(map);
       _logLatency(map['timestamp'], 'trip_status');
       debugPrint('[Socket.io] Trip status: ${map['status']}');
+    });
+
+    _socket!.on('ride_changed', (data) {
+      debugPrint('[Socket.io] ride_changed: ${_toMap(data)['status']}');
+      rideChanged.value++;
     });
 
     _socket!.on('driver_assigned', (data) {

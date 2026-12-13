@@ -602,6 +602,25 @@ async def emit_trip_status(
     await sio.emit("trip_status_update", payload, room=f"trip:{trip_id}")
 
 
+async def notify_rider_ride_changed(rider_id, trip_id, status) -> None:
+    """One of this rider's rides changed (2026-12-13, owner: "debe
+    actualizarse en tiempo real sin necesidad de cerrar y abrir la
+    aplicación"). Sent to the rider's own room: Inicio, the reservation page
+    and Programar re-read the ride at once — a reservation that started opens
+    even when the push is late or never comes. Ids and status only."""
+    if not rider_id:
+        return
+    try:
+        await sio.emit(
+            "ride_changed",
+            {"trip_id": trip_id, "status": status,
+             "timestamp": int(time.time() * 1000)},
+            room=f"user:{int(rider_id)}",
+        )
+    except Exception as e:
+        logger.warning("[Socket.io] ride_changed for rider %s failed: %s", rider_id, e)
+
+
 async def notify_user(user_id: int, event: str, data: dict) -> None:
     """Send a targeted notification to a specific user."""
     await sio.emit(event, data, room=f"user:{user_id}")

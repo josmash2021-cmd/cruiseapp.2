@@ -2302,6 +2302,10 @@ async def _announce_driver_assignment(
     # lands after it.
     if _HAS_FIRESTORE and trip:
         await firestore_sync.grant_trip_access_now(trip.id, driver_id)
+    if trip and trip.rider_id:
+        from services.socketio_service import notify_rider_ride_changed
+        _safe_create_task(notify_rider_ride_changed(
+            trip.rider_id, trip.id, accepted_status))
     # Sync to Firestore so rider sees driver assigned in real time (non-blocking)
     if _HAS_FIRESTORE and trip:
         async def _sync_firestore_accept():
@@ -3326,6 +3330,8 @@ async def _reassign_reservation(db, trip, mode: str, body) -> dict:
         await clear_not_for_driver(db, trip.id, target.id)
     await db.commit()
     await db.refresh(trip)
+    from services.socketio_service import notify_rider_ride_changed
+    _safe_create_task(notify_rider_ride_changed(trip.rider_id, trip.id, trip.status))
     logging.warning(
         "[ReassignReservation] trip=%d previous_driver=%s mode=%s target=%s",
         trip.id, previous_driver_id, mode, target.id if target else None,
@@ -3540,6 +3546,8 @@ async def admin_reassign_trip(
     trip.rider_approach_notified_at = None
     trip.status = "requested"
     await db.commit()
+    from services.socketio_service import notify_rider_ride_changed
+    _safe_create_task(notify_rider_ride_changed(trip.rider_id, trip_id, "requested"))
 
     # Whatever was still ringing for this trip is superseded.
     old_task = _cascade_tasks.pop(trip_id, None)

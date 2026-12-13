@@ -1501,6 +1501,10 @@ void main() async {
         const SystemUiOverlayStyle(),
       );
       debugPrint('[Perf] runApp: ${perfStopwatch.elapsedMilliseconds}ms');
+      // A ride of this rider changed (socket, real time): the same refresh a
+      // foreground push gives — Inicio opens a reservation that started.
+      SocketService.rideChanged
+          .addListener(() => HomeScreen.scheduledRideRefresh.value++);
       runApp(const UberCloneApp());
     },
     (error, stack) {

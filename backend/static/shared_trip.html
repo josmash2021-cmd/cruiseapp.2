@@ -1,267 +1,642 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Cruise — Live Trip Tracking</title>
-    <!-- OG Meta Tags for social sharing -->
-    <meta property="og:title" content="Cruise — Live Trip Tracking">
-    <meta property="og:description" content="Track this ride live on the map. Powered by Cruise.">
-    <meta property="og:type" content="website">
-    <meta property="og:image" content="/static/og_cruise.png">
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Cruise — Live Trip Tracking">
-    <meta name="twitter:description" content="Track this ride live on the map.">
-    <!-- Mapbox GL JS -->
-    <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet">
-    <script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: #0A0A0A;
-            color: #fff;
-            min-height: 100vh;
-        }
-        #map { width: 100%; height: 60vh; }
-        .info-panel {
-            padding: 20px;
-            max-width: 600px;
-            margin: 0 auto;
-        }
-        .status-badge {
-            display: inline-block;
-            padding: 6px 16px;
-            border-radius: 20px;
-            font-size: 13px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            margin-bottom: 16px;
-        }
-        .status-in_trip { background: #E8C54720; color: #E8C547; }
-        .status-driver_en_route { background: #4CAF5020; color: #4CAF50; }
-        .status-arrived { background: #2196F320; color: #2196F3; }
-        .status-completed { background: #9E9E9E20; color: #9E9E9E; }
-        .status-canceled { background: #F4433620; color: #F44336; }
-        .status-default { background: #E8C54720; color: #E8C547; }
-        .address-row {
-            display: flex;
-            align-items: flex-start;
-            gap: 12px;
-            margin-bottom: 14px;
-        }
-        .address-dot {
-            width: 12px;
-            height: 12px;
-            border-radius: 50%;
-            margin-top: 4px;
-            flex-shrink: 0;
-        }
-        .dot-pickup { background: #4CAF50; }
-        .dot-dropoff { background: #E8C547; }
-        .address-label {
-            font-size: 11px;
-            color: #888;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-        .address-text {
-            font-size: 15px;
-            color: #eee;
-            margin-top: 2px;
-        }
-        .brand-footer {
-            text-align: center;
-            padding: 20px;
-            color: #555;
-            font-size: 13px;
-        }
-        .brand-footer a {
-            color: #E8C547;
-            text-decoration: none;
-        }
-        .loading {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            height: 60vh;
-            font-size: 16px;
-            color: #888;
-        }
-        .error-msg {
-            text-align: center;
-            padding: 40px 20px;
-            color: #F44336;
-            font-size: 16px;
-        }
-        @media (min-width: 768px) {
-            #map { height: 70vh; }
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0B0B0F">
+<title>Cruise — viaje en vivo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet">
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
+<!--
+  The page a rider's "Compartir" link opens (GET /track/{token}).
+  Lyft-style, owner 2026-11-10 (drawing UeiA62ZRiTjqzH63WeeSDi): a live
+  map with the car gliding along the road, who drives, the car, its
+  plate and when it arrives. Data: GET /trips/shared/{token} (trip,
+  driver, car, map token) and /location (newest fix, ~1/s while the
+  driver app is on the trip). Every string from the server goes in with
+  textContent, never as HTML.
+-->
+<style>
+  :root { --bg:#0B0B0F; --card:rgba(11,11,15,.95); --gold:#E8C547; --fg:#fff; --muted:#a9a7b1;
+    --line:rgba(255,255,255,.07); --navy:#0A1430; --good:#6fe0a0; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; background:var(--navy); color:var(--fg);
+    font-family:Poppins, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing:antialiased; overflow:hidden; }
+  #map { position:fixed; inset:0; }
+  .mapboxgl-ctrl-bottom-left, .mapboxgl-ctrl-bottom-right { bottom:var(--sheet-h, 0px); }
+  .brand { position:fixed; top:calc(12px + env(safe-area-inset-top, 0px)); left:12px; z-index:3;
+    padding:6px 12px; border-radius:999px; background:rgba(11,11,15,.85);
+    font-size:11px; font-weight:700; letter-spacing:.14em; color:var(--gold); }
+  .recenter { position:fixed; right:14px; z-index:3; width:44px; height:44px; border-radius:50%;
+    border:1px solid var(--line); background:rgba(11,11,15,.9); color:#fff; display:grid; place-items:center;
+    cursor:pointer; bottom:calc(var(--sheet-h, 0px) + 14px); }
+  .recenter[hidden] { display:none; }
+  .sheet { position:fixed; left:0; right:0; bottom:0; z-index:4; margin:0 auto; max-width:560px;
+    background:var(--card); border-radius:24px 24px 0 0; border-top:1px solid var(--line);
+    padding:10px 18px calc(18px + env(safe-area-inset-bottom, 0px)); display:grid; gap:13px;
+    /* minmax(0,…): a long address must shrink to its ellipsis, not widen the sheet past the screen */
+    grid-template-columns:minmax(0, 1fr); }
+  .grab { width:38px; height:4px; border-radius:2px; background:rgba(255,255,255,.18); margin:0 auto; }
+  .kicker { font-size:11px; font-weight:700; letter-spacing:.14em; color:var(--gold); text-transform:uppercase; }
+  .title { font-size:21px; font-weight:700; line-height:1.25; margin-top:3px; text-wrap:balance; }
+  .sub { font-size:14px; color:#cfcdd6; margin-top:2px; }
+  .sub b { color:#fff; font-weight:600; }
+  .bar { height:5px; border-radius:3px; background:rgba(255,255,255,.1); overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; border-radius:3px;
+    background:linear-gradient(90deg, var(--gold), #fff); transition:width 1s linear; }
+  .drv { display:flex; gap:12px; align-items:center; padding:12px; border-radius:16px;
+    background:rgba(255,255,255,.04); border:1px solid var(--line); }
+  .ava { width:46px; height:46px; border-radius:50%; flex:none; overflow:hidden; background:#24242c;
+    border:1.5px solid var(--gold); display:grid; place-items:center; font-weight:700; color:var(--gold); }
+  .ava img { width:100%; height:100%; object-fit:cover; display:block; }
+  .who { flex:1; min-width:0; }
+  .who .n { font-size:15px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #dRate { color:var(--gold); font-size:13px; margin-left:5px; }
+  .who .car { font-size:13px; color:#bdbbc5; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .plate { flex:none; background:#fff; color:#111; border-radius:7px; padding:4px 9px;
+    font-size:14px; font-weight:700; letter-spacing:.06em; }
+  .rail { display:grid; grid-template-columns:16px minmax(0, 1fr); column-gap:12px; font-size:14px; }
+  .rail .pt { display:contents; }
+  .ring { width:14px; height:14px; border-radius:50%; border:2.5px solid var(--gold); margin-top:4px;
+    display:grid; place-items:center; background:var(--navy); }
+  .ring.dot::after { content:""; width:5px; height:5px; border-radius:50%; background:var(--gold); }
+  .ring.white { border-color:#fff; }
+  .ring.done { opacity:.45; }
+  .conn { width:2px; height:16px; margin:2px 0 2px 6px; background:linear-gradient(var(--gold), #fff); opacity:.55; }
+  .lbl { font-size:11px; color:#8f8d97; letter-spacing:.06em; text-transform:uppercase; }
+  .ad { color:#eee; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .foot { font-size:12px; color:#8f8d97; text-align:center; }
+  .cta { justify-self:center; font-size:14px; font-weight:600; color:var(--gold); text-decoration:none;
+    border:1px solid rgba(232,197,71,.5); border-radius:999px; padding:8px 18px; }
+  .done-mark { width:56px; height:56px; border-radius:50%; background:rgba(111,224,160,.14); color:var(--good);
+    display:grid; place-items:center; font-size:28px; justify-self:center; }
+  .center { text-align:center; }
+  [hidden] { display:none !important; }
+  .pin { width:20px; height:20px; border-radius:50%; border:3.5px solid var(--gold); background:var(--navy);
+    display:grid; place-items:center; box-shadow:0 2px 6px rgba(0,0,0,.5); }
+  .pin.dot::after { content:""; width:6px; height:6px; border-radius:50%; background:var(--gold); }
+  .pin.white { border-color:#fff; }
+</style>
 </head>
 <body>
-    <div id="map-container">
-        <div id="loading" class="loading">Loading trip data...</div>
-        <div id="map" style="display:none;"></div>
-    </div>
-    <div id="error" class="error-msg" style="display:none;"></div>
-    <div id="info" class="info-panel" style="display:none;">
-        <div id="status-badge" class="status-badge status-default"></div>
-        <div class="address-row">
-            <div class="address-dot dot-pickup"></div>
-            <div>
-                <div class="address-label">Pickup</div>
-                <div class="address-text" id="pickup-address"></div>
-            </div>
-        </div>
-        <div class="address-row">
-            <div class="address-dot dot-dropoff"></div>
-            <div>
-                <div class="address-label">Dropoff</div>
-                <div class="address-text" id="dropoff-address"></div>
-            </div>
-        </div>
-    </div>
-    <div class="brand-footer">
-        Powered by <a href="/">Cruise</a>
-    </div>
+<div id="map"></div>
+<div class="brand">CRUISE IN RIDE</div>
+<button class="recenter" id="recenter" hidden aria-label="Recentrar">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#E8C547" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.2" fill="#E8C547"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3"/></svg>
+</button>
 
-    <script>
-        const TOKEN = window.location.pathname.split('/track/')[1] || '';
-        const API_BASE = window.location.origin;
-        let map, driverMarker, pickupMarker, dropoffMarker;
-        let pollInterval = null;
+<div class="sheet" id="sheet">
+  <div class="grab"></div>
+  <div class="done-mark" id="doneMark" hidden>✓</div>
+  <div id="head">
+    <div class="kicker" id="kicker"></div>
+    <div class="title" id="title"></div>
+    <div class="sub" id="sub"></div>
+  </div>
+  <div class="bar" id="bar" hidden><i id="barFill"></i></div>
+  <div class="drv" id="drv" hidden>
+    <div class="ava" id="ava"></div>
+    <div class="who"><div class="n"><span id="dName"></span><span id="dRate"></span></div><div class="car" id="dCar"></div></div>
+    <div class="plate" id="dPlate" hidden></div>
+  </div>
+  <div class="rail" id="rail"></div>
+  <div class="foot" id="foot"></div>
+  <a class="cta" id="cta" href="https://cruiseinride.com" target="_blank" rel="noopener" hidden></a>
+</div>
 
-        const STATUS_LABELS = {
-            'requested': 'Requested',
-            'scheduled': 'Scheduled',
-            'driver_en_route': 'Driver En Route',
-            'arrived': 'Driver Arrived',
-            'in_trip': 'In Trip',
-            'completed': 'Completed',
-            'canceled': 'Canceled',
-        };
+<script>
+(() => {
+  'use strict';
+  const TOKEN = (location.pathname.split('/track/')[1] || '').split(/[/?#]/)[0];
+  const API = window.CRUISE_API || location.origin;
+  const ES = (navigator.language || 'es').toLowerCase().startsWith('es');
+  const T = ES ? {
+    kicker: (n) => n ? `Viaje de ${n}` : 'Viaje en Cruise',
+    searching: (n) => n ? `Buscando conductor para ${n}` : 'Buscando conductor',
+    searchingSub: 'Esta página se actualiza sola.',
+    reserved: (n) => n ? `${n} tiene un viaje reservado` : 'Viaje reservado',
+    toPickup: (d, n) => n ? `${d} va por ${n}` : `${d} va a la recogida`,
+    toPickupSub: (m, c) => `Llega a la recogida en <b>${m}</b> · ${c}`,
+    waiting: (d, n) => n ? `${d} llegó por ${n}` : `${d} llegó a la recogida`,
+    waitingSub: 'Esperando en la recogida',
+    onTrip: (n, dest) => n ? `${n} va a ${dest}` : `En camino a ${dest}`,
+    onTripSub: (c, m) => `Llega a las <b>${c}</b> · ${m}`,
+    done: (n) => n ? `${n} llegó` : 'El viaje terminó',
+    doneSub: (dest, c) => c ? `A ${dest}, a las ${c}` : `A ${dest}`,
+    doneFoot: 'El viaje terminó: ya no se comparte la ubicación del carro.',
+    cancelled: 'Este viaje se canceló',
+    cancelledFoot: 'Ya no se comparte la ubicación del carro.',
+    gone: 'Este link ya no está activo',
+    goneSub: 'El viaje terminó o el link venció.',
+    live: 'Se actualiza en vivo · el link se apaga al terminar el viaje',
+    pickup: 'Recogida', stop: 'Parada', dest: 'Destino',
+    cta: 'Pide tu Cruise', min: (m) => `${m} min`, loading: 'Cargando el viaje…',
+  } : {
+    kicker: (n) => n ? `${n}'s ride` : 'Cruise ride',
+    searching: (n) => n ? `Finding a driver for ${n}` : 'Finding a driver',
+    searchingSub: 'This page updates on its own.',
+    reserved: (n) => n ? `${n} has a ride booked` : 'Ride booked',
+    toPickup: (d, n) => n ? `${d} is on the way to ${n}` : `${d} is heading to the pickup`,
+    toPickupSub: (m, c) => `At the pickup in <b>${m}</b> · ${c}`,
+    waiting: (d, n) => n ? `${d} is here for ${n}` : `${d} is at the pickup`,
+    waitingSub: 'Waiting at the pickup',
+    onTrip: (n, dest) => n ? `${n} is heading to ${dest}` : `On the way to ${dest}`,
+    onTripSub: (c, m) => `Arrives at <b>${c}</b> · ${m}`,
+    done: (n) => n ? `${n} has arrived` : 'The ride is over',
+    doneSub: (dest, c) => c ? `At ${dest}, at ${c}` : `At ${dest}`,
+    doneFoot: 'The ride is over: the car’s location is no longer shared.',
+    cancelled: 'This ride was cancelled',
+    cancelledFoot: 'The car’s location is no longer shared.',
+    gone: 'This link is no longer active',
+    goneSub: 'The ride ended or the link expired.',
+    live: 'Updates live · the link turns off when the ride ends',
+    pickup: 'Pickup', stop: 'Stop', dest: 'Destination',
+    cta: 'Get a Cruise', min: (m) => `${m} min`, loading: 'Loading the ride…',
+  };
+  document.documentElement.lang = ES ? 'es' : 'en';
 
-        async function loadTrip() {
-            try {
-                const resp = await fetch(`${API_BASE}/trips/shared/${encodeURIComponent(TOKEN)}`);
-                if (!resp.ok) {
-                    const errText = await resp.text();
-                    throw new Error(resp.status === 410 ? 'This share link has expired.' : errText);
-                }
-                const trip = await resp.json();
-                initMap(trip);
-                showInfo(trip);
-                startPolling();
-            } catch (e) {
-                document.getElementById('loading').style.display = 'none';
-                document.getElementById('error').style.display = 'block';
-                document.getElementById('error').textContent = e.message || 'Failed to load trip.';
-            }
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const place = (a) => String(a || '').split(',')[0].trim();
+  // "3:42 PM" in both languages, as the app writes it.
+  const clock = (d) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+  // ── Geometry ───────────────────────────────────────────────────────────
+  const R = 6371000, RAD = Math.PI / 180;
+  function dist(a, b) {
+    const dLat = (b[1] - a[1]) * RAD, dLng = (b[0] - a[0]) * RAD;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * RAD) * Math.cos(b[1] * RAD) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function bearing(a, b) {
+    const y = Math.sin((b[0] - a[0]) * RAD) * Math.cos(b[1] * RAD);
+    const x = Math.cos(a[1] * RAD) * Math.sin(b[1] * RAD) -
+      Math.sin(a[1] * RAD) * Math.cos(b[1] * RAD) * Math.cos((b[0] - a[0]) * RAD);
+    return (Math.atan2(y, x) / RAD + 360) % 360;
+  }
+  // Local metres around a reference point, good enough over a city.
+  function toXY(p, ref) {
+    return [(p[0] - ref[0]) * RAD * R * Math.cos(ref[1] * RAD), (p[1] - ref[1]) * RAD * R];
+  }
+  function makeRoute(coords, duration) {
+    const cum = [0];
+    for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + dist(coords[i - 1], coords[i]));
+    return { coords, cum, total: cum[cum.length - 1] || 0, duration: duration || 0 };
+  }
+  function pointAt(route, s) {
+    const { coords, cum } = route;
+    s = Math.max(0, Math.min(route.total, s));
+    let i = 1;
+    while (i < cum.length - 1 && cum[i] < s) i++;
+    const seg = cum[i] - cum[i - 1] || 1, t = (s - cum[i - 1]) / seg;
+    const a = coords[i - 1], b = coords[i];
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  }
+  // Nearest point on the route: { s, off } (metres along, metres away).
+  function project(route, p) {
+    let best = { s: 0, off: Infinity };
+    const c = route.coords;
+    for (let i = 1; i < c.length; i++) {
+      const a = toXY(c[i - 1], p), b = toXY(c[i], p);
+      const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+      const t = L2 ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / L2)) : 0;
+      const x = a[0] + dx * t, y = a[1] + dy * t, off = Math.hypot(x, y);
+      if (off < best.off) best = { s: route.cum[i - 1] + (route.cum[i] - route.cum[i - 1]) * t, off };
+    }
+    return best;
+  }
+  function sliceFrom(route, s) {
+    const out = [pointAt(route, s)];
+    for (let i = 0; i < route.coords.length; i++) if (route.cum[i] > s) out.push(route.coords[i]);
+    return out.length > 1 ? out : [out[0], out[0]];
+  }
+
+  // ── State ──────────────────────────────────────────────────────────────
+  let trip = null, phase = 'loading', map = null, mapReady = false;
+  let route = null, routeKey = '', routeAt = 0, fetchingRoute = false;
+  let tripLegTotal = 0;        // pickup → dropoff metres, for the progress bar
+  let fix = null;              // newest { p, speed, at }
+  let drawnS = null, drawnP = null, drawnBearing = null;
+  let pickupMk = null, destMk = null, stopMks = [];
+  let follow = true, lastFit = 0;
+
+  function phaseOf(t) {
+    const s = (t && t.status) || '';
+    if (s === 'completed') return 'done';
+    if (s === 'cancelled' || s === 'canceled') return 'cancelled';
+    if (s.startsWith('scheduled')) return 'reserved';
+    if (!t.driver) return 'searching';
+    if (s === 'arrived' || s === 'driver_arrived') return 'waiting';
+    if (s === 'in_trip') return 'on_trip';
+    return 'to_pickup';
+  }
+  const pickupLL = () => [trip.pickup_lng, trip.pickup_lat];
+  const destLL = () => [trip.dropoff_lng, trip.dropoff_lat];
+  const pendingStops = () => (trip.stops || []).filter((s) => !s.done);
+  // Where the car is headed now, in order.
+  function legStops() {
+    if (phase === 'to_pickup' || phase === 'waiting') return [pickupLL()];
+    if (phase === 'on_trip') return [...pendingStops().map((s) => [s.lng, s.lat]), destLL()];
+    return [];
+  }
+
+  // ── Sheet ──────────────────────────────────────────────────────────────
+  function railPoint(cls, label, text) {
+    const pt = document.createElement('div');
+    pt.className = 'pt';
+    const ring = document.createElement('span');
+    ring.className = 'ring ' + cls;
+    const body = document.createElement('div');
+    const l = document.createElement('div'); l.className = 'lbl'; l.textContent = label;
+    const a = document.createElement('div'); a.className = 'ad'; a.textContent = text;
+    body.append(l, a);
+    pt.append(ring, body);
+    return pt;
+  }
+  function conn() {
+    const pt = document.createElement('div'); pt.className = 'pt';
+    const c = document.createElement('span'); c.className = 'conn';
+    pt.append(c, document.createElement('span'));
+    return pt;
+  }
+  function renderRail() {
+    const rail = $('rail');
+    rail.replaceChildren();
+    const onTrip = phase === 'on_trip' || phase === 'done';
+    rail.append(railPoint('dot' + (onTrip ? ' done' : ''), T.pickup, trip.pickup_address || ''));
+    for (const s of trip.stops || []) {
+      rail.append(conn(), railPoint(s.done ? 'done' : '', T.stop, s.label || ''));
+    }
+    rail.append(conn(), railPoint('white', T.dest, trip.dropoff_address || ''));
+  }
+  function renderDriver() {
+    const d = trip.driver;
+    $('drv').hidden = !d || phase === 'done' || phase === 'cancelled' || phase === 'reserved';
+    if (!d) return;
+    $('dName').textContent = d.name || '';
+    $('dRate').textContent = d.rating ? `★ ${d.rating.toFixed(1)}` : '';
+    $('dCar').textContent = d.car || '';
+    $('dPlate').textContent = d.plate || '';
+    $('dPlate').hidden = !d.plate;
+    const ava = $('ava');
+    if (d.photo_url && !ava.querySelector('img')) {
+      const img = new Image();
+      img.alt = '';
+      img.onerror = () => { ava.textContent = initials(d.name); };
+      img.src = d.photo_url;
+      ava.replaceChildren(img);
+    } else if (!d.photo_url) {
+      ava.textContent = initials(d.name);
+    }
+  }
+  const initials = (n) => String(n || '').split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase();
+
+  function etaParts() {
+    if (!route || drawnS == null || !route.total) return null;
+    const left = Math.max(0, route.total - drawnS);
+    const secs = route.duration * (left / route.total);
+    const mins = Math.max(1, Math.round(secs / 60));
+    return { mins, at: clock(new Date(Date.now() + secs * 1000)), left };
+  }
+
+  function renderHead() {
+    const rider = (trip && trip.rider_first_name) || '';
+    const dname = (trip && trip.driver && trip.driver.first_name) || '';
+    const dest = trip ? place(trip.dropoff_address) : '';
+    $('kicker').textContent = T.kicker(rider);
+    $('doneMark').hidden = phase !== 'done';
+    $('kicker').hidden = phase === 'done';
+    $('head').className = phase === 'done' ? 'center' : '';
+    $('bar').hidden = phase !== 'on_trip';
+    $('cta').hidden = !(phase === 'done' || phase === 'cancelled' || phase === 'gone');
+    $('cta').textContent = T.cta;
+    $('rail').hidden = phase === 'done' || phase === 'gone' || !trip;
+    let title = '', sub = '', foot = T.live;
+    const eta = etaParts();
+    switch (phase) {
+      case 'searching': title = T.searching(rider); sub = esc(T.searchingSub); break;
+      case 'reserved': title = T.reserved(rider); sub = esc(T.searchingSub); break;
+      case 'to_pickup':
+        title = T.toPickup(dname, rider);
+        sub = eta ? T.toPickupSub(esc(T.min(eta.mins)), esc(eta.at)) : '';
+        break;
+      case 'waiting': title = T.waiting(dname, rider); sub = esc(T.waitingSub); break;
+      case 'on_trip':
+        title = T.onTrip(rider, dest);
+        sub = eta ? T.onTripSub(esc(eta.at), esc(T.min(eta.mins))) : '';
+        if (eta && tripLegTotal > 0) {
+          $('barFill').style.width = Math.max(3, Math.min(100, 100 * (1 - eta.left / tripLegTotal))) + '%';
         }
+        break;
+      case 'done': {
+        const at = trip.completed_at ? clock(new Date(trip.completed_at)) : '';
+        title = T.done(rider); sub = esc(T.doneSub(dest, at)); foot = T.doneFoot;
+        break;
+      }
+      case 'cancelled': title = T.cancelled; foot = T.cancelledFoot; break;
+      case 'gone': title = T.gone; sub = esc(T.goneSub); foot = ''; break;
+      default: title = T.loading;
+    }
+    $('title').textContent = title;
+    $('sub').innerHTML = sub;      // only our own strings + escaped values
+    $('foot').textContent = foot;
+  }
 
-        function initMap(trip) {
-            document.getElementById('loading').style.display = 'none';
-            document.getElementById('map').style.display = 'block';
+  function render() {
+    if (trip) { renderDriver(); renderRail(); }
+    renderHead();
+    const h = $('sheet').getBoundingClientRect().height;
+    document.documentElement.style.setProperty('--sheet-h', h + 'px');
+  }
 
-            mapboxgl.accessToken = 'pk.eyJ1IjoiY3J1aXNlLWFwcCIsImEiOiJjbHh5eDAifQ.placeholder';
+  // ── Map ────────────────────────────────────────────────────────────────
+  function pinEl(cls) { const e = document.createElement('div'); e.className = 'pin ' + cls; return e; }
+  // The car is a symbol the map draws, not a DOM marker: mapbox-gl rounds
+  // a marker to whole pixels, so at street speed it crept in 1 px hops.
+  // The rider app's top-down sprite for the trip's category (static/cars,
+  // cut from assets/images/car_*.png, same picks as tracking_map_car.dart);
+  // the gold arrow only if that image cannot load.
+  function carKind() {
+    const t = String((trip && trip.vehicle_type) || '').toLowerCase();
+    if (t.includes('vip') || t.includes('suv') || t.includes('electric')) return 'suv';
+    if (t.includes('premium') || t.includes('sedan')) return 'sedan';
+    return 'economy';
+  }
+  function arrowImage() {
+    const k = 2, n = 34 * k, c = document.createElement('canvas');
+    c.width = c.height = n;
+    const g = c.getContext('2d');
+    g.scale(k, k);
+    g.fillStyle = 'rgba(232,197,71,.18)';
+    g.beginPath(); g.arc(17, 17, 16, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.moveTo(17, 5); g.lineTo(26, 27); g.lineTo(17, 22); g.lineTo(8, 27); g.closePath();
+    g.lineJoin = 'round'; g.lineWidth = 2; g.strokeStyle = '#0A1430'; g.fillStyle = '#E8C547';
+    g.fill(); g.stroke();
+    return { image: g.getImageData(0, 0, n, n), pixelRatio: k };
+  }
+  const EMPTY = { type: 'FeatureCollection', features: [] };
+  function setCar(p, b) {
+    if (!map || !mapReady) return;
+    map.getSource('car').setData(p ? { type: 'Feature', properties: { b: b || 0 },
+      geometry: { type: 'Point', coordinates: p } } : EMPTY);
+  }
 
-            const centerLat = (trip.pickup_lat + trip.dropoff_lat) / 2;
-            const centerLng = (trip.pickup_lng + trip.dropoff_lng) / 2;
+  function initMap() {
+    if (map || !trip || !trip.map_token || !window.mapboxgl) return;
+    try {
+      mapboxgl.accessToken = trip.map_token;
+      map = new mapboxgl.Map({
+        container: 'map', style: 'mapbox://styles/mapbox/dark-v11',
+        center: pickupLL(), zoom: 13, attributionControl: true, pitchWithRotate: false,
+      });
+    } catch (e) { map = null; return; }
+    map.on('load', () => {
+      mapReady = true;
+      try {   // the app's navy, not mapbox grey
+        map.setPaintProperty('land', 'background-color', '#0A1430');
+        map.setPaintProperty('water', 'fill-color', '#06102A');
+      } catch (_) {}
+      map.addSource('route', { type: 'geojson', lineMetrics: true,
+        data: { type: 'FeatureCollection', features: [] } });
+      const before = map.getLayer('road-label-simple') ? 'road-label-simple' : undefined;
+      map.addLayer({ id: 'route-casing', type: 'line', source: 'route',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#05070F', 'line-width': 9, 'line-opacity': .7 } }, before);
+      map.addLayer({ id: 'route', type: 'line', source: 'route',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-width': 5.5, 'line-gradient': ['interpolate', ['linear'], ['line-progress'],
+          0, '#E8C547', 1, '#FFFFFF'] } }, before);
+      map.loadImage(`${API}/static/cars/${carKind()}.png`, (err, img) => {
+        if (map.hasImage('cruise-car')) return;
+        if (!err && img) map.addImage('cruise-car', img, { pixelRatio: 2 });
+        else { const a = arrowImage(); map.addImage('cruise-car', a.image, { pixelRatio: a.pixelRatio }); }
+      });
+      map.addSource('car', { type: 'geojson', data: EMPTY });
+      map.addLayer({ id: 'car', type: 'symbol', source: 'car', layout: {
+        'icon-image': 'cruise-car', 'icon-rotate': ['get', 'b'],
+        'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map',
+        'icon-allow-overlap': true, 'icon-ignore-placement': true } });
+      placeMarkers();
+      fit(true);
+    });
+    const stopFollow = (e) => { if (e.originalEvent) { follow = false; $('recenter').hidden = false; } };
+    map.on('dragstart', stopFollow);
+    map.on('zoomstart', stopFollow);
+    $('recenter').onclick = () => { follow = true; $('recenter').hidden = true; fit(true); };
+  }
 
-            map = new mapboxgl.Map({
-                container: 'map',
-                style: 'mapbox://styles/mapbox/dark-v11',
-                center: [centerLng, centerLat],
-                zoom: 12,
-            });
+  function placeMarkers() {
+    if (!map) return;
+    const showPickup = phase === 'searching' || phase === 'reserved' || phase === 'to_pickup' || phase === 'waiting';
+    if (showPickup && !pickupMk) pickupMk = new mapboxgl.Marker({ element: pinEl('dot') }).setLngLat(pickupLL()).addTo(map);
+    if (!showPickup && pickupMk) { pickupMk.remove(); pickupMk = null; }
+    if (!destMk) destMk = new mapboxgl.Marker({ element: pinEl('white') }).setLngLat(destLL()).addTo(map);
+    stopMks.forEach((m) => m.remove());
+    stopMks = (phase === 'done' ? [] : pendingStops()).map((s) =>
+      new mapboxgl.Marker({ element: pinEl('') }).setLngLat([s.lng, s.lat]).addTo(map));
+    const live = phase === 'to_pickup' || phase === 'waiting' || phase === 'on_trip';
+    if (!live && mapReady) { map.getSource('route').setData(EMPTY); setCar(null); }
+  }
 
-            map.on('load', () => {
-                // Pickup marker
-                const pickupEl = createMarkerEl('#4CAF50', 'P');
-                pickupMarker = new mapboxgl.Marker({ element: pickupEl })
-                    .setLngLat([trip.pickup_lng, trip.pickup_lat])
-                    .addTo(map);
+  function fit(force) {
+    if (!map || !mapReady || (!follow && !force)) return;
+    const pts = [];
+    if (drawnP) pts.push(drawnP);
+    const stops = legStops();
+    if (stops.length) pts.push(stops[0]); else pts.push(destLL());
+    if (phase === 'searching' || phase === 'reserved') pts.push(pickupLL());
+    if (phase === 'done' || phase === 'cancelled') pts.push(pickupLL(), destLL());
+    if (route && drawnS != null) {           // the road between, not just the ends
+      const ahead = sliceFrom(route, drawnS);
+      for (let i = 0; i < ahead.length; i += Math.max(1, Math.floor(ahead.length / 30))) pts.push(ahead[i]);
+    }
+    if (!pts.length) return;
+    const b = new mapboxgl.LngLatBounds(pts[0], pts[0]);
+    pts.forEach((p) => b.extend(p));
+    const sheetH = $('sheet').getBoundingClientRect().height;
+    const opts = { padding: { top: 90, bottom: sheetH + 70, left: 56, right: 56 }, maxZoom: 16.2 };
+    lastFit = Date.now();
+    if (!force) {
+      // Leave the camera alone unless the frame would really change: a
+      // re-fit every few seconds reads as the map twitching.
+      const cam = map.cameraForBounds(b, opts);
+      if (cam) {
+        const c = map.project(cam.center), m = map.project(map.getCenter());
+        const moved = Math.hypot(c.x - m.x, c.y - m.y);
+        const inView = pts.every((q) => {
+          const s = map.project(q);
+          return s.x > 30 && s.x < innerWidth - 30 && s.y > 70 && s.y < innerHeight - sheetH - 30;
+        });
+        if (inView && moved < innerWidth * 0.15 && Math.abs(cam.zoom - map.getZoom()) < 0.6) return;
+      }
+    }
+    map.fitBounds(b, { ...opts, duration: force ? 0 : 1400 });
+  }
 
-                // Dropoff marker
-                const dropoffEl = createMarkerEl('#E8C547', 'D');
-                dropoffMarker = new mapboxgl.Marker({ element: dropoffEl })
-                    .setLngLat([trip.dropoff_lng, trip.dropoff_lat])
-                    .addTo(map);
+  // ── Route ──────────────────────────────────────────────────────────────
+  async function directions(points) {
+    const path = points.map((p) => `${p[0].toFixed(6)},${p[1].toFixed(6)}`).join(';');
+    const url = `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/${path}` +
+      `?geometries=geojson&overview=full&access_token=${encodeURIComponent(trip.map_token)}`;
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('directions ' + r.status);
+    const j = await r.json();
+    const best = j.routes && j.routes[0];
+    if (!best) throw new Error('no route');
+    return makeRoute(best.geometry.coordinates, best.duration);
+  }
 
-                // Fit bounds
-                const bounds = new mapboxgl.LngLatBounds()
-                    .extend([trip.pickup_lng, trip.pickup_lat])
-                    .extend([trip.dropoff_lng, trip.dropoff_lat]);
-                map.fitBounds(bounds, { padding: 60 });
-            });
-        }
+  async function ensureRoute(force) {
+    if (fetchingRoute || !fix || !trip || !trip.map_token) return;
+    const stops = legStops();
+    if (!stops.length) { route = null; return; }
+    const key = phase + '|' + stops.map((p) => p.join(',')).join(';');
+    const off = route ? project(route, fix.p).off : Infinity;
+    const stale = Date.now() - routeAt > 90000;
+    if (!force && key === routeKey && off < 60 && !stale) return;
+    if (!force && Date.now() - routeAt < 12000 && key === routeKey) return;
+    fetchingRoute = true;
+    try {
+      const next = await directions([fix.p, ...stops]);
+      route = next; routeKey = key; routeAt = Date.now();
+      const pr = project(route, drawnP || fix.p);
+      drawnS = pr.s;
+      if (phase === 'on_trip' && !tripLegTotal) {
+        try {
+          const whole = await directions([pickupLL(), ...pendingStops().map((s) => [s.lng, s.lat]), destLL()]);
+          tripLegTotal = Math.max(whole.total, route.total);
+        } catch (_) { tripLegTotal = route.total; }
+      }
+      fit(false);
+    } catch (_) {
+      routeAt = Date.now();   // try again later, keep gliding straight
+    } finally { fetchingRoute = false; }
+  }
 
-        function createMarkerEl(color, letter) {
-            const el = document.createElement('div');
-            el.style.cssText = `width:32px;height:32px;border-radius:50%;background:${color};display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:14px;color:#000;border:2px solid #fff;`;
-            el.textContent = letter;
-            return el;
-        }
-
-        function showInfo(trip) {
-            document.getElementById('info').style.display = 'block';
-            const statusKey = trip.status || 'default';
-            const badge = document.getElementById('status-badge');
-            badge.textContent = STATUS_LABELS[statusKey] || statusKey;
-            badge.className = `status-badge status-${statusKey in STATUS_LABELS ? statusKey : 'default'}`;
-            document.getElementById('pickup-address').textContent = trip.pickup_address;
-            document.getElementById('dropoff-address').textContent = trip.dropoff_address;
-        }
-
-        async function pollLocation() {
-            try {
-                const resp = await fetch(`${API_BASE}/trips/shared/${encodeURIComponent(TOKEN)}/location`);
-                if (!resp.ok) return;
-                const data = await resp.json();
-
-                // Update status badge
-                if (data.status) {
-                    const badge = document.getElementById('status-badge');
-                    const label = STATUS_LABELS[data.status] || data.status;
-                    badge.textContent = label;
-                    badge.className = `status-badge status-${data.status in STATUS_LABELS ? data.status : 'default'}`;
-                }
-
-                // Update driver marker
-                if (data.lat != null && data.lng != null) {
-                    if (driverMarker) {
-                        driverMarker.setLngLat([data.lng, data.lat]);
-                    } else {
-                        const driverEl = createMarkerEl('#2196F3', '🚗');
-                        driverEl.style.fontSize = '18px';
-                        driverMarker = new mapboxgl.Marker({ element: driverEl })
-                            .setLngLat([data.lng, data.lat])
-                            .addTo(map);
-                    }
-                }
-
-                // Stop polling if trip is done
-                if (data.status === 'completed' || data.status === 'canceled') {
-                    clearInterval(pollInterval);
-                }
-            } catch (_) {}
-        }
-
-        function startPolling() {
-            pollLocation();
-            pollInterval = setInterval(pollLocation, 5000);
-        }
-
-        // Boot
-        if (TOKEN) {
-            loadTrip();
+  // ── Motion: glide along the road at the driver's pace ─────────────────
+  let lastFrame = performance.now(), lastLine = 0;
+  function frame(now) {
+    const dt = Math.min(0.1, (now - lastFrame) / 1000);
+    lastFrame = now;
+    if (fix && (phase === 'to_pickup' || phase === 'waiting' || phase === 'on_trip')) {
+      const since = (Date.now() - fix.at) / 1000;
+      const v = phase === 'waiting' ? 0 : (fix.speed || 0);
+      if (route) {
+        const pr = project(route, fix.p);
+        if (pr.off < 40) {
+          // Where the car is now: the fix, plus its speed since (≤ 2 s).
+          const target = Math.min(route.total, pr.s + v * Math.min(since, 2));
+          if (drawnS == null) drawnS = target;
+          const gap = target - drawnS;
+          if (gap > 60 || gap < -25) drawnS = target;          // a jump: snap
+          else if (gap > 0) drawnS += gap * (1 - Math.exp(-dt * 2.6));
+          drawnP = pointAt(route, drawnS);
+          const a = pointAt(route, Math.max(0, drawnS - 4)), b = pointAt(route, Math.min(route.total, drawnS + 10));
+          if (dist(a, b) > 1) drawnBearing = turn(drawnBearing, bearing(a, b), dt);
         } else {
-            document.getElementById('loading').style.display = 'none';
-            document.getElementById('error').style.display = 'block';
-            document.getElementById('error').textContent = 'Invalid tracking link.';
+          glideFree(dt);
         }
-    </script>
+      } else {
+        glideFree(dt);
+      }
+      if (drawnP && map && mapReady) {
+        setCar(drawnP, drawnBearing);
+        if (route && now - lastLine > 200) {
+          lastLine = now;
+          map.getSource('route').setData({ type: 'Feature', properties: {},
+            geometry: { type: 'LineString', coordinates: sliceFrom(route, drawnS || 0) } });
+        }
+        if (follow && Date.now() - lastFit > 6000) fit(false);
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  function glideFree(dt) {
+    if (!drawnP) { drawnP = fix.p.slice(); return; }
+    const k = 1 - Math.exp(-dt * 2.6);
+    const prev = drawnP.slice();
+    drawnP = [drawnP[0] + (fix.p[0] - drawnP[0]) * k, drawnP[1] + (fix.p[1] - drawnP[1]) * k];
+    if (dist(prev, drawnP) > 0.3) drawnBearing = turn(drawnBearing, bearing(prev, drawnP), dt);
+    else if (fix.heading != null && drawnBearing == null) drawnBearing = fix.heading;
+  }
+  function turn(from, to, dt) {
+    if (from == null) return to;
+    const d = ((to - from + 540) % 360) - 180;
+    return (from + d * (1 - Math.exp(-dt * 6)) + 360) % 360;
+  }
+
+  // ── Data ───────────────────────────────────────────────────────────────
+  async function loadTrip() {
+    try {
+      const r = await fetch(`${API}/trips/shared/${encodeURIComponent(TOKEN)}?lang=${ES ? 'es' : 'en'}`);
+      if (r.status === 404 || r.status === 410 || r.status === 400) { phase = 'gone'; render(); return false; }
+      if (!r.ok) return true;
+      trip = await r.json();
+      const was = phase;
+      phase = phaseOf(trip);
+      initMap();
+      if (was !== phase) {
+        placeMarkers();
+        if (phase === 'on_trip') tripLegTotal = 0;
+        ensureRoute(true);
+        follow = true; $('recenter').hidden = true;
+        setTimeout(() => fit(false), 50);
+      }
+      render();
+      return phase !== 'done' && phase !== 'cancelled';
+    } catch (_) { return true; }
+  }
+
+  async function loadFix() {
+    if (!(phase === 'to_pickup' || phase === 'waiting' || phase === 'on_trip')) return;
+    try {
+      const r = await fetch(`${API}/trips/shared/${encodeURIComponent(TOKEN)}/location`);
+      if (r.status === 410) { await loadTrip(); return; }
+      if (!r.ok) return;
+      const j = await r.json();
+      if (j.status && j.status !== trip.status) { await loadTrip(); }
+      if (j.lat == null || j.lng == null) return;
+      const p = [j.lng, j.lat];
+      const age = typeof j.age === 'number' ? j.age : 0;
+      // Speed: the phone's, else from the last two fixes.
+      let speed = typeof j.speed === 'number' && j.speed >= 0 ? j.speed : null;
+      if (speed == null && fix) {
+        const dtf = (Date.now() - age * 1000 - fix.at) / 1000;
+        speed = dtf > 0.5 ? Math.min(40, dist(fix.p, p) / dtf) : fix.speed;
+      }
+      if (speed != null && speed < 0.8) speed = 0;   // parked: no creeping
+      fix = { p, speed: speed || 0, heading: j.heading, at: Date.now() - age * 1000 };
+      if (!drawnP) { drawnP = p.slice(); fit(true); }
+      ensureRoute(false);
+      render();
+    } catch (_) {}
+  }
+
+  async function start() {
+    if (!TOKEN || !/^[A-Za-z0-9_-]+$/.test(TOKEN)) { phase = 'gone'; render(); return; }
+    render();
+    let live = await loadTrip();
+    if (!live) return;
+    requestAnimationFrame(frame);
+    const tick = async () => { if (!document.hidden) await loadFix(); setTimeout(tick, 1500); };
+    tick();
+    const slow = async () => {
+      if (!document.hidden) live = await loadTrip();
+      if (live) setTimeout(slow, 8000);
+    };
+    setTimeout(slow, 8000);
+    setInterval(() => { if (phase === 'to_pickup' || phase === 'on_trip') renderHead(); }, 15000);
+    window.addEventListener('resize', () => { render(); fit(true); });
+  }
+  // For the motion check in tests: what the page already shows, nothing more.
+  if (location.hash === '#debug') window.__share = () => ({ p: drawnP, s: drawnS, phase });
+  start();
+})();
+</script>
 </body>
 </html>

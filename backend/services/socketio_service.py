@@ -483,6 +483,10 @@ async def driver_location(sid: str, data: dict):
                             payload["speed"], captured_at)
     except Exception as e:
         logger.warning("[Socket.io] panel live-fix feed failed: %s", e)
+    # The rider's shared link reads the newest fix (shared_trip_fix.py).
+    from services.shared_trip_fix import remember_fix
+    await remember_fix(tid, payload["lat"], payload["lng"],
+                       payload["heading"], payload["speed"])
 
 
 @sio.event

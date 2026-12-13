@@ -1699,6 +1699,13 @@ _BROWSER_PATHS = ("/dispatch", "/photos", "/uploads", "/panel")
 # default-src 'none' they rendered UNSTYLED with the copy button dead
 # (2026-10-23, owner screenshot). They get their own relaxed CSP.
 _LANDING_PATHS = ("/drive", "/open-app")
+# The live trip page a rider shares (GET /track/{token}): inline script and
+# style, Mapbox GL from api.mapbox.com (its workers from blob URLs, its
+# tiles and the Directions route from *.mapbox.com), the driver's photo
+# from wherever it is stored. Under the API's default-src 'none' the
+# browser ran none of it and the link opened a dead page (owner
+# 2026-12-13: "ya no se ve cuando abren el link").
+_SHARE_PAGE_PATHS = ("/track/",)
 
 
 def _security_headers_for(path: str, method: str) -> list[tuple[bytes, bytes]]:
@@ -1757,6 +1764,18 @@ def _security_headers_for(path: str, method: str) -> list[tuple[bytes, bytes]]:
             "script-src 'self' 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: https://cruiseinride.com; "
+            "frame-ancestors 'none'"
+        )
+    elif any(path.startswith(p) for p in _SHARE_PAGE_PATHS):
+        csp = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' https://api.mapbox.com; "
+            "style-src 'self' 'unsafe-inline' https://api.mapbox.com https://fonts.googleapis.com; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
+            "worker-src 'self' blob:; "
+            "child-src blob:; "
+            "img-src 'self' data: blob: https:; "
+            "connect-src 'self' https://*.mapbox.com; "
             "frame-ancestors 'none'"
         )
     else:

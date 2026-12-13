@@ -3785,7 +3785,8 @@ async def share_trip(
         raise HTTPException(404, "Trip not found")
     if trip.rider_id != user.id and trip.driver_id != user.id:
         raise HTTPException(403, "Not authorized to share this trip")
-    if trip.status in ("completed", "canceled"):
+    # Canonical "cancelled" too: the old check only knew "canceled".
+    if _is_share_finished(trip.status):
         raise HTTPException(400, "Cannot share a completed or canceled trip")
 
     # Reuse existing token if still valid
@@ -3835,9 +3836,40 @@ def _is_share_finished(status: str | None) -> bool:
     return _STATUS_ALIASES.get(raw, raw) in ("completed", "cancelled")
 
 
+def _shared_stops(trip: Trip) -> list[dict]:
+    """The trip's stops for the shared page: where, and whether the car
+    already left it (departed_at, written by /trips/{id}/stop-departed)."""
+    try:
+        raw = json.loads(trip.stops) if trip.stops else []
+    except (TypeError, ValueError):
+        return []
+    out = []
+    for st in raw if isinstance(raw, list) else []:
+        if not isinstance(st, dict):
+            continue
+        try:
+            lat, lng = float(st["lat"]), float(st["lng"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        out.append({
+            "lat": lat, "lng": lng,
+            "label": (st.get("label") or "")[:200],
+            "done": bool(st.get("departed_at")),
+        })
+    return out
+
+
 @router.get("/trips/shared/{token}")
-async def get_shared_trip(token: str, db: AsyncSession = Depends(get_db)):
-    """Public endpoint: get trip info by share token (no auth required)."""
+async def get_shared_trip(token: str, lang: str = "es",
+                          db: AsyncSession = Depends(get_db)):
+    """Public endpoint: what the person a rider shared the trip with sees.
+
+    Lyft-style page (owner 2026-11-10, drawing UeiA62ZRiTjqzH63WeeSDi): the
+    rider's first name, the driver's first name + initial, photo and
+    rating, the car and its plate. Never a phone number, the pickup code,
+    the price or the driver's last name — anyone holding the link reads
+    this, no login.
+    """
     if not token or len(token) > 64:
         raise HTTPException(400, "Invalid token")
     result = await db.execute(select(Trip).where(Trip.share_token == token))
@@ -3847,7 +3879,41 @@ async def get_shared_trip(token: str, db: AsyncSession = Depends(get_db)):
     if _share_link_expired(trip.share_expires_at):
         raise HTTPException(410, "Share link has expired")
 
-    # Return limited trip info (no personal data)
+    lang = "es" if (lang or "").lower().startswith("es") else "en"
+    rider = None
+    if trip.rider_id:
+        rider = (await db.execute(
+            select(User).where(User.id == trip.rider_id))).scalar_one_or_none()
+    rider_name, _ = _resolve_rider_display(trip, rider)
+    rider_first = (rider_name or "").split(" ")[0] if rider_name else ""
+    if rider_first in ("Guest", "Rider"):
+        rider_first = ""
+
+    driver = None
+    if trip.driver_id:
+        driver_row = await db.execute(select(User).where(User.id == trip.driver_id))
+        drv = driver_row.scalar_one_or_none()
+        if drv is not None:
+            first = (drv.first_name or "").strip()
+            last = (drv.last_name or "").strip()
+            car_line, plate = "", ""
+            from routers.drivers import _get_active_vehicle
+            veh = await _get_active_vehicle(db, drv.id)
+            if veh is not None:
+                car_line = vehicle_car_line(veh.make, veh.model, veh.color, lang)
+                plate = (veh.plate or "").strip().upper()
+            rating = drv.average_rating
+            driver = {
+                "name": f"{first} {last[:1]}.".strip() if last else first,
+                "first_name": first,
+                "photo_url": _abs_photo_url(drv.photo_url) or "",
+                "rating": round(float(rating), 1) if rating else None,
+                "car": car_line,
+                "plate": plate,
+            }
+
+    from routers.payments import MAPBOX_TOKEN
+    raw_status = (trip.status or "").strip().lower()
     return {
         "trip_id": trip.id,
         "pickup_address": trip.pickup_address,
@@ -3856,9 +3922,14 @@ async def get_shared_trip(token: str, db: AsyncSession = Depends(get_db)):
         "pickup_lng": trip.pickup_lng,
         "dropoff_lat": trip.dropoff_lat,
         "dropoff_lng": trip.dropoff_lng,
-        "status": trip.status,
+        "stops": _shared_stops(trip),
+        "status": _STATUS_ALIASES.get(raw_status, raw_status),
         "vehicle_type": trip.vehicle_type,
+        "rider_first_name": rider_first,
+        "driver": driver,
+        "completed_at": trip.completed_at.isoformat() if trip.completed_at else None,
         "created_at": trip.created_at.isoformat() if trip.created_at else None,
+        "map_token": MAPBOX_TOKEN,
     }
 
 
@@ -3872,6 +3943,10 @@ async def get_shared_trip_location(token: str, db: AsyncSession = Depends(get_db
     of the day, following them through their next fares and home. The rider
     shared a ride, not a day of someone else's movements, and the driver
     never agreed to any of it.
+
+    The position is the newest fix the driver app sent over the trip's
+    socket (~1/s, services/shared_trip_fix.py) so the page's car moves
+    smoothly; the heartbeat position only when that is missing or stale.
     """
     if not token or len(token) > 64:
         raise HTTPException(400, "Invalid token")
@@ -3884,20 +3959,29 @@ async def get_shared_trip_location(token: str, db: AsyncSession = Depends(get_db
     if _is_share_finished(trip.status):
         raise HTTPException(410, "This trip has ended")
 
+    raw_status = (trip.status or "").strip().lower()
+    status = _STATUS_ALIASES.get(raw_status, raw_status)
     if not trip.driver_id:
-        return {"lat": None, "lng": None, "status": trip.status}
+        return {"lat": None, "lng": None, "status": status}
+
+    from services.shared_trip_fix import latest_fix
+    fix = await latest_fix(trip.id)
+    if fix is not None:
+        return {"lat": fix["lat"], "lng": fix["lng"], "heading": fix.get("heading"),
+                "speed": fix.get("speed"), "age": fix.get("age"), "status": status}
 
     driver_result = await db.execute(select(User).where(User.id == trip.driver_id))
     driver = driver_result.scalar_one_or_none()
     if not driver:
-        return {"lat": None, "lng": None, "status": trip.status}
+        return {"lat": None, "lng": None, "status": status}
 
     return {
         "lat": driver.lat,
         "lng": driver.lng,
-        "status": trip.status,
-        "driver_first_name": driver.first_name,
-        "vehicle_type": trip.vehicle_type,
+        "heading": None,
+        "speed": None,
+        "age": None,
+        "status": status,
     }
 
 

@@ -212,17 +212,23 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
     # When the holder got the offer to leave for the pickup (owner
     # 2026-12-10: it goes out when it is his time to leave, not at a fixed
     # hour, so the page shows the real one): his own offer from the last hour.
+    # Never the row his claim left behind (#868, 2026-12-14: Pedro took it
+    # 59 min before and the page said "Oferta para salir · 12:30" while the
+    # server had not sent it yet): the offer to leave comes AFTER the take.
     confirm_offer_at = None
     if reservation and trip.driver_id and trip.scheduled_at is not None:
         from routers.dispatch import RESERVATION_CONFIRM_LEAD_MIN
         sched = trip.scheduled_at if trip.scheduled_at.tzinfo else trip.scheduled_at.replace(tzinfo=timezone.utc)
+        conds = [
+            DispatchOffer.trip_id == trip.id,
+            DispatchOffer.driver_id == trip.driver_id,
+            DispatchOffer.status.notin_(("canceled", "released_offline", "removed_by_panel")),
+            DispatchOffer.created_at >= sched - timedelta(minutes=RESERVATION_CONFIRM_LEAD_MIN),
+        ]
+        if taken is not None:
+            conds.append(DispatchOffer.created_at > taken)
         confirm_offer_at = (await db.execute(
-            select(func.max(DispatchOffer.created_at)).where(
-                DispatchOffer.trip_id == trip.id,
-                DispatchOffer.driver_id == trip.driver_id,
-                DispatchOffer.status != "canceled",
-                DispatchOffer.created_at >= sched - timedelta(minutes=RESERVATION_CONFIRM_LEAD_MIN),
-            )
+            select(func.max(DispatchOffer.created_at)).where(*conds)
         )).scalar()
 
     card = None

@@ -31,7 +31,8 @@ function ensureStyles(){
 function okPoint(p){return p!=null&&Number.isFinite(p.lat)&&Number.isFinite(p.lng)&&Math.abs(p.lat)<=90&&Math.abs(p.lng)<=180&&!(p.lat===0&&p.lng===0)}
 
 async function fetchStreetRoute(p,d,token,signal){
- const url=`https://api.mapbox.com/directions/v5/mapbox/driving/${p.lng},${p.lat};${d.lng},${d.lat}?geometries=geojson&overview=full&access_token=${encodeURIComponent(token)}`;
+ /*! guard-pin panel_route_traffic: minutes with live traffic, like the server's dispatch (#868, 2026-12-14: the no-traffic profile said 46-49 min for a 28 min drive) */
+ const url=`https://api.mapbox.com/directions/v5/mapbox/driving-traffic/${p.lng},${p.lat};${d.lng},${d.lat}?geometries=geojson&overview=full&access_token=${encodeURIComponent(token)}`;
  const res=await fetch(url,{signal});
  if(!res.ok)throw new Error(`directions ${res.status}`);
  const body=await res.json();

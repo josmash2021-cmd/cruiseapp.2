@@ -67,7 +67,9 @@ def test_new_trip_form_has_the_route_map_and_no_lat_lng():
     assert 'if(isPickup){setPickupAddress(value);setPickupLat("");setPickupLng("")}' in TRIPS
     assert TRIPS.count('"Elige la dirección de la lista"') == 2
     # Like the app: street route, gold→white, gold ring pickup, white dropoff.
-    assert "api.mapbox.com/directions/v5/mapbox/driving/" in ROUTE_MAP
+    # Live traffic, like the server (#868: no-traffic said 46-49 min for 28).
+    assert "api.mapbox.com/directions/v5/mapbox/driving-traffic/" in ROUTE_MAP
+    assert "mapbox/driving/" not in ROUTE_MAP
     assert '"line-gradient":["interpolate",["linear"],["line-progress"],0,GOLD,1,"#FFFFFF"]' in ROUTE_MAP
     assert "lineMetrics:true" in ROUTE_MAP
     assert ".trm-ring.pick{border:3.5px solid ${GOLD}}" in ROUTE_MAP

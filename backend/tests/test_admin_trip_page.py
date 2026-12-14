@@ -234,6 +234,35 @@ async def test_reservation_timeline_shows_when_the_driver_took_it(client, db, te
     assert body["driver_taken_at"] is None
 
 
+@pytest.mark.asyncio
+async def test_claim_in_the_last_hour_is_not_the_offer_to_leave(client, db, test_rider, test_driver):
+    """#868 (2026-12-14): the driver took the reservation 59 min before the
+    pickup and the page said "Oferta para salir a recogerlo" at that minute —
+    it was his claim row. The offer to leave is the one AFTER the take."""
+    from datetime import datetime, timedelta, timezone
+    from models.database import DispatchOffer
+    rider, _ = test_rider
+    driver, _ = test_driver
+    now = datetime.now(timezone.utc)
+    t = _trip(rider.id, driver.id, "scheduled_accepted")
+    t.created_at = now - timedelta(hours=3)
+    t.scheduled_at = now + timedelta(minutes=50)
+    db.add(t)
+    await db.commit()
+    db.add(DispatchOffer(trip_id=t.id, driver_id=driver.id, status="accepted", created_at=now - timedelta(minutes=9)))
+    await db.commit()
+    body = (await client.get(f"/admin/trips/{t.id}/page", headers=_dispatch_headers())).json()
+    assert body["driver_taken_at"] is not None
+    assert body["confirm_offer_at"] is None
+
+    # Now the server sends the real one.
+    sent = now - timedelta(minutes=1)
+    db.add(DispatchOffer(trip_id=t.id, driver_id=driver.id, status="pending", created_at=sent))
+    await db.commit()
+    body = (await client.get(f"/admin/trips/{t.id}/page", headers=_dispatch_headers())).json()
+    assert body["confirm_offer_at"][:16] == sent.isoformat()[:16]
+
+
 def test_timeline_and_steps_read_the_taken_time_and_refetch_live():
     assert "guard-pin trip_page_refetch" in CHUNK
     assert '["Conductor asignado",taken,!!taken]' in CHUNK

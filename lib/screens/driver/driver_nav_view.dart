@@ -397,8 +397,9 @@ class DriverNavViewState extends State<DriverNavView>
     sourceId: 'nav-route-src',
     layerId: 'nav-route-line',
     // 8.0 → 6.5 (owner request 2026-11-02, "un poquito finita pero no
-    // tanto"); round caps and joins: corners eased, never pointed.
-    width: 6.5,
+    // tanto") → 8.5 (owner 2026-12-14, "hazla más gruesa"); round caps and
+    // joins: corners eased, never pointed.
+    width: 8.5,
   );
   mapbox.PointAnnotation? _driverAnnot;
   mapbox.PointAnnotation? _destAnnot;
@@ -2355,7 +2356,9 @@ class DriverNavViewState extends State<DriverNavView>
     if (pts.length < 2 || _overview) return;
     if (!kIsWeb && !_routeLine.isShown) return;
     final now = DateTime.now();
-    if (now.difference(_lastTrimAt).inMilliseconds < 400) return;
+    // ~4 writes/s (was 400 ms): the eaten edge stays under the arrow
+    // (owner 2026-12-14, "la distancia recorrida la línea se borra").
+    if (now.difference(_lastTrimAt).inMilliseconds < 250) return;
     final drawOn = _drawOnUntil;
     if (drawOn != null && now.isBefore(drawOn)) return;
     final seg = RouteSplice.closestSegmentIndex(pts, pos);
@@ -2402,8 +2405,8 @@ class DriverNavViewState extends State<DriverNavView>
         'navRoute',
         [for (final p in pts) (lng: p.longitude, lat: p.latitude)],
         color: '#E8C547',
-        // 8 como en nativo (user spec 2026-09-27).
-        width: 8,
+        // Same as native (owner 2026-12-14: thicker).
+        width: 8.5,
       );
       return;
     }
@@ -2696,8 +2699,8 @@ class DriverNavViewState extends State<DriverNavView>
           'navRoute',
           [for (final p in _routePts) (lng: p.longitude, lat: p.latitude)],
           color: '#E8C547',
-          // 8 como en nativo (user spec 2026-09-27).
-          width: 8,
+          // Same as native (owner 2026-12-14: thicker).
+          width: 8.5,
         );
       }
       return;
@@ -4145,8 +4148,8 @@ class DriverNavViewState extends State<DriverNavView>
                                 (lng: p.longitude, lat: p.latitude)
                             ],
                             color: '#E8C547',
-                            // Same as native (owner request 2026-11-02).
-                            width: 6.5,
+                            // Same as native (owner 2026-12-14: thicker).
+                            width: 8.5,
                           );
                         }
                       },

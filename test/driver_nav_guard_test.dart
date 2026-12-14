@@ -679,6 +679,14 @@ void main() {
               'design 2026-11-02; was 18/22 after "un poquito mas grande")');
     });
 
+    test('the route line is thick (8.5, owner 2026-12-14) native and web', () {
+      expect(nav.contains("layerId: 'nav-route-line',"), isTrue);
+      final decl = bodyOf(nav, "layerId: 'nav-route-line',", maxLen: 400);
+      expect(decl.contains('width: 8.5,'), isTrue);
+      expect(nav.contains('width: 6.5,'), isFalse,
+          reason: '"hazla más gruesa" — the 2026-11-02 width is gone');
+    });
+
     test('the line is eaten forward-only, off the dot glide, cursor reset '
         'with fresh geometry', () {
       expect(nav.contains('void _trimRouteTo(LatLng pos)'), isTrue);
@@ -686,8 +694,9 @@ void main() {
       expect(body.contains('s < _trimS - 2'), isTrue,
           reason: 'monotonic forward — a jittery fix must never regrow the '
               'eaten line');
-      expect(body.contains('inMilliseconds < 400'), isTrue,
-          reason: 'native writes throttled (~2.5/s) — no per-frame churn');
+      expect(body.contains('inMilliseconds < 250'), isTrue,
+          reason: 'native writes throttled (~4/s) — no per-frame churn, and '
+              'the eaten edge stays under the arrow (owner 2026-12-14)');
       expect(body.contains('s - _trimS > 150'), isTrue,
           reason: 'self-crossing streets: the cursor never leaps hundreds of '
               'metres in one tick (2026-09-25 — far-ahead signs were eaten)');

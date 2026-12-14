@@ -82,6 +82,29 @@ class RouteSplice {
     }
   }
 
+  /// [pointAlong] the other way: [meters] BACK along [line] from the
+  /// projection of [from], clamped at the start of the line. The nav aim
+  /// measures its chord from here (2026-12-12): a window that starts behind
+  /// the arrow averages the polyline's little kinks away.
+  static LatLng? pointBehind(List<LatLng> line, LatLng from, double meters) {
+    if (line.length < 2) return null;
+    var i = closestSegmentIndex(line, from);
+    var p = projectOnSegment(from, line[i], line[i + 1]);
+    var left = meters.isFinite && meters > 0 ? meters : 0.0;
+    while (true) {
+      final a = line[i];
+      final seg = haversineM(p, a);
+      if (left <= seg || i == 0) {
+        final t = seg <= 1e-6 ? 1.0 : (left / seg).clamp(0.0, 1.0);
+        return LatLng(p.latitude + (a.latitude - p.latitude) * t,
+            p.longitude + (a.longitude - p.longitude) * t);
+      }
+      left -= seg;
+      p = a;
+      i--;
+    }
+  }
+
   static double _bearingDeg(LatLng a, LatLng b) {
     final la = a.latitude * math.pi / 180, lb = b.latitude * math.pi / 180;
     final dl = (b.longitude - a.longitude) * math.pi / 180;

@@ -544,6 +544,10 @@ class DriverNavViewState extends State<DriverNavView>
   // navigation map — overlay and native annotation alike.
   static const double _kNavArrowScale = 1.2;
 
+  /// How fast the arrow (and with it the map) may turn on the route —
+  /// a corner takes ~1.5-2 s, never a snap (owner 2026-12-12).
+  static const double _kAimMaxDegPerSec = 60;
+
   // The map turns WITH the arrow, frame for frame (owner 2026-11-02: "que
   // gire junto con la cámara… no modo resorte… no que gire y se devuelva").
   // The 2026-10-30 damped spring kept the map ~1 s behind the arrow, so at
@@ -1656,16 +1660,50 @@ class DriverNavViewState extends State<DriverNavView>
   /// moment the car passed the vertex; this one turns continuously over the
   /// last metres before it. Below 2 m/s it keeps the road-lock heading, so
   /// a car waiting at a light before a turn never pre-rotates.
+  ///
+  /// Owner 2026-12-12, "no me gusta como hace los giros" (measured on the
+  /// real navigation: a 72° corner turned in 0.9 s at up to ~100°/s, and
+  /// the map swayed 5-20° each way over the polyline's little kinks). The
+  /// chord now runs from 0.8 s BEHIND the arrow to 2 s ahead of it (6-18 m
+  /// back, 18-55 m ahead): the kinks average out and a corner spreads over
+  /// ~1.8 s — it starts ~15 m before the vertex and ends ~6 m after. And it
+  /// never turns faster than [_kAimMaxDegPerSec]: a slew limit, not a
+  /// spring, so it never overshoots and never turns back.
   double? _navAimBearing(LatLng onLine) {
-    if (_routePts.length < 2 || _speedMps < 2.0) return _roadLockBearing;
-    final ahead = (_speedMps * 1.0).clamp(8.0, 30.0).toDouble();
-    final step = RouteSplice.pointAlong(_routePts, onLine, ahead);
-    if (step == null || RouteSplice.haversineM(onLine, step.$1) < 3) {
+    if (_routePts.length < 2 || _speedMps < 2.0) {
+      final held = _roadLockBearing;
+      // The slew picks up from what is on screen when the car moves again.
+      if (held != null) _aimOut = held;
+      return held;
+    }
+    final ahead = (_speedMps * 2.0).clamp(18.0, 55.0).toDouble();
+    final back = (_speedMps * 0.8).clamp(6.0, 18.0).toDouble();
+    final front = RouteSplice.pointAlong(_routePts, onLine, ahead);
+    final rear = RouteSplice.pointBehind(_routePts, onLine, back) ?? onLine;
+    if (front == null || RouteSplice.haversineM(rear, front.$1) < 3) {
       return _roadLockBearing;
     }
-    final b = Geolocator.bearingBetween(onLine.latitude, onLine.longitude,
-        step.$1.latitude, step.$1.longitude);
-    return (b + 360) % 360;
+    final b = Geolocator.bearingBetween(rear.latitude, rear.longitude,
+        front.$1.latitude, front.$1.longitude);
+    return _slewAim((b + 360) % 360);
+  }
+
+  /// The aim as last shown, and when — the slew limit's memory.
+  double? _aimOut;
+  DateTime? _aimAt;
+
+  /// Moves the shown aim toward [target] at most [_kAimMaxDegPerSec],
+  /// whatever the call rate (per fix and per frame both ask).
+  double _slewAim(double target) {
+    final now = DateTime.now();
+    final prev = _aimOut;
+    final at = _aimAt;
+    _aimAt = now;
+    if (prev == null || at == null) return _aimOut = target;
+    final dt = (now.difference(at).inMicroseconds / 1e6).clamp(0.0, 0.5);
+    final diff = ((target - prev + 540) % 360) - 180;
+    final step = _kAimMaxDegPerSec * dt;
+    return _aimOut = (prev + diff.clamp(-step, step) + 360) % 360;
   }
 
   /// Where the opening camera centres: the arrow itself — the seeded dot,

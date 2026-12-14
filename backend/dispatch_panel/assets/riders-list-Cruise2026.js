@@ -136,14 +136,14 @@ function WriteModal({r,onClose,navigate}){
   el("footer",null,el("button",{type:"button",className:"up-btn",onClick:onClose},"Cancelar"),el("button",{type:"button",className:"up-btn gold",disabled:chat===undefined||!text.trim()||busy,onClick:send},busy?"Enviando…":"Enviar")));
 }
 
-// "+ Agregar pasajero": the old page's own sign-up (users-DWu98l86.js `a`):
+// "+ Agregar pasajero": POST /admin/riders (2026-12-14; the old page's sign-up went to /auth/register, which needs the app's signed headers and answered 422 to the panel):
 // the Firestore card plus the account on the server, same warnings.
 function AddModal({onClose,onDone}){
  const[f,setF]=React.useState({firstName:"",lastName:"",phone:"",email:""}),[bad,setBad]=React.useState({}),[busy,setBusy]=React.useState(false),[err,setErr]=React.useState(null);
  const set=k=>e=>setF(o=>({...o,[k]:e.target.value}));
  const save=async e=>{if(e)e.preventDefault();if(busy)return;const b={};if(!f.firstName.trim())b.firstName=1;if(!f.lastName.trim())b.lastName=1;if(!f.phone.trim())b.phone=1;setBad(b);if(Object.keys(b).length)return;
   setBusy(true);setErr(null);
-  try{const mod=await import("./users-DWu98l86.js");const res=await mod.a("rider",{firstName:f.firstName.trim(),lastName:f.lastName.trim(),phone:f.phone.trim(),email:f.email.trim()!==""?f.email.trim():null,vehicleType:null,vehiclePlate:null});
+  try{const res=await apiPost("/admin/riders",{first_name:f.firstName.trim(),last_name:f.lastName.trim(),phone:f.phone.trim(),email:f.email.trim()!==""?f.email.trim():null},{retry:{maxAttempts:1}});
    const name=`${f.firstName.trim()} ${f.lastName.trim()}`.trim();const w=res&&Array.isArray(res.warnings)?res.warnings:[];onDone(w.length?`${name} registrado — ${w.join(" · ")}`:`${name} registrado`)}
   catch(x){setBusy(false);setErr(x instanceof Error?x.message:String(x))}};
  const field=(k,label,extra)=>el("label",{key:k},label,el("input",Object.assign({className:bad[k]?"rl-in bad":"rl-in",value:f[k],onChange:set(k),"aria-invalid":bad[k]?"true":undefined},extra||{})));

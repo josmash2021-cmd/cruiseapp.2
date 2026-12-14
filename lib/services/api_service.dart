@@ -2984,6 +2984,40 @@ class ApiService {
     return _parse(res);
   }
 
+  /// The line the driver's navigation shows now, for the panel's trip map
+  /// (owner 2026-12-14). Only NavRouteReporter calls it, fire-and-forget.
+  /// [body] = `{leg, coords: [[lng, lat]…], eta_s?, meters?}`. Respects the
+  /// circuit breaker (rule 7): an open breaker throws without touching the
+  /// network. It never FEEDS the breaker, though: this is a panel-only
+  /// extra, and its failures must not open the breaker that the driver's
+  /// status, location and accept calls go through. Returns the HTTP status
+  /// and whether the server kept the route; throws only when no answer came.
+  static Future<({int status, bool stored})> postNavRoute(
+      int tripId, Map<String, dynamic> body) async {
+    if (!_breaker.allowRequest()) {
+      throw _CircuitOpenException('/trips/$tripId/nav-route');
+    }
+    final h = await _authHeaders();
+    h['Content-Type'] = 'application/json';
+    final res = await _client
+        .post(
+          Uri.parse('$_baseUrl/trips/$tripId/nav-route'),
+          headers: h,
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 8));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _signal401(res);
+      return (status: res.statusCode, stored: false);
+    }
+    var stored = false;
+    try {
+      final m = jsonDecode(res.body);
+      stored = m is Map && m['stored'] == true;
+    } catch (_) {}
+    return (status: res.statusCode, stored: stored);
+  }
+
   /// Update driver's location and online status.
   ///
   /// [explicit] marks the driver's OWN GO tap (owner spec 2026-10-29): it is

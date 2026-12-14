@@ -6,7 +6,9 @@ driver while the trip is live.
                                rider and driver cards and the money
   GET /admin/trips/{id}/live → the trip's status and its driver's last
                                saved position (users.lat/lng, written at
-                               most every 3 s by the location heartbeat)
+                               most every 3 s by the location heartbeat),
+                               and the route his navigation shows
+                               (`nav_route`, services/trip_nav_route.py)
 
   POST /admin/trips/{id}/cruise-pays → «Paga Cruise» on a trip the rider
                                was going to pay, before it is charged
@@ -28,7 +30,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import DispatchOffer, RiderPaymentMethod, Trip, User, Vehicle, get_db
-from services import trip_boost, vehicle_tiers
+from services import trip_boost, trip_nav_route, vehicle_tiers
 from utils.helpers import _resolve_rider_display, _safe_create_task, is_real_reservation
 from utils.security import _require_dispatch_auth
 from routers.admin_airports import airport_block as _airport_block
@@ -79,7 +81,16 @@ async def admin_trip_live(trip_id: int, db: AsyncSession = Depends(get_db)):
                 "is_online": bool(user.is_online),
                 "seen_at": _iso(user.last_active_at),
             }
-    return {"id": trip.id, "status": trip.status, "live": trip.status in _LIVE, "driver": driver}
+    # The line the driver's own navigation shows (owner 2026-12-14): only
+    # his, only fresh, only for the leg the trip is on — else the panel
+    # draws its own suggested route.
+    nav_route = None
+    leg = trip_nav_route.LEG_FOR_STATUS.get((trip.status or "").lower())
+    if trip.driver_id and leg is not None:
+        nav_route = await trip_nav_route.latest_route(
+            trip.id, driver_id=trip.driver_id, leg=leg)
+    return {"id": trip.id, "status": trip.status, "live": trip.status in _LIVE,
+            "driver": driver, "nav_route": nav_route}
 
 
 def _money(v) -> Optional[float]:

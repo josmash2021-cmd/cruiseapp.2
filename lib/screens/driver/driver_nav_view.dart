@@ -28,6 +28,7 @@ import '../../map/web_map_view.dart';
 import '../../models/lat_lng.dart';
 import '../../services/chat_service.dart';
 import '../../services/directions_service.dart';
+import '../../services/nav_route_reporter.dart';
 import '../../services/driver_trip_island.dart';
 import '../../utils/app_platform.dart';
 import '../../services/haptic_service.dart';
@@ -1024,6 +1025,7 @@ class DriverNavViewState extends State<DriverNavView>
     // Prefetched geometry goes into state BEFORE the first frame, so
     // _onMapCreated draws it the instant the surface is ready.
     _seedPrefetchedRoute();
+    _reportNavRoute(etaSeconds: _stepsEtaSecs(widget.prefetchedSteps));
     _navPhase = _derivePhase();
     // The nav marker is the ONE thing the driver watches continuously on a
     // full-screen map (user spec 2026-09-27: "el movimiento de la flecha
@@ -2026,6 +2028,30 @@ class DriverNavViewState extends State<DriverNavView>
     }
   }
 
+  /// The panel's trip map draws the line this navigation shows (owner
+  /// 2026-12-14, "quiero ver la ruta exacta que está haciendo"). Called
+  /// wherever [_routePts] gets a new line. Fire-and-forget: the reporter
+  /// returns at once, works off this path and never throws.
+  void _reportNavRoute({int? etaSeconds}) {
+    if (_zone || widget.tripId <= 0 || _routePts.length < 2) return;
+    NavRouteReporter.report(
+      tripId: widget.tripId,
+      leg: widget.toPickup ? 'pickup' : 'dropoff',
+      points: _routePts,
+      etaSeconds: etaSeconds,
+      meters: _routeLenM > 0 ? _routeLenM.round() : null,
+    );
+  }
+
+  /// The drive time of a whole set of steps, null when unknown.
+  static int? _stepsEtaSecs(List<NavStep> steps) {
+    var secs = 0;
+    for (final s in steps) {
+      secs += s.durationSeconds;
+    }
+    return secs > 0 ? secs : null;
+  }
+
   Future<void> _loadRoute() async {
     if (_routePts.length >= 2) {
       if (_navProgress != null) {
@@ -2168,6 +2194,7 @@ class DriverNavViewState extends State<DriverNavView>
         break;
     }
     if (!mounted) return;
+    _reportNavRoute(etaSeconds: result.durationSeconds);
     _offlineKeepRoute = false;
     // A fresh line starts under the car: the arrow rides it again.
     _offRouteDetached = false;
@@ -2285,6 +2312,10 @@ class DriverNavViewState extends State<DriverNavView>
     unawaited(_drawDestPin());
     _recomputeNavPhase();
     _seedPrefetchedRoute();
+    // The minutes of whichever seed lands, for the panel's copy of the line.
+    int? seedEta = _routePts.length >= 2
+        ? _stepsEtaSecs(widget.prefetchedSteps)
+        : null;
     // The next leg's geometry, fetched while driving the last one, starts
     // where the car is now: the new line is there at once.
     final next = _nextLegPts;
@@ -2295,6 +2326,7 @@ class DriverNavViewState extends State<DriverNavView>
         RouteSplice.haversineM(next.first, _driverLatLng()) <= 300) {
       _routePts = List.of(next);
       _routeLenM = _polylineLenM(_routePts);
+      seedEta = null;
       // …and its turns, minutes, speed limits and signs (owner 2026-12-12,
       // "hay como un delay para que empiece la navegación hacia el
       // dropoff"): the prefetch already carried them, but only the line was
@@ -2303,6 +2335,7 @@ class DriverNavViewState extends State<DriverNavView>
       final nr = _nextLegRoute;
       if (nr != null && identical(nr.points, next)) {
         _limits = nr.speedLimits;
+        seedEta = nr.durationSeconds;
         if (nr.steps.isNotEmpty) {
           _navProgress = NavProgress(nr.steps);
           seededSteps = true;
@@ -2312,6 +2345,9 @@ class DriverNavViewState extends State<DriverNavView>
     }
     _drawOnNext = true;
     if (_routePts.length >= 2) unawaited(_drawRoute());
+    // The new leg's line reaches the panel at once (the fetch that may
+    // follow reports again only if it changes it).
+    _reportNavRoute(etaSeconds: seedEta);
     if (seededSteps) {
       _placeArrowOnRoute();
       _updateManeuvers(_driverLatLng());

@@ -290,3 +290,23 @@ def test_driver_moves_live_and_the_route_counts_down():
     assert 'new EventSource("/admin/drivers/live")' in CHUNK and "Number(d.id)!==driverId" in CHUNK
     assert "gap.current*1.05" in CHUNK and "const trimLead=React.useCallback" in CHUNK
     assert "coordinates:[[pickup.lng,pickup.lat],[dropoff.lng,dropoff.lat]]" not in CHUNK
+
+
+def test_map_draws_the_drivers_own_navigation_route():
+    """Owner 2026-12-14: "quiero ver la ruta exacta que está haciendo, cómo
+    le aparece a él en el mapa de navegación" — /live's nav_route (posted by
+    the driver app, tests/test_trip_nav_route.py) is the lead line when
+    present, trimmed from the car and counted down with its own minutes; the
+    panel's own Mapbox route is only the fallback, and the title card says
+    which one it is."""
+    assert "guard-pin trip_page_driver_nav_route" in CHUNK
+    assert "live&&live.nav_route&&typeof live.nav_route===\"object\"" in CHUNK
+    assert "if(navLine&&navOff.current!==navKey){" in CHUNK
+    assert "seconds:navLine.eta_s!=null&&isFinite(eta)&&eta>0?eta:total/NAV_EST_MPS" in CHUNK
+    assert "const off=trimLead(carPos.current||here,true);" in CHUNK
+    # The panel's own route waits for no nav line and never overwrites one.
+    assert "if(leadAt.current.target!==tKey||leadAt.current.nav)return;" in CHUNK
+    assert "},[ready,dKey2,tKey,navKey]);" in CHUNK
+    assert '"Ruta del conductor":"Ruta sugerida"' in CHUNK
+    # Still the same gold lead layer.
+    assert CHUNK.count('map.addSource("tp-lead"') == 1

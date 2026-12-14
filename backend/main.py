@@ -1513,6 +1513,10 @@ def _mask_validation_inputs(value):
         }
     if isinstance(value, list):
         return [_mask_validation_inputs(v) for v in value]
+    # A NaN/Infinity in the request (json.loads accepts them) echoed back
+    # made the 422 itself fail to encode — a 500 (2026-12-14).
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     # pydantic v2 packs the raised ValueError into ctx — serialize it, never
@@ -1585,6 +1589,7 @@ from routers.driver_waybill import router as driver_waybill_router
 from routers.admin_rider_create import router as admin_rider_create_router
 from routers.admin_reschedule import router as admin_reschedule_router
 from routers.admin_drivers_list import router as admin_drivers_list_router
+from routers.trip_nav_route import router as trip_nav_route_router
 from services.event_bus import event_bus
 
 app.include_router(auth_router)
@@ -1629,6 +1634,7 @@ app.include_router(driver_waybill_router)
 app.include_router(admin_rider_create_router)
 app.include_router(admin_reschedule_router)
 app.include_router(admin_drivers_list_router)
+app.include_router(trip_nav_route_router)
 
 # Load-test auth exists only on staging: mounted AND self-gated by
 # LOAD_TEST=1 — production never includes it (the 404 double-check inside

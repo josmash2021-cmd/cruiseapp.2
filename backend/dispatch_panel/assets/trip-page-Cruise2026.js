@@ -18,6 +18,8 @@ function el(type,props,...kids){
 const GOLD="#E8C547";
 const EMPTY={type:"FeatureCollection",features:[]};
 const LIVE_MS=6000,IDLE_MS=15000,LEAD_REFRESH_MS=30000,LEAD_MOVE_M=150,STALE_MS=90000;
+// The driver's own navigation line (2026-12-14): dropped for the panel's suggestion once he is this far off it; minutes from its length when the app sent none.
+const NAV_OFF_M=250,NAV_EST_MPS=11;
 
 const CSS=`
 .tp-page{display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -50,6 +52,9 @@ const CSS=`
 .tp-pill{position:absolute;left:14px;top:14px;z-index:2;max-width:calc(100% - 90px);box-sizing:border-box;background:rgba(20,20,26,.92);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:9px 13px;display:flex;flex-direction:column;gap:2px;pointer-events:none}
 .tp-pill b{font:700 14.5px Inter,system-ui,sans-serif;color:#fff}
 .tp-pill span{font:500 12px Inter,system-ui,sans-serif;color:rgba(255,255,255,.62)}
+.tp-pill .tp-src{display:inline-flex;align-items:center;gap:5px;margin-top:3px;font:700 10.5px Inter,system-ui,sans-serif;letter-spacing:.05em;text-transform:uppercase;color:rgba(255,255,255,.5)}
+.tp-pill .tp-src::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.tp-pill .tp-src.mine{color:${GOLD}}
 .tp-mapbtns{position:absolute;right:12px;bottom:34px;z-index:2;display:flex;gap:8px}
 .tp-mapbtn{height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:rgba(20,20,26,.92);color:#fff;font:600 12.5px Inter,system-ui,sans-serif;cursor:pointer}
 .tp-mapbtn.on{border-color:${GOLD};color:${GOLD}}
@@ -214,6 +219,11 @@ function LiveTripMap({t,live,onLead,onRoute}){
  const stale=drv&&drv.seen_at?Date.now()-new Date(drv.seen_at).getTime()>STALE_MS:false;
  const target=at===4?dropoff:(at===1||at===2)?pickup:null;
  const cancelled=at===-1;
+ // The line the driver's navigation shows (GET /live nav_route: his, fresh, this leg) - drawn instead of the panel's own route.
+ const rawNav=live&&live.nav_route&&typeof live.nav_route==="object"?live.nav_route:null;
+ const navKey=rawNav&&Array.isArray(rawNav.coords)?`${rawNav.leg}|${rawNav.at}|${rawNav.coords.length}`:"";
+ const navLine=React.useMemo(()=>{if(!navKey)return null;const c=rawNav.coords.filter(q=>Array.isArray(q)&&q.length>=2&&isFinite(Number(q[0]))&&isFinite(Number(q[1]))).map(q=>[Number(q[0]),Number(q[1])]);return c.length>=2?{coords:c,eta_s:rawNav.eta_s,meters:rawNav.meters}:null},[navKey]);
+ const navOff=React.useRef("");const[leadSrc,setLeadSrc]=React.useState(null);
 
  React.useEffect(()=>{const node=box.current;if(!node||!token)return;mapboxgl.accessToken=token;
   // Scrolling the page over the map must not zoom it out (owner 2026-11-16: the route "disappeared" while scrolling): Ctrl/⌘ + wheel zooms.
@@ -275,17 +285,28 @@ function LiveTripMap({t,live,onLead,onRoute}){
   return bd},[onLead]);
  const tKey=target?`${target.lat},${target.lng}`:"";
  React.useEffect(()=>{const map=mapRef.current;if(!map||!ready)return;const src=map.getSource("tp-lead");
-  if(!drv||!target){src?.setData(EMPTY);leadRoute.current=null;setLead(null);onLead&&onLead(null);return}
-  const here={lat:drv.lat,lng:drv.lng},last=leadAt.current;
+  if(!drv||!target){src?.setData(EMPTY);leadRoute.current=null;setLead(null);setLeadSrc(null);onLead&&onLead(null);return}
+  const here={lat:drv.lat,lng:drv.lng};
+  /*! guard-pin trip_page_driver_nav_route: la ruta exacta que ve el conductor en su navegación (dueño 2026-12-14, "quiero ver la ruta exacta que está haciendo, cómo le aparece a él en el mapa de navegación"): la app la manda (POST /trips/{id}/nav-route) y /live la devuelve en nav_route; se dibuja en tp-lead, recortada desde el carro como siempre, y los minutos = eta_s × lo que falta. Sin ella, o a más de NAV_OFF_M de ella, la ruta sugerida del panel (fetchStreetRoute) como antes. */
+  if(navLine&&navOff.current!==navKey){
+   const cur=leadAt.current;
+   if(cur.target!==tKey||cur.nav!==navKey||!leadRoute.current){const c=navLine.coords,cum=[0];for(let i=1;i<c.length;i++)cum.push(cum[i-1]+metersBetween({lng:c[i-1][0],lat:c[i-1][1]},{lng:c[i][0],lat:c[i][1]}));
+    const total=cum[cum.length-1]||0,eta=Number(navLine.eta_s);
+    leadRoute.current={coords:c,cum,total,seconds:navLine.eta_s!=null&&isFinite(eta)&&eta>0?eta:total/NAV_EST_MPS};leadAt.current={t:Date.now(),p:here,target:tKey,nav:navKey};setLeadSrc("driver")}
+   const off=trimLead(carPos.current||here,true);
+   if(off==null||off<=NAV_OFF_M)return;
+   // He left the line his navigation drew (navigation closed, a reroute not in yet): the panel's suggestion until a new one comes.
+   navOff.current=navKey;leadRoute.current=null;setLeadSrc(null);leadAt.current={t:0,p:null,target:"",nav:""}}
+  const last=leadAt.current,own=last.target===tKey&&!last.nav&&!!leadRoute.current;
   // Between asks the route stays and only shortens; 60 m off it, ask again.
-  const off=last.target===tKey&&leadRoute.current?trimLead(here,true):null;
-  const due=last.target!==tKey||!last.p||!leadRoute.current||(off!=null&&off>60)||(Date.now()-last.t>LEAD_REFRESH_MS&&metersBetween(last.p,here)>LEAD_MOVE_M);
+  const off=own?trimLead(here,true):null;
+  const due=!own||!last.p||(off!=null&&off>60)||(Date.now()-last.t>LEAD_REFRESH_MS&&metersBetween(last.p,here)>LEAD_MOVE_M);
   if(!due)return;
-  leadAt.current={t:Date.now(),p:here,target:tKey};
+  leadAt.current={t:Date.now(),p:here,target:tKey,nav:""};
   // Never a straight line (owner 2026-11-17): no route = no line until one comes.
-  fetchStreetRoute(here,target,token).then(r=>{if(leadAt.current.target!==tKey)return;const cum=[0];for(let i=1;i<r.coords.length;i++)cum.push(cum[i-1]+metersBetween({lng:r.coords[i-1][0],lat:r.coords[i-1][1]},{lng:r.coords[i][0],lat:r.coords[i][1]}));
-   leadRoute.current={coords:r.coords,cum,total:cum[cum.length-1]||r.meters||0,seconds:r.seconds};trimLead(carPos.current||here,true)}).catch(()=>{leadAt.current={t:0,p:null,target:""}});
- },[ready,dKey2,tKey]);
+  fetchStreetRoute(here,target,token).then(r=>{if(leadAt.current.target!==tKey||leadAt.current.nav)return;const cum=[0];for(let i=1;i<r.coords.length;i++)cum.push(cum[i-1]+metersBetween({lng:r.coords[i-1][0],lat:r.coords[i-1][1]},{lng:r.coords[i][0],lat:r.coords[i][1]}));
+   leadRoute.current={coords:r.coords,cum,total:cum[cum.length-1]||r.meters||0,seconds:r.seconds};setLeadSrc("panel");trimLead(carPos.current||here,true)}).catch(()=>{if(!leadAt.current.nav)leadAt.current={t:0,p:null,target:"",nav:""}});
+ },[ready,dKey2,tKey,navKey]);
 
  const frameAll=React.useCallback((animate)=>{const map=mapRef.current;if(!map)return;const pts=[];if(route)route.coords.forEach(c=>pts.push(c));else{if(pickup)pts.push([pickup.lng,pickup.lat]);if(dropoff)pts.push([dropoff.lng,dropoff.lat])}if(drv)pts.push([drv.lng,drv.lat]);if(!pts.length)return;
   const b=new mapboxgl.LngLatBounds(pts[0],pts[0]);pts.forEach(p=>b.extend(p));map.fitBounds(b,{padding:{top:90,bottom:60,left:50,right:60},maxZoom:15.5,duration:animate?900:0})},[route,dKey2,pKey,dKey]);
@@ -302,10 +323,11 @@ function LiveTripMap({t,live,onLead,onRoute}){
  else if(isReservation(t)){title=["Recogida ",el(ZoneTime,{date:t.scheduledAtDate,lat:t.pickupLat,lng:t.pickupLng,key:"z"})];sub=t.driverName?`Conductor: ${t.driverName} · confirma 1 hora antes`:"Sin conductor todavía"}
  else{title="Buscando conductor";sub=route&&route.meters>0?`${Math.round(route.seconds/60)} min · ${(route.meters/1609.34).toFixed(1)} mi de viaje`:null}
  if(drv&&stale&&at>=1&&at<=4)sub=`Última ubicación ${when(drv.seen_at)||""}`;
+ const srcCaption=target&&drv&&lead&&leadSrc?(leadSrc==="driver"?"Ruta del conductor":"Ruta sugerida"):null;
 
  return el("section",{className:"tp-map","aria-label":"Mapa del viaje"},
   el("div",{ref:box,className:"tp-canvas"}),
-  el("div",{className:"tp-pill"},Array.isArray(title)?el("b",null,...title):el("b",null,title),sub?el("span",null,sub):null),
+  el("div",{className:"tp-pill"},Array.isArray(title)?el("b",null,...title):el("b",null,title),sub?el("span",null,sub):null,srcCaption?el("span",{className:leadSrc==="driver"?"tp-src mine":"tp-src"},srcCaption):null),
   token?el("div",{className:"tp-mapbtns"},
    drv?el("button",{type:"button",className:follow?"tp-mapbtn on":"tp-mapbtn",onClick:()=>{setFollow(true);const m=mapRef.current;if(m&&drv)m.easeTo({center:[drv.lng,drv.lat],zoom:Math.max(m.getZoom(),15),duration:800})}},"Seguir"):null,
    el("button",{type:"button",className:"tp-mapbtn",onClick:()=>{setFollow(false);frameAll(true)}},"Ruta completa")):null,

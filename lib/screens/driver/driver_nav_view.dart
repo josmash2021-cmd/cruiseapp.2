@@ -137,6 +137,7 @@ class DriverNavView extends StatefulWidget {
     this.onArrivedStop,
     this.onSlideFromStop,
     required this.waitStartedAt,
+    this.freeWaitSecs = 300,
     this.pickupBadge,
     this.pickupCodeEntry,
     required this.onExit,
@@ -198,6 +199,7 @@ class DriverNavView extends StatefulWidget {
         passengerInstructions = '',
         dropoffInstructions = '',
         waitStartedAt = null,
+        freeWaitSecs = 300,
         pickupBadge = null,
         pickupCodeEntry = null,
         onArrived = _noop,
@@ -270,6 +272,12 @@ class DriverNavView extends StatefulWidget {
   /// Backend wait-start timestamp parsed from the notes line, when present —
   /// the wait divider drains from this so a reopened screen stays in sync.
   final DateTime? waitStartedAt;
+
+  /// The free wait the bar drains over: 10 min on a VIP pickup, 5 on the
+  /// rest and at a stop (owner 2026-12-14; lib/utils/free_wait.dart mirrors
+  /// the server's `_free_wait_minutes`). The "Pasajero no llegó" slider
+  /// unlocks when it runs out — before that the server answers 409.
+  final int freeWaitSecs;
 
   /// A tag over the pickup pin — "Reservado" on a reservation (owner
   /// 2026-11-03, Lyft's "Scheduled"). Null on an on-demand ride.
@@ -921,8 +929,11 @@ class DriverNavViewState extends State<DriverNavView>
   Timer? _waitTicker;
   DateTime? _waitStartLocal; // fallback clock when notes carry no timestamp
   double _waitRemainFrac = 1.0;
-  String _waitClock = '5:00';
-  static const _waitTotalSecs = 300;
+  late String _waitClock = _clockOf(widget.freeWaitSecs);
+  int get _waitTotalSecs => widget.freeWaitSecs > 0 ? widget.freeWaitSecs : 300;
+
+  static String _clockOf(int secs) =>
+      '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
 
   ResilientPositionStream? _gps;
   StreamSubscription? _riderLocSub;
@@ -3808,8 +3819,7 @@ class DriverNavViewState extends State<DriverNavView>
     if (!mounted) return;
     setState(() {
       _waitRemainFrac = remain / _waitTotalSecs;
-      _waitClock =
-          '${remain ~/ 60}:${(remain % 60).toString().padLeft(2, '0')}';
+      _waitClock = _clockOf(remain);
     });
   }
 

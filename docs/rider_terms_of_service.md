@@ -93,10 +93,11 @@ cancelling it will charge the **full estimated fare** quoted before the
 trip, as the driver has already committed the trip to you.
 
 5.5. **Wait time and no-show fees.** Every trip includes 5 free minutes of
-waiting at pickup — airport trips included — after which a per-minute wait
-fee accrues, as displayed live in the app: Standard and Compact — $0.40 per
-minute; Premium — $0.60 per minute; VIP and SUV XL — $1.00 per minute; trips
-booked through the airport flow (to or from the airport) — $0.40 per minute.
+waiting at pickup, and VIP trips include 10 free minutes — airport trips
+included — after which a per-minute wait fee accrues, as displayed live in
+the app: Standard and Compact — $0.40 per minute; Premium — $0.60 per
+minute; VIP and SUV XL — $1.00 per minute; trips booked through the airport
+flow (to or from the airport) — $0.40 per minute.
 For a scheduled ride, the free minutes start at the scheduled pickup time,
 not when the driver arrives early. Partial minutes round up.
 Accrued wait fees are added to your trip fare. Your trip is not canceled

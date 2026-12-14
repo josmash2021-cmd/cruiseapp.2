@@ -5311,10 +5311,11 @@ class S {
       _es ? 'Si el pasajero no sale' : "If the rider doesn't show";
   /// [slider] is the no-show slider's own label (navRiderNoShow).
   String resPolNoShowBody(String slider) => _es
-      ? 'Después de 5 minutos esperando en la recogida, desliza "$slider": se '
-          'cobra la tarifa de no presentación y te llega tu parte.'
-      : 'After 5 minutes waiting at the pickup, slide "$slider": the no-show '
-          'fee is charged and you get your share.';
+      ? 'Después de 5 minutos esperando en la recogida (10 en VIP), desliza '
+          '"$slider": se cobra la tarifa de no presentación y te llega tu '
+          'parte.'
+      : 'After 5 minutes waiting at the pickup (10 on VIP), slide "$slider": '
+          'the no-show fee is charged and you get your share.';
   String get resFaqQ1 => _es
       ? '¿Qué pasa si no me conecto a tiempo?'
       : "What if I don't go online in time?";

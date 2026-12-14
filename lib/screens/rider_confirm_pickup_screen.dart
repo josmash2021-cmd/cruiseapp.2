@@ -22,6 +22,7 @@ import '../services/directions_service.dart';
 import '../services/haptic_service.dart';
 import '../services/socket_service.dart';
 import '../utils/fix_kinematics.dart';
+import '../utils/free_wait.dart';
 import '../utils/mapbox_safe.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../utils/route_splice.dart';
@@ -95,7 +96,8 @@ class RiderConfirmPickupScreen extends StatefulWidget {
   final String? vehiclePlate;
   /// Optional: 'standard' | 'premium' | 'vip'. If null we infer from vehicleDesc.
   final String? rideTier;
-  /// Airport rides get a longer free wait window (10 min) regardless of tier.
+  /// Airport rides keep the standard $0.40/min wait fee; the free minutes
+  /// do not change (5, or 10 on VIP — lib/utils/free_wait.dart).
   final bool isAirportTrip;
 
   /// Live driver position, read on every rider GPS fix — feeds the compass
@@ -193,11 +195,13 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   int _earlySpanSec = 0;
 
   // ── Wait time fee tracking (Uber/Lyft style) ──
-  // Per-tier policy. Airport overrides tier with a longer 10 min free window.
+  // Free minutes: 5, or 10 on VIP (owner 2026-12-14, freeWaitSecondsFor —
+  // the trip's own vehicle_type wins once the trip read lands). Airport
+  // only changes the per-minute rate.
   // Free wait counts DOWN (gold); after it expires we count UP and accrue
   // a per-minute charge that will be added to the final fare. Auto-cancel
   // is enforced by the backend / dispatch — this UI only displays state.
-  late final int _freeWaitSec;
+  int _freeWaitSec = kFreeWaitMinutes * 60;
   late final double _waitFeePerMin;
   Timer? _waitTimer;
   // Seconds elapsed since the driver arrived. Drives both the count-down
@@ -375,9 +379,10 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     // _WAIT_POLICY_BY_TYPE). Normalize onto the backend's groups first.
     final tier = _normalizeWaitTier(
         widget.rideTier ?? '', widget.vehicleDesc);
-    // 5 free minutes on every ride, airport included (owner 2026-11-03,
-    // trips.py _WAIT_POLICY_BY_TYPE); only the per-minute rate varies.
-    _freeWaitSec = 5 * 60;
+    // 5 free minutes on every ride, airport included (owner 2026-11-03),
+    // 10 on VIP (owner 2026-12-14) — trips.py _free_wait_minutes. From the
+    // trip's tier only, never the car: a VIP car can serve a Premium trip.
+    _freeWaitSec = freeWaitSecondsFor(widget.rideTier);
     if (widget.isAirportTrip) {
       _waitFeePerMin = 0.40;
     } else {
@@ -2088,9 +2093,10 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   /// fallback so the timer always picks a sensible policy.
   ///
   /// Collapse a tier string of ANY provenance onto the backend's wait
-  /// policy groups: 'vip' = 5 min free/$1.00 per min (vip, black, suv_xl,
-  /// suburban), 'premium' = 3 min/$0.60, everything else 'standard' =
-  /// 2 min/$0.40 — mirrors trips.py _WAIT_POLICY_BY_TYPE. 'black' is only
+  /// RATE groups: 'vip' = $1.00 per min (vip, black, suv_xl, suburban),
+  /// 'premium' = $0.60, everything else 'standard' = $0.40 — mirrors
+  /// trips.py _WAIT_POLICY_BY_TYPE. The free minutes are NOT read from
+  /// here (suv_xl is Premium, not VIP): see freeWaitSecondsFor. 'black' is only
   /// matched in the tier string, never in the vehicle description, where
   /// it is usually the car's COLOR.
   String _normalizeWaitTier(String raw, String desc) {
@@ -2137,10 +2143,16 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   }
 
   /// The plate's state from the rider's own trip read, for its own plate
-  /// design (owner 2026-12-11).
+  /// design (owner 2026-12-11) — and the trip's own `vehicle_type`, the
+  /// one the server times the free wait by (10 min on VIP).
   void _takePlateState(Map<String, dynamic> t) {
     final st = (t['vehicle_plate_state'] ?? '').toString();
     if (st.isNotEmpty && st != _plateState) setState(() => _plateState = st);
+    final vt = (t['vehicle_type'] ?? '').toString();
+    if (vt.isNotEmpty) {
+      final free = freeWaitSecondsFor(vt);
+      if (free != _freeWaitSec) setState(() => _freeWaitSec = free);
+    }
   }
 
   /// The poll payload carries no `scheduled_at`: ask the trip once.

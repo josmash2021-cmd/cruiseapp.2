@@ -113,18 +113,23 @@ def test_wait_fee_schedule_consistent_between_ui_and_backend():
 
     # Backend wait policy (trips.py): (free_minutes, fee_per_minute).
     for pattern in (
-        # 5 free minutes for every tier and airport (owner 2026-11-03).
+        # 5 free minutes for every tier and airport (owner 2026-11-03),
+        # 10 on VIP — airport included (owner 2026-12-14).
         r'"sedan":\s+\(5, 0\.40\)',
         r'"comfort":\s+\(5, 0\.40\)',
         r'"standard":\s+\(5, 0\.40\)',
         r'"premium":\s+\(5, 0\.60\)',
         r'"suv_xl":\s+\(5, 1\.00\)',
-        r'"vip":\s+\(5, 1\.00\)',
-        r'"black":\s+\(5, 1\.00\)',
+        r'"vip":\s+\(10, 1\.00\)',
+        r'"black":\s+\(10, 1\.00\)',
         r"_AIRPORT_WAIT_POLICY = \(5, 0\.40\)",
+        r"_FREE_WAIT_MINUTES = 5\b",
+        r"_VIP_FREE_WAIT_MINUTES = 10\b",
     ):
         assert re.search(pattern, backend), f"backend wait policy missing: {pattern}"
     assert "5 free minutes" in screen, "terms screen must state the 5 free minutes"
+    assert "VIP trips include 10 free minutes" in screen, \
+        "terms screen must state the 10 free minutes on VIP"
 
     # The in-app terms text must mirror the same per-minute figures.
     for frag in ("$0.40 per minute", "$0.60 per minute", "$1.00 per minute"):
@@ -155,6 +160,56 @@ def test_wait_fee_schedule_consistent_between_ui_and_backend():
         "$10.00 VIP/SUV XL",
     ):
         assert frag in screen, f"terms screen missing no-show minimum figure: {frag}"
+
+
+def test_free_wait_is_ten_minutes_on_vip_and_five_on_everything_else():
+    """Owner 2026-12-14: the free wait at the pickup is 10 minutes on VIP —
+    a VIP airport trip too — and stays 5 on every other tier. The
+    per-minute rates do not change."""
+    from routers.trips import (
+        _AIRPORT_WAIT_POLICY, _DEFAULT_WAIT_POLICY, _WAIT_POLICY_BY_TYPE,
+        _free_wait_minutes, _wait_policy,
+    )
+
+    # VIP, any spelling the server reads as VIP (normalize_tier).
+    for vip in ("vip", "VIP", "Vip", "black", "Black", "luxury"):
+        assert _free_wait_minutes(vip) == 10, vip
+        assert _wait_policy(vip, False)[0] == 10, vip
+        assert _wait_policy(vip, True) == (10, 0.40), f"{vip} at the airport"
+    assert _wait_policy("vip", False) == (10, 1.00)
+    assert _wait_policy("black", False) == (10, 1.00)
+
+    # Everyone else: 5, airport or not. An SUV XL is Premium, not VIP.
+    for other in ("standard", "comfort", "sedan", "compact", "electric_pro",
+                  "premium", "suv_xl", "SUV XL", "unknown-tier", "", None):
+        assert _free_wait_minutes(other) == 5, other
+        assert _wait_policy(other, False)[0] == 5, other
+        assert _wait_policy(other, True) == (5, 0.40), f"{other} at the airport"
+
+    # The per-minute rates did not move.
+    assert _wait_policy("standard", False)[1] == 0.40
+    assert _wait_policy("premium", False)[1] == 0.60
+    assert _wait_policy("suv_xl", False)[1] == 1.00
+    assert _DEFAULT_WAIT_POLICY == (5, 0.40)
+    assert _AIRPORT_WAIT_POLICY == (5, 0.40)
+
+    # The table never contradicts the rule it repeats for the Terms test.
+    for key, (free, _rate) in _WAIT_POLICY_BY_TYPE.items():
+        assert free == _free_wait_minutes(key), key
+
+
+def test_terms_doc_and_in_app_terms_agree_on_the_vip_free_wait():
+    """docs/rider_terms_of_service.md and the in-app copy say the same."""
+    sentence = ("Every trip includes 5 free minutes of waiting at pickup, and "
+                "VIP trips include 10 free minutes — airport trips included —")
+    assert sentence in _flat(TERMS_PATH)
+    assert sentence in _flat(RIDER_TERMS_SCREEN_PATH)
+
+
+def test_support_robot_knows_the_vip_free_wait():
+    bot = _flat(os.path.join(
+        REPO_ROOT, "backend", "services", "openai_support_service.py"))
+    assert "5 free minutes on every ride and 10 free minutes on VIP rides" in bot
 
 
 # ── 4. Support email is support@cruiseinride.com everywhere ──────────────────

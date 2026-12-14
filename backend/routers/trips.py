@@ -180,12 +180,15 @@ def _get_trip_commission(trip: Trip) -> tuple[float, float]:
 
 
 # ── Wait time fee policy (Uber/Lyft inspired) ──
-# (free_wait_minutes, fee_per_minute_usd). 5 free minutes on EVERY ride,
-# airport included, and never more (owner 2026-11-03: "5 minutos gratis
-# para todos máximo"); only the per-minute rate changes by tier. Airport
-# rides keep the standard $0.40/min.
-# Mirrors lib/screens/rider_confirm_pickup_screen.dart so the rider
-# UI and the backend charge agree on the numbers.
+# (free_wait_minutes, fee_per_minute_usd). The free wait at the pickup is
+# 5 minutes on every ride, airport included (owner 2026-11-03), and 10 on
+# VIP (owner 2026-12-14 — a VIP airport ride too: "VIP is VIP"). Only the
+# per-minute rate changes by tier; airport rides keep the standard
+# $0.40/min. _free_wait_minutes is THE rule (any spelling normalize_tier
+# reads as VIP: "vip", the legacy "black" / "luxury"); the table repeats
+# its figure so the Terms compliance test can read them.
+# Mirrors lib/utils/free_wait.dart (the rider's countdown, the driver's
+# wait bar and lock-screen card) so the apps and the charge agree.
 #
 # Compact is deliberately absent and falls to the default, which is the
 # same window Standard gets. Wait fees come out of the rider's pocket,
@@ -196,18 +199,31 @@ _WAIT_POLICY_BY_TYPE = {
     "comfort":  (5, 0.40),   # legacy name for standard
     "standard": (5, 0.40),
     "premium":  (5, 0.60),
-    "suv_xl":   (5, 1.00),
-    "vip":      (5, 1.00),
-    "black":    (5, 1.00),   # legacy name for vip
+    "suv_xl":   (5, 1.00),   # a Traverse: Premium, not VIP (normalize_tier)
+    "vip":      (10, 1.00),
+    "black":    (10, 1.00),  # legacy name for vip
 }
 _DEFAULT_WAIT_POLICY = (5, 0.40)
-_AIRPORT_WAIT_POLICY = (5, 0.40)
+_AIRPORT_WAIT_POLICY = (5, 0.40)  # a VIP airport ride still gets 10 free
+_FREE_WAIT_MINUTES = 5
+_VIP_FREE_WAIT_MINUTES = 10
+
+
+def _free_wait_minutes(vehicle_type: str | None) -> int:
+    """The free wait at the pickup: 10 minutes on a VIP trip, 5 on any
+    other — the airport does not change it."""
+    if vehicle_tiers.normalize_tier(vehicle_type) == vehicle_tiers.TIER_VIP:
+        return _VIP_FREE_WAIT_MINUTES
+    return _FREE_WAIT_MINUTES
+
 
 def _wait_policy(vehicle_type: str | None, is_airport: bool) -> tuple[int, float]:
     """Return (free_wait_minutes, fee_per_minute_usd) for this trip."""
     if is_airport:
-        return _AIRPORT_WAIT_POLICY
-    return _WAIT_POLICY_BY_TYPE.get(_vehicle_key(vehicle_type), _DEFAULT_WAIT_POLICY)
+        _, rate = _AIRPORT_WAIT_POLICY
+    else:
+        _, rate = _WAIT_POLICY_BY_TYPE.get(_vehicle_key(vehicle_type), _DEFAULT_WAIT_POLICY)
+    return _free_wait_minutes(vehicle_type), rate
 
 PLATFORM_COMMISSION_RATE = vehicle_tiers.PLATFORM_COMMISSION_RATE
 DRIVER_SHARE_RATE = vehicle_tiers.DRIVER_SHARE_RATE
@@ -2180,9 +2196,11 @@ def _at_point_or_409(driver: User, lat: float, lng: float, now) -> None:
 
 
 # The free wait before the red "Pasajero no llegó / no regresó" slider
-# (owner design 2026-11-02) — the same 5:00 the driver's panel counts down.
+# (owner design 2026-11-02) — what the driver's panel counts down. At the
+# pickup it is the trip's own (_free_wait_minutes: 5:00, or 10:00 on VIP,
+# owner 2026-12-14); at a stop 5:00 on every tier.
 # A few seconds of slack for the phone's clock.
-_NO_SHOW_FREE_WAIT_S = 300
+_NO_SHOW_FREE_WAIT_S = 300  # at a stop
 _NO_SHOW_CLOCK_SLACK_S = 10
 
 
@@ -2242,7 +2260,8 @@ async def driver_reports_no_show(
 
     Either way the driver gets the tier's share like any cancellation fee,
     and the rider is told why — never how much. Only the trip's driver,
-    only once the 5-minute wait is really over (server clock)."""
+    only once the free wait is really over (server clock): at the pickup
+    5 minutes, 10 on VIP; at a stop 5."""
     # The stop leg is priced BEFORE the row lock: a routing call must not
     # hold the trip locked (and outlast the app's request).
     pre = (await db.execute(select(Trip).where(Trip.id == trip_id))).scalar_one_or_none()
@@ -2274,6 +2293,9 @@ async def driver_reports_no_show(
     if status == "arrived":
         _at_point_or_409(user, trip.pickup_lat, trip.pickup_lng, now)
         kind = "pickup"
+        # The trip's own free wait: 10 minutes on VIP (owner 2026-12-14).
+        min_wait = timedelta(
+            seconds=_free_wait_minutes(trip.vehicle_type) * 60 - _NO_SHOW_CLOCK_SLACK_S)
         # A reservation's wait counts from its pickup time, not an early
         # arrival (wait_clock_start).
         from utils.helpers import wait_clock_start

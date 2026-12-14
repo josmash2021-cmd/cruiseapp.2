@@ -87,4 +87,14 @@ void main() {
     expect(arrival, contains('class _WaitRingPainter extends CustomPainter'));
     expect(arrival, contains('duration: const Duration(seconds: 1),'));
   });
+
+  // Owner 2026-12-14: 10 free minutes on VIP, 5 on every other tier — the
+  // ring empties over the trip's own free wait, and the trip's own
+  // vehicle_type (the rider's GET /trips/{id}) has the last word.
+  test('the ring counts the trip\'s own free minutes (10 on VIP)', () {
+    final arrival = read('lib/screens/rider_confirm_pickup_screen.dart');
+    expect(arrival, contains('_freeWaitSec = freeWaitSecondsFor(widget.rideTier);'));
+    expect(arrival, contains('final free = freeWaitSecondsFor(vt);'));
+    expect(arrival, isNot(contains('_freeWaitSec = 5 * 60;')));
+  });
 }

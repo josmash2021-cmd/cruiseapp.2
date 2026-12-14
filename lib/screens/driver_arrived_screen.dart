@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/verified_avatar.dart';
+import '../utils/free_wait.dart';
 import '../utils/responsive.dart';
 
 /// ════════════════════════════════════════════════════════════
@@ -18,6 +19,7 @@ class DriverArrivedOverlay extends StatefulWidget {
   final String driverPlate;
   final double driverRating;
   final String? driverPhone;
+  /// The free wait at the pickup — 10 on VIP ([freeWaitMinutesFor]).
   final int freeWaitMinutes;
   final VoidCallback onDismiss; // Called when rider taps the ring
   final VoidCallback? onCancel;
@@ -30,7 +32,7 @@ class DriverArrivedOverlay extends StatefulWidget {
     required this.driverPlate,
     this.driverRating = 5.0,
     this.driverPhone,
-    this.freeWaitMinutes = 2,
+    this.freeWaitMinutes = kFreeWaitMinutes,
     required this.onDismiss,
     this.onCancel,
   });

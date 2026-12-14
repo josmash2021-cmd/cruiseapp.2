@@ -69,6 +69,7 @@ import '../../utils/name_helper.dart' as nh;
 import '../../widgets/offer_countdown_ring.dart';
 import '../../services/firebase_auth_recovery.dart';
 import '../../utils/fix_kinematics.dart';
+import '../../utils/free_wait.dart';
 import '../../utils/offer_metrics.dart';
 import '../../services/support_bubble_controller.dart';
 import 'waybill_screen.dart';
@@ -1059,9 +1060,11 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
       if (_arrivedConfirmed) {
         _arrivedLocalAt ??= DateTime.now();
         phase = 'waiting';
-        // A reservation's wait counts from its pickup time (rule 57).
+        // A reservation's wait counts from its pickup time (rule 57);
+        // 10 free minutes on VIP, 5 on the rest (lib/utils/free_wait.dart).
         final start = _earlyWaitStart ?? _waitStartedAt ?? _arrivedLocalAt;
-        freeEnd = start?.add(const Duration(minutes: 5));
+        freeEnd = start?.add(
+            Duration(minutes: freeWaitMinutesFor(widget.vehicleType)));
       } else {
         phase = 'to_pickup';
       }
@@ -1070,7 +1073,9 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     } else if (_stopLegActive) {
       final at = _stopArrivedAt;
       phase = at == null ? 'to_stop' : 'at_stop';
-      if (at != null) freeEnd = at.add(const Duration(minutes: 5));
+      if (at != null) {
+        freeEnd = at.add(const Duration(minutes: kStopFreeWaitMinutes));
+      }
       address = _stopLabel;
       target = _stopLatLng;
     } else {
@@ -1441,8 +1446,9 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
   }
 
   /// The red slider: "Pasajero no llegó" / "Pasajero no regresó". The
-  /// server checks the 5-minute wait, cancels and charges; the driver goes
-  /// back to the online screen like any ended trip.
+  /// server checks the free wait (5 min, 10 on VIP at the pickup), cancels
+  /// and charges; the driver goes back to the online screen like any ended
+  /// trip.
   Future<void> _reportNoShow() async {
     if (_tripFinished) return;
     HapticService.heavyImpact();
@@ -6231,6 +6237,9 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
               waitStartedAt: _stopLegActive
                   ? _stopArrivedAt
                   : (_earlyWaitStart ?? _waitStartedAt),
+              freeWaitSecs: _stopLegActive
+                  ? kStopFreeWaitMinutes * 60
+                  : freeWaitSecondsFor(widget.vehicleType),
               pickupBadge: _reservationPickupAt == null
                   ? null
                   : S.of(context).pickupBadgeReserved,

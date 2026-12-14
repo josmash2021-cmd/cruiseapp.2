@@ -5,7 +5,8 @@
   share.
 * "Pasajero no regresó" at the stop: the rider pays the pickup -> stop leg.
 
-Only the trip's driver, only after 5 minutes on the SERVER clock.
+Only the trip's driver, only after the free wait on the SERVER clock: 5
+minutes, 10 at the pickup of a VIP trip (owner 2026-12-14).
 """
 import json
 from datetime import datetime, timedelta, timezone
@@ -78,6 +79,68 @@ async def test_the_free_wait_must_be_over(client, db, test_trip, test_driver):
     assert r.status_code == 409
     await db.refresh(test_trip)
     assert test_trip.status == "arrived"
+
+
+@pytest.mark.parametrize("vehicle_type,is_airport", [
+    ("vip", False), ("black", False), ("vip", True),
+])
+async def test_a_vip_pickup_waits_ten_minutes(
+        client, db, test_trip, test_driver, vehicle_type, is_airport):
+    """Owner 2026-12-14: 10 free minutes on VIP (a VIP airport trip too) —
+    the red slider is refused at 5:30 and accepted past 10:00, and the fee
+    is still only VIP's no-show fee."""
+    _, token = test_driver
+    test_trip.vehicle_type = vehicle_type
+    test_trip.is_airport = is_airport
+    await _at_pickup(db, test_trip, waited_s=330)
+    r = await client.post(f"/trips/{test_trip.id}/no-show", headers=_h(token))
+    assert r.status_code == 409, r.text
+    await db.refresh(test_trip)
+    assert test_trip.status == "arrived"
+
+    await _at_pickup(db, test_trip, waited_s=10 * 60 - 30)
+    r = await client.post(f"/trips/{test_trip.id}/no-show", headers=_h(token))
+    assert r.status_code == 409, r.text
+
+    await _at_pickup(db, test_trip, waited_s=10 * 60 + 5)
+    r1, r2 = _capture_ok()
+    with r1, r2:
+        r = await client.post(f"/trips/{test_trip.id}/no-show", headers=_h(token))
+    assert r.status_code == 200, r.text
+    await db.refresh(test_trip)
+    assert test_trip.cancel_reason == "no_show:pickup"
+    assert test_trip.cancellation_fee == 10.0
+
+
+async def test_every_other_tier_still_waits_five_minutes(client, db, test_trip, test_driver):
+    _, token = test_driver
+    for vt in ("standard", "premium", "suv_xl"):
+        test_trip.vehicle_type = vt
+        await _at_pickup(db, test_trip, waited_s=240)
+        r = await client.post(f"/trips/{test_trip.id}/no-show", headers=_h(token))
+        assert r.status_code == 409, (vt, r.text)
+    await _at_pickup(db, test_trip, waited_s=330)
+    r1, r2 = _capture_ok()
+    with r1, r2:
+        r = await client.post(f"/trips/{test_trip.id}/no-show", headers=_h(token))
+    assert r.status_code == 200, r.text
+
+
+async def test_a_vip_stop_still_waits_five_minutes(client, db, test_trip, test_driver, monkeypatch):
+    """Only the PICKUP wait grows on VIP; the stop keeps 5 minutes."""
+    _, token = test_driver
+    test_trip.vehicle_type = "vip"
+    await _at_stop(db, test_trip, waited_s=330)
+    from routers import trips as trips_mod
+
+    async def _leg(db_, trip_, stop_):
+        return 9.75
+    monkeypatch.setattr(trips_mod, "_stop_leg_fee", _leg)
+    r1, r2 = _capture_ok()
+    with r1, r2:
+        r = await client.post(f"/trips/{test_trip.id}/no-show", headers=_h(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["kind"] == "stop"
 
 
 async def test_only_the_trips_driver(client, db, test_trip, test_rider):

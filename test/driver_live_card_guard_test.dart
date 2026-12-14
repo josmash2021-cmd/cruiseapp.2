@@ -106,6 +106,23 @@ void main() {
     expect(DriverTripIsland.waitRateFor('black'), r'$1.00/min');
     final server = read('backend/routers/trips.py');
     expect(server.contains('"premium":  (5, 0.60)'), isTrue);
-    expect(server.contains('"vip":      (5, 1.00)'), isTrue);
+    expect(server.contains('"vip":      (10, 1.00)'), isTrue);
+  });
+
+  // Owner 2026-12-14: the card's "Espera gratis" runs 10:00 on VIP, 5:00 on
+  // the rest; the stop keeps 5:00 on every tier.
+  test('the card\'s free wait ends at the trip\'s own free minutes', () {
+    final island = trip.substring(trip.indexOf('void _syncIsland()'));
+    final body = island.substring(0, island.indexOf('DriverTripIsland.setLeg('));
+    expect(
+        body.contains(
+            'Duration(minutes: freeWaitMinutesFor(widget.vehicleType))'),
+        isTrue,
+        reason: 'the pickup wait follows the trip\'s tier');
+    expect(body.contains('const Duration(minutes: kStopFreeWaitMinutes)'),
+        isTrue,
+        reason: 'the stop wait stays 5 minutes');
+    expect(body.contains('Duration(minutes: 5)'), isFalse,
+        reason: 'no hard-coded 5 left for the pickup');
   });
 }

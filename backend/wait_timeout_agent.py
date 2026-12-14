@@ -9,8 +9,9 @@ rider pays the no-show fee) or keep waiting while the per-minute wait fee
 accrues.
 
 What it still does, every 45 s for trips in "arrived":
-1. The free wait (5 min, from the arrival — or from a reservation's pickup
-   time when the driver got there early, wait_clock_start) is over →
+1. The free wait (5 min, 10 on VIP — trips.py _free_wait_minutes; from the
+   arrival, or from a reservation's pickup time when the driver got there
+   early, wait_clock_start) is over →
 2. one push to the rider, in their language: their driver is waiting, the
    wait is now charged, and the driver can cancel as a no-show.
 
@@ -315,8 +316,8 @@ class WaitTimeoutAgent:
             from routers.trips import _wait_policy
             free_minutes, fee_per_minute = _wait_policy(trip.vehicle_type, trip.is_airport)
         except ImportError:
-            # Fallback if import fails
-            # 5 free minutes on every ride (trips.py _WAIT_POLICY_BY_TYPE).
+            # Fallback if import fails: the standard 5 free minutes
+            # (trips.py _free_wait_minutes; VIP gets 10).
             free_minutes, fee_per_minute = 5, 0.40
 
         chargeable_minutes = max(0, waited_minutes - free_minutes)

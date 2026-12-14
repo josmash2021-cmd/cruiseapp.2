@@ -160,6 +160,7 @@ class DriverNavView extends StatefulWidget {
     this.onCancelTrip,
     this.onToggleReceiving,
     this.onToggleLastTrip,
+    this.onWaybill,
     this.onNoShow,
     this.onSafety,
   }) : zoneName = null;
@@ -218,6 +219,7 @@ class DriverNavView extends StatefulWidget {
         onCancelTrip = null,
         onToggleReceiving = null,
         onToggleLastTrip = null,
+        onWaybill = null,
         onNoShow = null,
         onSafety = null;
 
@@ -322,6 +324,10 @@ class DriverNavView extends StatefulWidget {
   final VoidCallback? onCancelTrip;
   final VoidCallback? onToggleReceiving;
   final VoidCallback? onToggleLastTrip;
+
+  /// Opens the driver's Waybill from the trip panel (Florida only; null =
+  /// no row). See NavTripPanel.onWaybill.
+  final VoidCallback? onWaybill;
 
   /// The free wait is over and the rider never came (the red slider).
   final VoidCallback? onNoShow;
@@ -4278,6 +4284,7 @@ class DriverNavViewState extends State<DriverNavView>
               onSlideFinish: widget.onSlideFinish,
               onToggleReceiving: widget.onToggleReceiving,
               onToggleLastTrip: widget.onToggleLastTrip,
+              onWaybill: widget.onWaybill,
               onNoShow: widget.onNoShow,
               // Every frame of a moving panel: only the arrow overlay
               // listens (_camLift), not the whole navigation (owner

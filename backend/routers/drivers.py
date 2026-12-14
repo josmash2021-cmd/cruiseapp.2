@@ -4225,6 +4225,14 @@ async def initiate_background_check(
         raise HTTPException(502, "Failed to create Checkr invitation")
 
     driver.background_check_status = "pending"
+    # The licence the driver just typed also goes on their Waybill
+    # (services/driver_waybill.py); a malformed one is simply not kept.
+    if license_number and license_state:
+        from services import driver_waybill
+        try:
+            await driver_waybill.set_license(db, driver.id, license_number, license_state)
+        except driver_waybill.LicenseError:
+            logging.info("[Waybill] driver %s typed an unusable licence", driver.id)
     await db.commit()
     await db.refresh(driver)
 

@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 
 import '../../data/airport_airlines.dart' show airlineFromAddress;
 import '../../l10n/app_localizations.dart';
+import '../../l10n/waybill_strings.dart';
 import '../../services/haptic_service.dart';
 import '../../utils/app_platform.dart';
 import '../../widgets/airline_logo.dart';
@@ -131,6 +132,7 @@ class NavTripPanel extends StatefulWidget {
     this.queuedCanceled = false,
     this.onToggleReceiving,
     this.onToggleLastTrip,
+    this.onWaybill,
     this.onNoShow,
     this.onHeightChanged,
     this.onRestHeightChanged,
@@ -214,6 +216,11 @@ class NavTripPanel extends StatefulWidget {
   final VoidCallback onSlideFinish;
   final VoidCallback? onToggleReceiving;
   final VoidCallback? onToggleLastTrip;
+
+  /// Opens the driver's Waybill (owner 2026-12-14, Florida only for now):
+  /// first row of the trip options while driving, and a row of the whole
+  /// trip when parked. Null = no row.
+  final VoidCallback? onWaybill;
 
   /// The wait is over and the rider never came: the red slider cancels.
   final VoidCallback? onNoShow;
@@ -1064,10 +1071,14 @@ class _NavTripPanelState extends State<NavTripPanel>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // Full width: sized by the title alone, the X sat on its last
+          // letters (seen 2026-12-14).
           SizedBox(
             height: 66,
+            width: double.infinity,
             child: Stack(
               alignment: Alignment.center,
+              clipBehavior: Clip.none,
               children: [
                 Text(
                   s.navTripOptions,
@@ -1089,6 +1100,16 @@ class _NavTripPanelState extends State<NavTripPanel>
               ],
             ),
           ),
+          if (widget.onWaybill != null)
+            _optionRow(
+              icon: Icons.description_outlined,
+              label: s.waybill,
+              chevron: true,
+              onTap: () {
+                _setMode(_Mode.closed);
+                widget.onWaybill!();
+              },
+            ),
           _optionRow(
             icon: Icons.block_rounded,
             label: s.navCancelCurrentTrip,
@@ -1114,6 +1135,7 @@ class _NavTripPanelState extends State<NavTripPanel>
     required IconData icon,
     required String label,
     String? trailing,
+    bool chevron = false,
     VoidCallback? onTap,
   }) {
     return GestureDetector(
@@ -1154,6 +1176,9 @@ class _NavTripPanelState extends State<NavTripPanel>
                   ),
                 ),
               ),
+            if (chevron)
+              Icon(Icons.chevron_right_rounded,
+                  color: Colors.white.withValues(alpha: 0.38), size: 26),
           ],
         ),
       ),
@@ -1349,6 +1374,41 @@ class _NavTripPanelState extends State<NavTripPanel>
                   onTap: widget.onToggleReceiving,
                 ),
                 _rowDivider(),
+                if (widget.onWaybill != null) ...[
+                  GestureDetector(
+                    key: const ValueKey('nav-panel-waybill'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticService.lightImpact();
+                      _setMode(_Mode.closed);
+                      widget.onWaybill!();
+                    },
+                    child: Row(
+                      children: [
+                        _disc(
+                          size: 52,
+                          child: const Icon(Icons.description_outlined,
+                              color: Colors.white),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Text(
+                            s.waybill,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Icon(Icons.chevron_right_rounded,
+                            color: Colors.white.withValues(alpha: 0.38),
+                            size: 26),
+                      ],
+                    ),
+                  ),
+                  _rowDivider(),
+                ],
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () {

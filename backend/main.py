@@ -1581,6 +1581,7 @@ from routers.admin_riders_list import router as admin_riders_list_router
 from routers.admin_riders_no_id import router as admin_riders_no_id_router
 from routers.driver_levels import router as driver_levels_router
 from routers.driver_profile import router as driver_profile_router
+from routers.driver_waybill import router as driver_waybill_router
 from routers.admin_drivers_list import router as admin_drivers_list_router
 from services.event_bus import event_bus
 
@@ -1622,6 +1623,7 @@ app.include_router(admin_riders_list_router)
 app.include_router(admin_riders_no_id_router)
 app.include_router(driver_levels_router)
 app.include_router(driver_profile_router)
+app.include_router(driver_waybill_router)
 app.include_router(admin_drivers_list_router)
 
 # Load-test auth exists only on staging: mounted AND self-gated by

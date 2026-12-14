@@ -27,9 +27,11 @@ import 'driver_earnings_screen.dart';
 import 'cruise_level_screen.dart';
 import 'payout_methods_screen.dart';
 import 'scheduled_rides_map_screen.dart';
+import 'waybill_screen.dart';
 import '../about_screen.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/levels_strings.dart';
+import '../../l10n/waybill_strings.dart';
 import '../../widgets/level_badge.dart';
 import '../../utils/responsive.dart';
 
@@ -103,6 +105,7 @@ class _DriverMenuScreenState extends State<DriverMenuScreen>
     _loadCachedProfile(); // instant from SharedPreferences
     _loadProfile();       // refresh from API in background
     _loadVerifiedState();
+    _loadWaybill();
     // Seed photo from notifier in case initPhotoNotifier already resolved it
     final cachedUrl = UserSession.photoUrlNotifier.value;
     if (cachedUrl.isNotEmpty) _photoUrl = cachedUrl;
@@ -304,6 +307,17 @@ class _DriverMenuScreenState extends State<DriverMenuScreen>
     }
   }
 
+  /// The Waybill row shows only when the server gives this driver one
+  /// (Florida only for now, owner 2026-12-14); the answer is handed to the
+  /// page so it paints at once.
+  Map<String, dynamic>? _waybill;
+
+  Future<void> _loadWaybill() async {
+    final data = await ApiService.getDriverWaybill();
+    if (!mounted || data == null) return;
+    setState(() => _waybill = data['enabled'] == true ? data : null);
+  }
+
   Future<void> _loadVerifiedState() async {
     final v = await LocalDataService.isIdentityVerified();
     if (v && mounted) setState(() => _isVerified = true);
@@ -414,6 +428,13 @@ class _DriverMenuScreenState extends State<DriverMenuScreen>
                   // ── Manage ──
                   _sectionHeader(s.manageSectionLabel),
                   _sectionCard([
+                    if (_waybill != null)
+                      _item(
+                        Icons.description_outlined,
+                        s.waybill,
+                        s.waybillMenuSub,
+                        () => openWaybill(context, initial: _waybill),
+                      ),
                     _item(
                       Icons.event_note_rounded,
                       s.scheduledTripsMenu,

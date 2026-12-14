@@ -71,6 +71,7 @@ import '../../services/firebase_auth_recovery.dart';
 import '../../utils/fix_kinematics.dart';
 import '../../utils/offer_metrics.dart';
 import '../../services/support_bubble_controller.dart';
+import 'waybill_screen.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  DRIVER TRIP ACCEPT SCREEN  — DoorDash-style trip details sheet
@@ -773,6 +774,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
       if (mounted) unawaited(NavIntroScreen.precacheHero(context));
     });
     _resolveGenericAddresses();
+    unawaited(_loadWaybill());
     _resolveRiderPhotoFromTrip();
     unawaited(_loadRiderStats());
     _watchQueuedRide();
@@ -1580,6 +1582,21 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
     });
     DriverOnlineScreen.offlineAfterTrip = _lastTrip;
     unawaited(_pushAvailability(undoReceiving: wasReceiving, undoLastTrip: wasLast));
+  }
+
+  /// The Waybill row of the navigation panel (owner 2026-12-14): only when
+  /// the server gives this driver one (Florida only for now).
+  Map<String, dynamic>? _waybill;
+
+  Future<void> _loadWaybill() async {
+    final data = await ApiService.getDriverWaybill();
+    if (!mounted || data == null) return;
+    setState(() => _waybill = data['enabled'] == true ? data : null);
+  }
+
+  void _openWaybill() {
+    if (!mounted) return;
+    unawaited(openWaybill(context, initial: _waybill));
   }
 
   void _toggleLastTrip() {
@@ -6258,6 +6275,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
               nextRide: NavNextRide.fromOffer(ChainedRideStore.offer),
               onToggleReceiving: _toggleReceiving,
               onToggleLastTrip: _toggleLastTrip,
+              onWaybill: _waybill == null ? null : _openWaybill,
             ),
           ),
         ),

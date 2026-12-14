@@ -3097,6 +3097,26 @@ class ApiService {
     return null;
   }
 
+  /// The driver's Waybill (backend services/driver_waybill.py): the trip on
+  /// the road or the last completed one. `enabled: false` = not a Florida
+  /// driver (no Waybill for now). Null = no answer (no network, 5xx).
+  /// Never cached: an officer is looking at it.
+  static Future<Map<String, dynamic>?> getDriverWaybill() async {
+    try {
+      final h = await _authHeaders();
+      final res = await _client
+          .get(Uri.parse('$_baseUrl/driver-waybill/me'), headers: h)
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final body = jsonDecode(res.body);
+        return body is Map<String, dynamic> ? body : null;
+      }
+    } catch (e) {
+      debugPrint('[ApiService] getDriverWaybill failed: $e');
+    }
+    return null;
+  }
+
   /// Saves the driver's "About you". Returns the saved value, or null with
   /// [rejected] true when the server refused the text (a phone, a link…).
   static Future<({Map<String, dynamic>? about, bool rejected})> saveDriverAbout(Map<String, dynamic> about) async {

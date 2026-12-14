@@ -247,6 +247,21 @@ function NotesCard({id}){
   el("div",null,el("button",{type:"button",className:"up-btn sm gold",disabled:!text.trim()||busy,onClick:save},busy?"Guardando…":"Guardar nota")));
 }
 
+/*! guard-pin profile_driver_license: tarjeta "Licencia de conducir (Waybill)" en Documentos del conductor (dueño 2026-12-14). GET/POST /admin/drivers/{id}/license; el número sale en la Waybill de la app (services/driver_waybill.py). */
+function LicenseCard({id}){
+ const[lic,setLic]=React.useState(undefined),[num,setNum]=React.useState(""),[st,setSt]=React.useState("FL"),[busy,setBusy]=React.useState(false),[err,setErr]=React.useState(null),[ok,setOk]=React.useState(false);
+ React.useEffect(()=>{if(!(id>0))return;let off=false;apiGet(`/admin/drivers/${id}/license`).then(d=>{if(off)return;const l=d&&d.license||null;setLic(l);if(l){setNum(l.number||"");setSt(l.state||"FL")}}).catch(()=>{if(!off)setLic(null)});return()=>{off=true}},[id]);
+ const save=async()=>{const v=num.trim();if(!v||busy)return;setBusy(true);setErr(null);setOk(false);try{const d=await apiPost(`/admin/drivers/${id}/license`,{number:v,state:st.trim().toUpperCase()},{retry:{maxAttempts:1}});setLic(d&&d.license||null);setOk(true)}catch(e){setErr(e instanceof Error?e.message:String(e))}setBusy(false)};
+ return el(Card,{title:"Licencia de conducir (Waybill)"},
+  lic===undefined?el("div",{className:"up-skel",style:{height:40}}):el("div",{className:"up-empty"},lic?`En la Waybill: ${lic.state} ${lic.number}`:"Sin número todavía. La Waybill dice «Not on file»."),
+  el("div",{style:{display:"flex",gap:8}},
+   el("input",{className:"up-text",style:{width:64,minHeight:0,height:40,flex:"0 0 auto"},value:st,maxLength:2,"aria-label":"Estado",onChange:e=>{setSt(e.target.value.toUpperCase());setOk(false)}}),
+   el("input",{className:"up-text",style:{flex:1,minHeight:0,height:40},placeholder:"Número de licencia",value:num,maxLength:40,"aria-label":"Número de licencia",onChange:e=>{setNum(e.target.value.toUpperCase());setOk(false)}})),
+  err?el("div",{className:"up-err"},err):null,
+  ok?el("div",{className:"up-empty"},"Guardado. Ya sale en su Waybill."):null,
+  el("div",null,el("button",{type:"button",className:"up-btn sm gold",disabled:!num.trim()||st.trim().length!==2||busy,onClick:save},busy?"Guardando…":"Guardar licencia")));
+}
+
 function ChatList({chats,navigate,limit}){
  if(chats===null)return el("div",{className:"up-skel",style:{height:48}});
  if(!chats.length)return el("div",{className:"up-empty"},"Nunca ha escrito a soporte.");
@@ -389,7 +404,7 @@ function ProfileShell(props){
    el("div",{className:"up-col"},id>0?el(WriteSupport,{id,name,navigate}):null,null));
  }else{
   const cards=old(tab);
-  body=el("div",{className:"up-col"},cards.length?cards:el(Card,null,el("div",{className:"up-empty"},"Nada aquí todavía.")),tab==="cuenta"?el(NotesCard,{id}):null);
+  body=el("div",{className:"up-col"},cards.length?cards:el(Card,null,el("div",{className:"up-empty"},"Nada aquí todavía.")),tab==="cuenta"?el(NotesCard,{id}):null,tab==="documentos"&&isDriver&&id>0?el(LicenseCard,{id}):null);
  }
 
  return el("div",{className:"up-page"},

@@ -19,6 +19,7 @@ import '../../map/driver_road_lock.dart';
 import '../../map/gradient_route_line.dart';
 import '../../map/nav_dest_markers.dart';
 import '../../map/nav_off_route.dart';
+import '../../map/rider_arc.dart';
 import '../../map/route_follower.dart';
 import '../../map/speed_limits.dart';
 import 'nav_speed_card.dart';
@@ -431,6 +432,11 @@ class DriverNavViewState extends State<DriverNavView>
 
   // ── Rider live location (pickup leg only) ──
   final SmoothMotion _riderMotion = SmoothMotion();
+
+  /// The dashed gold arc from the arrow to the rider with the distance
+  /// (owner 2026-12-12 proposal, built 2026-12-14). Pickup leg only.
+  final RiderArc _riderArc = RiderArc();
+  DateTime? _riderArcAt;
   Ticker? _riderTicker;
   Duration _riderLastTick = Duration.zero;
   // The gold pin IS the rider, live (owner 2026-11-04: "el pin es la
@@ -1171,6 +1177,7 @@ class DriverNavViewState extends State<DriverNavView>
         _carMgr = null;
         _riderMgr = null;
         _routeLine.forget();
+        _riderArc.forget();
         _nextLegAnnot = null;
         _drawOnTimer?.cancel();
         _drawOnUntil = null;
@@ -3250,6 +3257,7 @@ class DriverNavViewState extends State<DriverNavView>
       if (p != null) _renderPos = p;
     }
     _chaseFrame(dt);
+    _syncRiderArc();
   }
 
   void _chaseFrame(double dt) {
@@ -3627,6 +3635,39 @@ class DriverNavViewState extends State<DriverNavView>
     _riderLastTick = elapsed;
     if (!_riderMotion.tick(dtSec)) return;
     _updateRiderAnnotation();
+    _syncRiderArc();
+  }
+
+  /// Redraws the rider arc from where the arrow is drawn to where the
+  /// rider's pin is — at most ~8 times a second (the dot and the rider
+  /// tickers both call it). Hidden off the pickup leg, without a live
+  /// rider position from the last 30 s, or when she is right at the car
+  /// or far away ([RiderArc.minMeters] / [RiderArc.maxMeters]).
+  void _syncRiderArc({bool force = false}) {
+    final map = _map;
+    if (map == null || kIsWeb) return;
+    final now = DateTime.now();
+    final last = _riderArcAt;
+    if (!force && last != null && now.difference(last).inMilliseconds < 120) {
+      return;
+    }
+    _riderArcAt = now;
+    final fixAt = _riderFixAt;
+    final rLat = _riderMotion.lat, rLng = _riderMotion.lng;
+    final cLat = _renderPos?.latitude ?? _dot.lat;
+    final cLng = _renderPos?.longitude ?? _dot.lng;
+    final live = widget.toPickup &&
+        fixAt != null &&
+        now.difference(fixAt).inSeconds <= 30 &&
+        isValidLatLng(rLat, rLng) &&
+        isValidLatLng(cLat, cLng);
+    if (!live) {
+      if (_riderArc.isShown) unawaited(_riderArc.hide(map));
+      return;
+    }
+    unawaited(_riderArc.update(
+        map, LatLng(cLat!, cLng!), LatLng(rLat!, rLng!),
+        above: _routeLine.layerId));
   }
 
   /// The rider's gold pin: at the live position once one arrives, at the
@@ -3703,6 +3744,9 @@ class DriverNavViewState extends State<DriverNavView>
   void _armRiderStaleTimer() {
     _riderStaleTimer ??= Timer.periodic(const Duration(seconds: 1), (_) async {
       if (!mounted) return;
+      // Parked and the rider still: no ticker fires, so the arc is
+      // re-checked here (gone stale, leg flipped).
+      _syncRiderArc(force: true);
       final fixAt = _riderFixAt;
       if (fixAt == null || !widget.toPickup) {
         if (_riderLabelPos != null) setState(() => _riderLabelPos = null);

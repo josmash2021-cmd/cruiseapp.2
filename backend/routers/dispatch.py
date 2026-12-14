@@ -3020,6 +3020,28 @@ async def _has_other_drivers_nearby(
     return bool(others)
 
 
+_BASELINE_UNKNOWN = object()
+
+
+async def _newest_offer_id(trip_id: int):
+    """Highest DispatchOffer id for the trip (None: no offer yet), or
+    _BASELINE_UNKNOWN when it cannot be read — then the stand-down check is
+    skipped and the re-offer behaves as before, rather than never firing."""
+    try:
+        async with SessionLocal() as db:
+            return (await db.execute(
+                select(func.max(DispatchOffer.id))
+                .where(DispatchOffer.trip_id == trip_id)
+            )).scalar()
+    except Exception as e:
+        logging.warning(
+            "[Reoffer] Trip %d: could not read its newest offer (%s) — "
+            "re-offering without the stand-down check",
+            trip_id, type(e).__name__,
+        )
+        return _BASELINE_UNKNOWN
+
+
 async def _reoffer_after_delay(trip_id: int) -> None:
     """Offer the trip again to the drivers who already passed on it."""
     rounds = _reoffer_rounds.get(trip_id, 0)
@@ -3033,6 +3055,14 @@ async def _reoffer_after_delay(trip_id: int) -> None:
     _reoffer_rounds[trip_id] = rounds + 1
 
     try:
+        # The trip's newest offer as we start waiting. While we sleep, the
+        # panel (or the cascade in another of the UVICORN_WORKERS) can offer
+        # it to someone else; _reoffer_tasks lives in one process, so their
+        # cancel never reaches this task. Trip #868 (2026-12-14): the panel
+        # gave it back to Pedro, this loop woke in another worker, offered it
+        # to Hermes again, expired Pedro's offer, and Pedro's Accept got 409.
+        baseline = await _newest_offer_id(trip_id)
+
         await asyncio.sleep(_REOFFER_DELAY_SECONDS)
 
         async with SessionLocal() as db:
@@ -3041,6 +3071,19 @@ async def _reoffer_after_delay(trip_id: int) -> None:
             )).scalar_one_or_none()
             if not trip or trip.status != "requested":
                 # Somebody took it, or the rider gave up, while we waited.
+                _reoffer_rounds.pop(trip_id, None)
+                return
+            newest = (await db.execute(
+                select(func.max(DispatchOffer.id))
+                .where(DispatchOffer.trip_id == trip_id)
+            )).scalar()
+            if baseline is not _BASELINE_UNKNOWN and newest is not None and (
+                    baseline is None or newest > baseline):
+                logging.info(
+                    "[Reoffer] Trip %d: offered by another path while we "
+                    "waited (offer %s after %s) — standing down",
+                    trip_id, newest, baseline,
+                )
                 _reoffer_rounds.pop(trip_id, None)
                 return
 

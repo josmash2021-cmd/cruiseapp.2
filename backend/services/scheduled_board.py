@@ -48,15 +48,19 @@ async def board_fingerprint(db) -> tuple[int, str]:
     # Reservations held by a driver count too: a release, a dispatch cancel
     # or a reassign must reach that driver's app at once — their card fades
     # out (2026-10-31) — and none of those touch the open board itself.
+    # Their pickup time too (2026-12-14): a reservation moved to another
+    # hour from the panel must refresh the holder's "Mis Reservas".
     held = (await db.execute(
-        select(Trip.id, Trip.driver_id).where(
+        select(Trip.id, Trip.driver_id, Trip.scheduled_at).where(
             Trip.status.in_(("scheduled_accepted", "scheduled_active")),
             Trip.driver_id.isnot(None),
         ).order_by(Trip.id)
     )).all()
     raw = ",".join(f"{tid}:{int(at.timestamp()) if at else 0}"
                    for tid, at in rows)
-    raw += "|" + ",".join(f"{tid}:{did}" for tid, did in held)
+    raw += "|" + ",".join(
+        f"{tid}:{did}:{int(at.timestamp()) if at else 0}"
+        for tid, did, at in held)
     return len(rows), hashlib.md5(raw.encode()).hexdigest()
 
 

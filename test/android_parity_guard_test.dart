@@ -69,9 +69,21 @@ void main() {
 
   test('the picked tier fits a 360-wide phone', () {
     final widgets = read('lib/screens/ride_request_widgets.dart');
-    expect(widgets, contains("key: const ValueKey('tierEtaLine'),"),
-        reason: 'the long ETA line lives on its own row, not in the price column');
-    expect(widgets, contains('width: selected ? (narrowCard ? 88 : 108) : 60,'));
+    expect(widgets, contains("key: const ValueKey('tierEtaLine'),"));
+    // The big card (owner 2026-12-13): under the price only a SHORT line
+    // ("Llega 3:43 PM" / "Sin conductores cerca"), never the long
+    // "… · elige día y hora" that pushed the price off the card.
+    final card = widgets.substring(
+        widgets.indexOf('Widget _buildTierBigCard('),
+        widgets.indexOf('Widget _buildTierListRow('));
+    expect(card, isNot(contains('tierNoDriversPickTime')));
+    // The car narrows with the card; the name and the chips scale down
+    // rather than push each other off it.
+    final showcase = read('lib/widgets/tier_showcase.dart');
+    expect(showcase, contains('cardWidth >= 358 ? 236 : 236 * cardWidth / 358'));
+    expect(RegExp('fit: BoxFit.scaleDown').allMatches(showcase).length,
+        greaterThanOrEqualTo(2));
+    expect(widgets, contains('fit: BoxFit.scaleDown'));
     expect(widgets, contains('final iconOnly = sched == null &&'));
   });
 }

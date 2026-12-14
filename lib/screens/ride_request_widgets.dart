@@ -186,9 +186,9 @@ extension _RideRequestWidgets on _RideRequestScreenState {
   //                                       rgba(255,255,255,.02));
   //            border:1px solid rgba(232,197,71,.18)
   //   actions: margin-top:12px display:flex flex-direction:column gap:8px
-  Widget _buildRoutePreviewSheet(AppColors c, double bottomPad) {
+  /// The tiers the sheet lists, in its pinned order.
+  List<RideOption> _sheetDisplayOptions() {
     final s = _ctrl.state;
-
     // Fast Ride keeps its single-Standard layout, but uses the same server
     // quote as every other booking entry — never a local fare multiplier.
     List<RideOption> displayOptions = s.rideOptions;
@@ -201,9 +201,6 @@ extension _RideRequestWidgets on _RideRequestScreenState {
     // Unknown money stays a dash. A non-empty local list is not enough to
     // enable booking: every visible tier must belong to the active quote.
     if (displayOptions.isEmpty) displayOptions = _placeholderTiers();
-    final bool faresReady = s.quote != null &&
-        displayOptions.isNotEmpty &&
-        displayOptions.every((option) => option.hasServerPrice);
 
     // Fixed top→bottom tier order (user spec 2026-08-22; Electric Pro added
     // 2026-10-13): Black, Premium, Electric Pro, Compact, Standard. The
@@ -212,13 +209,33 @@ extension _RideRequestWidgets on _RideRequestScreenState {
     // rideOptions keep their own order untouched), so nothing upstream can
     // reshuffle the rider's list. Unknown ids sink to the bottom, stable.
     const tierOrder = ['suburban', 'suv_xl', 'electric_pro', 'camry', 'fusion'];
-    displayOptions = [...displayOptions]..sort((a, b) {
+    return [...displayOptions]..sort((a, b) {
       final ia = tierOrder.indexOf(a.id);
       final ib = tierOrder.indexOf(b.id);
       return (ia < 0 ? tierOrder.length : ia)
           .compareTo(ib < 0 ? tierOrder.length : ib);
     });
+  }
+
+  /// Every visible tier carries a price of the active quote.
+  bool _faresReadyFor(List<RideOption> displayOptions) =>
+      _ctrl.state.quote != null &&
+      displayOptions.isNotEmpty &&
+      displayOptions.every((option) => option.hasServerPrice);
+
+  RideOption? _sheetOptionById(String id) {
+    for (final o in _sheetDisplayOptions()) {
+      if (o.id == id) return o;
+    }
+    return null;
+  }
+
+  Widget _buildRoutePreviewSheet(AppColors c, double bottomPad) {
+    final s = _ctrl.state;
+    final displayOptions = _sheetDisplayOptions();
+    final bool faresReady = _faresReadyFor(displayOptions);
     _displayTierCount = displayOptions.length;
+    _maybeStartPriceIntro(displayOptions, faresReady);
 
     final option = widget.fastRide
         ? (displayOptions.isNotEmpty ? displayOptions.first : s.selectedOption)
@@ -472,6 +489,11 @@ extension _RideRequestWidgets on _RideRequestScreenState {
                                   _ctrl.state.dropoff != null &&
                                   !(s.quoteFailed && s.quote == null)
                         ? _buildSkeletonTierRows()
+                        // The picked tier is the BIG card on top
+                        // ("SELECCIONADO", VIP "EXCLUSIVO"); the others are
+                        // rows under it, in the pinned order (owner
+                        // 2026-12-13, drawing priceart). The picked tier's
+                        // own row folds away while it is the card.
                         // Half-height like Lyft (owner 2026-11-09): the list
                         // has a ceiling and scrolls inside it — the picked
                         // card plus about a row and a half — so the sheet
@@ -486,23 +508,35 @@ extension _RideRequestWidgets on _RideRequestScreenState {
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                if (option != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Builder(builder: (cardCtx) {
+                                      _pickedTierCtx = cardCtx;
+                                      return AnimatedSwitcher(
+                                        duration:
+                                            const Duration(milliseconds: 280),
+                                        switchInCurve: Curves.easeOutCubic,
+                                        switchOutCurve: Curves.easeInCubic,
+                                        child: KeyedSubtree(
+                                          key: ValueKey(option.id),
+                                          child: _buildTierRow(c, option, true),
+                                        ),
+                                      );
+                                    }),
+                                  ),
                                 for (final o in displayOptions)
-                                  Builder(builder: (rowCtx) {
-                                    final picked =
-                                        option != null && o.id == option.id;
-                                    if (picked) _pickedTierCtx = rowCtx;
-                                    return _buildTierRow(
-                                      c,
-                                      o,
-                                      picked,
-                                      // Collapsed sheet: only the picked card
-                                      // stays; the rest fold away with the
-                                      // same animation.
-                                      hidden: _sheetCollapsed &&
-                                          option != null &&
-                                          o.id != option.id,
-                                    );
-                                  }),
+                                  _buildTierRow(
+                                    c,
+                                    o,
+                                    false,
+                                    // The picked tier is the card above; and
+                                    // the collapsed sheet keeps only that
+                                    // card — the rows fold away with the
+                                    // same animation.
+                                    hidden: option != null &&
+                                        (o.id == option.id || _sheetCollapsed),
+                                  ),
                               ],
                             ),
                           ),
@@ -620,26 +654,7 @@ extension _RideRequestWidgets on _RideRequestScreenState {
     const double pillHalfHeight = pillHeight / 2;
     const double pillEstimatedWidth = 205.0; // icon+gap+maxWidth(170)+padding
 
-    // Trip minutes pickup→dropoff for the gold box glued to the dropoff
-    // label. Traffic-aware seconds first; the formatted "11 min" /
-    // "1 h 5 min" text as fallback.
-    String? etaMinutes;
-    final route = s.route;
-    if (route != null) {
-      final secs = route.durationSeconds;
-      int? mins = (secs != null && secs > 0)
-          ? (secs / 60).round().clamp(1, 24 * 60)
-          : null;
-      if (mins == null) {
-        final h = RegExp(r'(\d+)\s*h').firstMatch(route.durationText);
-        final m = RegExp(r'(\d+)\s*min').firstMatch(route.durationText);
-        if (h != null || m != null) {
-          mins = (int.tryParse(h?.group(1) ?? '') ?? 0) * 60 +
-              (int.tryParse(m?.group(1) ?? '') ?? 0);
-        }
-      }
-      if (mins != null && mins > 0) etaMinutes = '$mins';
-    }
+    final String? etaMinutes = _routeEtaMinutesText();
     // The ETA box adds ~38px to the dropoff pill.
     final double dropoffPillWidth =
         pillEstimatedWidth + (etaMinutes != null ? 38.0 : 0.0);
@@ -724,17 +739,59 @@ extension _RideRequestWidgets on _RideRequestScreenState {
     return widgets;
   }
 
+  /// Trip minutes pickup→dropoff for the gold box glued to the dropoff
+  /// label. Traffic-aware seconds first; the formatted "11 min" /
+  /// "1 h 5 min" text as fallback.
+  String? _routeEtaMinutesText() {
+    final route = _ctrl.state.route;
+    if (route == null) return null;
+    final secs = route.durationSeconds;
+    int? mins = (secs != null && secs > 0)
+        ? (secs / 60).round().clamp(1, 24 * 60)
+        : null;
+    if (mins == null) {
+      final h = RegExp(r'(\d+)\s*h').firstMatch(route.durationText);
+      final m = RegExp(r'(\d+)\s*min').firstMatch(route.durationText);
+      if (h != null || m != null) {
+        mins = (int.tryParse(h?.group(1) ?? '') ?? 0) * 60 +
+            (int.tryParse(m?.group(1) ?? '') ?? 0);
+      }
+    }
+    return (mins != null && mins > 0) ? '$mins' : null;
+  }
+
   /// Ceiling for the tier list at each of the sheet's heights (Lyft, owner
-  /// 2026-11-09). Half: the picked card (~168) plus about a row and a half
-  /// on an 844-pt phone, so the sheet stops near the middle and the map
-  /// keeps the whole route above it. Up: every tier (the list scrolls only
-  /// on a short phone).
+  /// 2026-11-09). Half: the picked tier's big card plus about a row and a
+  /// half (drawing priceart, 2026-12-13), less on a short phone, so the
+  /// sheet stops near the middle and the map keeps the whole route above
+  /// it. Up: every tier (the list scrolls only on a short phone).
   double _tierListMaxHeight(BuildContext context,
       [_TierSheet size = _TierSheet.half]) {
     final h = MediaQuery.sizeOf(context).height;
     return size == _TierSheet.full
         ? (h * 0.62).clamp(300.0, 700.0)
-        : (h * 0.31).clamp(210.0, 310.0);
+        : math
+            .min(kTierBigCardHeight + 8 + kTierRowHeight * 1.5, h * 0.40)
+            .clamp(kTierBigCardHeight + 10, 340.0);
+  }
+
+  /// The price's one-time entrance (owner 2026-12-13, price option #2):
+  /// the first time the real list shows a REAL discount, the strike is
+  /// drawn, the price counts down and the pill pops — once per booking.
+  void _maybeStartPriceIntro(List<RideOption> options, bool faresReady) {
+    if (_priceIntroStarted || !faresReady || _skeletonForced) return;
+    if (!options.any((o) => TierPrice.of(o).discounted)) return;
+    _priceIntroStarted = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) return;
+      // The list is still fading in over the skeleton: start from the
+      // full fare, then play once it shows.
+      _priceIntroCtrl.value = 0;
+      Future.delayed(const Duration(milliseconds: 220), () {
+        if (mounted) _priceIntroCtrl.forward(from: 0);
+      });
+    });
   }
 
   /// Moves the sheet to [next]: camera in step, the picked tier brought
@@ -832,9 +889,9 @@ extension _RideRequestWidgets on _RideRequestScreenState {
     );
   }
 
-  /// Once per pick: after the row has grown open (280 ms), bring it to the
-  /// middle of the list's window — the default Standard sits last, so the
-  /// list opens scrolled to it.
+  /// Once per pick: bring the picked tier's big card (the top of the list)
+  /// back into the window — a pick from the bottom of the open list left
+  /// the list scrolled down past it.
   void _scrollPickedTierIntoView(String? id) {
     if (id == null || id == _tierScrolledFor) return;
     _tierScrolledFor = id;
@@ -844,7 +901,7 @@ extension _RideRequestWidgets on _RideRequestScreenState {
       if (!_tierScrollCtrl.hasClients) return;
       Scrollable.ensureVisible(
         ctx,
-        alignment: 0.5,
+        alignment: 0.0,
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOutCubic,
       );
@@ -966,20 +1023,10 @@ extension _RideRequestWidgets on _RideRequestScreenState {
 
   Widget _buildTierRow(AppColors c, RideOption opt, bool selected,
       {bool hidden = false}) {
-    final String displayName = _tierDisplayName(opt);
-    // A 360-wide Android (the common small one) — see the car box.
-    final narrowCard = (MediaQuery.maybeOf(context)?.size.width ?? 390) < 380;
+    final String waitText = _tierWaitText(opt);
 
-    // Compact line under the name: "in 5 min". Placeholder tiers carry no
-    // ETA (0), so they fall back to the cached per-tier wait range.
-    // The real wait for THIS tier — from the nearest driver of it, not the
-    // trip's own duration (the old "in X min" was duration + 2-3, owner
-    // 2026-11-03: "arma todo"). A reservation has no wait to show.
-    final String waitText = _isScheduledMode
-        ? ''
-        : _tierHasNoDrivers(opt)
-            ? S.of(context).tierNoDriversReserve
-            : _gridWaitRangeText(_tierKeyForOption(opt));
+    // The picked tier is the big card (owner 2026-12-13, drawing priceart).
+    if (selected) return _buildTierBigCard(c, opt, waitText: waitText);
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 280),
@@ -992,253 +1039,249 @@ extension _RideRequestWidgets on _RideRequestScreenState {
             // Zero-height but full-width, so AnimatedSize folds the row
             // away vertically without the list jumping sideways.
             ? const SizedBox(width: double.infinity)
-            : Padding(
-                padding: EdgeInsets.only(bottom: selected ? 10 : 4),
-                child: _PressableScale(
-                  onTap: () {
-                    HapticService.selectionClick();
-                    if (selected) {
-                      // Sheet down: tapping the lone card brings the
-                      // list back to half height.
-                      if (_sheetCollapsed) _setTierSheet(_TierSheet.half);
-                      return;
-                    }
-                    _ctrl.selectRideOption(opt);
-                    _refitRouteAfterPick();
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 280),
-                    curve: Curves.easeInOutCubic,
-                    padding: EdgeInsets.symmetric(
-                        horizontal: 12, vertical: selected ? 16 : 10),
-                    decoration: BoxDecoration(
-                      color: selected ? neuSurface : Colors.transparent,
-                      borderRadius: BorderRadius.circular(18),
-                      // Lyft-style: compact rows are FLAT on the sheet — no
-                      // box, no border. Only the picked tier gets the card.
-                      border: Border.all(
-                        color: selected
-                            ? const Color(0xFFE8C547).withValues(alpha: 0.7)
-                            : Colors.transparent,
-                        width: selected ? 1.6 : 0.0,
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: [
-                            // The car grows with the card — AnimatedContainer
-                            // eases the box, the render just fills it.
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 280),
-                              curve: Curves.easeInOutCubic,
-                              // 88 on a narrow phone (360-wide Android):
-                              // at 108 the picked card had no room left
-                              // for the name (2026-11-09).
-                              width: selected ? (narrowCard ? 88 : 108) : 60,
-                              height: selected ? (narrowCard ? 60 : 72) : 42,
-                              child: CarImage3D(
-                                assetPath: _carAssetForOption(opt.name),
-                                cacheWidth: 640,
-                                alignment: Alignment.center,
-                                // OTA rule (2026-10-13): car_electric.png is
-                                // not in older bundles (Shorebird patches
-                                // carry no new assets) — fall back to the
-                                // backend-hosted copy, then the bundled SUV
-                                // render, then the icon.
-                                fallback: opt.id == 'electric_pro'
-                                    ? otaImageFallback(
-                                        'car_electric.png',
-                                        Image.asset(
-                                          'assets/images/cruisert_compact.png',
-                                          fit: BoxFit.contain,
-                                          errorBuilder: (_, __, ___) => Icon(
-                                            Icons.directions_car_rounded,
-                                            color: const Color(0xFFE8C547)
-                                                .withValues(alpha: 0.5),
-                                            size: 30,
-                                          ),
-                                        ),
-                                      )
-                                    : Icon(
-                                        Icons.directions_car_rounded,
-                                        color: const Color(0xFFE8C547)
-                                            .withValues(alpha: 0.5),
-                                        size: 30,
-                                      ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          displayName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontFamily: 'Poppins',
-                                            color: Colors.white,
-                                            fontSize: selected ? 16 : 14,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: 0.4,
-                                          ),
-                                        ),
-                                      ),
-                                      // The bolt rides the name, right of
-                                      // "Electric Pro" — as on the home
-                                      // fleet title (owner 2026-11-03; it
-                                      // used to float over the price).
-                                      if (opt.id == 'electric_pro') ...[
-                                        const SizedBox(width: 6),
-                                        ElectricBoltBadge(
-                                            size: selected ? 22 : 20),
-                                      ],
-                                    ],
-                                  ),
-                                  // The seats under the name on the picked
-                                  // card — beside it they took the room the
-                                  // name needed (2026-11-09).
-                                  if (selected) ...[
-                                    const SizedBox(height: 2),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.person_rounded,
-                                          size: 14,
-                                          color: Colors.white
-                                              .withValues(alpha: 0.65),
-                                        ),
-                                        const SizedBox(width: 2),
-                                        Text(
-                                          '${opt.capacity}',
-                                          style: TextStyle(
-                                            fontFamily: 'Poppins',
-                                            color: Colors.white
-                                                .withValues(alpha: 0.65),
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                  // Compact rows carry the wait under the
-                                  // name; once the card opens, the clock
-                                  // line moves under the price, right-aligned
-                                  // (2026-08-24, Lyft layout).
-                                  if (!selected && waitText.isNotEmpty) ...[
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      waitText,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontFamily: 'Poppins',
-                                        color: Colors.white
-                                            .withValues(alpha: 0.55),
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                // Price crossfades dash → real fare instead
-                                // of popping.
-                                QuotedFareView(
-                                  option: opt,
-                                  cruiseCashCents: _cruiseCashCents,
-                                  selected: selected,
-                                  freeLabel: S.of(context).free,
-                                  cruiseCashLabel: S.of(context).cruiseCash,
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        // Lyft layout: the "in X min · H:MM" line under the
-                        // price, plain grey, right-aligned (2026-08-24) — on
-                        // its own full-width line: inside the price column
-                        // "Sin conductores cerca · elige día y hora" pushed
-                        // the price off the card and the name out of it on
-                        // every phone (2026-11-09).
-                        if (selected && _tierEtaLine(opt).isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: Text(
-                              _tierEtaLine(opt),
-                              key: const ValueKey('tierEtaLine'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.right,
-                              style: TextStyle(
-                                fontFamily: 'Poppins',
-                                color: Colors.white.withValues(alpha: 0.55),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                        // Expanded-only section: arrival clock + description
-                        // sub-box. AnimatedSize grows it open; the opacity
-                        // keeps the texts from popping in mid-travel.
-                        AnimatedSize(
-                          duration: const Duration(milliseconds: 280),
-                          curve: Curves.easeInOutCubic,
-                          alignment: Alignment.topCenter,
-                          child: selected
-                              ? _buildTierExpandedDetail(c, opt)
-                              : const SizedBox(width: double.infinity),
-                        ),
-                      ],
-                    ),
-                  ),
+            : Builder(
+                builder: (rowCtx) => _PressableScale(
+                  onTap: () => _onTierRowTap(rowCtx, opt),
+                  child: _buildTierListRow(c, opt, waitText: waitText),
                 ),
               ),
       ),
     );
   }
 
-  /// The part of a picked tier's card that only exists while it is open:
-  /// the tier's description as a full-width bar at the bottom of the card
-  /// (Lyft's "A nicer ride, guaranteed" slot). The clock line lives up in
-  /// the header, under the price.
-  Widget _buildTierExpandedDetail(AppColors c, RideOption opt) {
-    return Column(
+  /// Compact line under a row's name: the tier's real wait — from the
+  /// nearest driver of it, not the trip's own duration (the old "in X min"
+  /// was duration + 2-3, owner 2026-11-03: "arma todo"). A reservation has
+  /// no wait to show.
+  String _tierWaitText(RideOption opt) => _isScheduledMode
+      ? ''
+      : _tierHasNoDrivers(opt)
+          ? S.of(context).tierNoDriversReserve
+          : _gridWaitRangeText(_tierKeyForOption(opt));
+
+  /// The tier's name as the sheet writes it, with Electric Pro's bolt and
+  /// the VIP row's small "EXCLUSIVO" tag beside it.
+  Widget _tierTitle(RideOption opt,
+      {required double fontSize,
+      bool fitted = false,
+      bool exclusiveTag = false}) {
+    final String displayName = _tierDisplayName(opt);
+    final name = Text(
+      displayName,
+      maxLines: 1,
+      overflow: fitted ? TextOverflow.visible : TextOverflow.ellipsis,
+      style: TextStyle(
+        fontFamily: 'Poppins',
+        color: Colors.white,
+        fontSize: fontSize,
+        fontWeight: fitted ? FontWeight.w800 : FontWeight.w700,
+        height: 1.05,
+      ),
+    );
+    return Row(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 10),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: neuBox(radius: 12, pressed: true),
-          child: Text(
-            _tierDescription(opt),
-            style: TextStyle(
+        if (fitted) name else Flexible(child: name),
+        // The bolt rides the name, right of "Electric Pro" — as on the home
+        // fleet title (owner 2026-11-03; it used to float over the price).
+        if (opt.id == 'electric_pro') ...[
+          const SizedBox(width: 6),
+          ElectricBoltBadge(size: fitted ? 24 : 20),
+        ],
+        if (exclusiveTag && opt.id == 'suburban') ...[
+          const SizedBox(width: 6),
+          TierExclusiveTag(S.of(context).tierExclusiveKicker),
+        ],
+      ],
+    );
+  }
+
+  /// The picked tier as the big card: "SELECCIONADO" (VIP keeps
+  /// "EXCLUSIVO"), the name and its line, price option #2 with when the
+  /// car would be there, the side car, and the chips with "Ver detalles"
+  /// (owner 2026-12-13). [bare] = the content alone, for the page
+  /// transition.
+  Widget _buildTierBigCard(AppColors c, RideOption opt,
+      {required String waitText, bool bare = false}) {
+    final s = S.of(context);
+    final vip = opt.id == 'suburban';
+    final noDrivers = !_isScheduledMode && _tierHasNoDrivers(opt);
+    final etaText = _tierCardEtaText(opt, noDrivers: noDrivers);
+    final cash = applicableCruiseCashCents(
+      option: opt,
+      balanceCents: _cruiseCashCents,
+    );
+    final card = TierBigCard(
+      vip: vip,
+      kicker: vip ? s.tierExclusiveKicker : s.tierSelectedKicker,
+      title: _tierTitle(opt,
+          fontSize: TierBigCard.nameSize(_tierDisplayName(opt)),
+          fitted: true),
+      subtitle: s.tierCardSubtitle(opt.id),
+      price: TierPriceBlock(
+        price: TierPrice.of(opt),
+        freeLabel: s.free,
+        intro: bare ? null : _priceIntroCtrl,
+      ),
+      priceLines: [
+        // When the tier's nearest car would be at the door, a
+        // reservation's own clock, or nobody near (2026-08-24 Lyft layout:
+        // under the price, plain grey).
+        if (etaText.isNotEmpty)
+          Text(
+            etaText,
+            key: const ValueKey('tierEtaLine'),
+            maxLines: 1,
+            style: const TextStyle(
               fontFamily: 'Poppins',
-              color: Colors.white.withValues(alpha: 0.7),
+              color: kTierGrey,
               fontSize: 12,
+            ),
+          ),
+        if (cash > 0)
+          Text(
+            '−\$${(cash / 100).toStringAsFixed(2)} ${s.cruiseCash}',
+            key: const ValueKey('tierCardCash'),
+            maxLines: 1,
+            style: const TextStyle(
+              fontFamily: 'Poppins',
+              color: kTierGold,
+              fontSize: 11,
               fontWeight: FontWeight.w600,
             ),
           ),
+      ],
+      bottom: _buildTierExpandedDetail(c, opt,
+          waitText: waitText, noDrivers: noDrivers),
+      car: _tierCarImage(opt, large: true),
+      showCar: !bare,
+      bare: bare,
+    );
+    if (bare) return card;
+    return _PressableScale(
+      onTap: () {
+        HapticService.selectionClick();
+        // Sheet down: tapping the lone card brings the list back to half
+        // height.
+        if (_sheetCollapsed) _setTierSheet(_TierSheet.half);
+      },
+      child: Semantics(
+        label: '${_tierDisplayName(opt)}. ${_tierDescription(opt)}',
+        child: card,
+      ),
+    );
+  }
+
+  /// A tier that is not picked: small car, name over "3–6 min · 3:42 PM"
+  /// (or "Sin conductores cerca · Reserva"), the price at the right.
+  Widget _buildTierListRow(AppColors c, RideOption opt,
+      {required String waitText, bool bare = false}) {
+    final eta = waitText.isNotEmpty && !_tierHasNoDrivers(opt)
+        ? _tierEtaLine(opt)
+        : '';
+    return TierListRow(
+      car: _tierCarImage(opt),
+      showCar: !bare,
+      title: _tierTitle(opt, fontSize: 15.5, exclusiveTag: true),
+      line: eta.isNotEmpty ? eta : waitText,
+      price: TierRowPrice(
+        price: TierPrice.of(opt),
+        freeLabel: S.of(context).free,
+        intro: bare ? null : _priceIntroCtrl,
+      ),
+    );
+  }
+
+  /// The tier's side-view car. The big card and the page draw it ~360 pt
+  /// wide (full resolution); a row draws it small (640 px).
+  Widget _tierCarImage(RideOption opt, {bool large = false}) => CarImage3D(
+        assetPath: _carAssetForOption(opt.name),
+        cacheWidth: large ? null : 640,
+        alignment: Alignment.center,
+        // OTA rule (2026-10-13): car_electric.png is not in older bundles
+        // (Shorebird patches carry no new assets) — fall back to the
+        // backend-hosted copy, then the bundled SUV render, then the icon.
+        fallback: opt.id == 'electric_pro'
+            ? otaImageFallback(
+                'car_electric.png',
+                Image.asset(
+                  'assets/images/cruisert_compact.png',
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => Icon(
+                    Icons.directions_car_rounded,
+                    color: const Color(0xFFE8C547).withValues(alpha: 0.5),
+                    size: 30,
+                  ),
+                ),
+              )
+            : Icon(
+                Icons.directions_car_rounded,
+                color: const Color(0xFFE8C547).withValues(alpha: 0.5),
+                size: 30,
+              ),
+      );
+
+  /// Under the big card's price: when the tier's nearest car would be at
+  /// the door ("Llega 3:43 PM"), a reservation's own clock, or that nobody
+  /// of the tier is near. Empty when there is nothing honest to say.
+  String _tierCardEtaText(RideOption opt, {required bool noDrivers}) {
+    final s = S.of(context);
+    final sched = _ctrl.state.scheduledAt ?? widget.scheduledAt;
+    if (sched != null) return s.tierPickupAt(_fmtClock(sched));
+    if (noDrivers) return s.tierNoDriversShort;
+    final pickup = _ctrl.state.pickup;
+    if (pickup == null) return '';
+    final est = DriverWaitEstimate.cached(pickup.lat, pickup.lng,
+        tier: _tierKeyForOption(opt));
+    if (est == null || est.driverCount <= 0) return '';
+    // The far end of the range, never a promise early.
+    final eta = DateTime.now().add(Duration(minutes: est.maxMinutes));
+    return s.tierArrivesAt(_fmtClock(eta));
+  }
+
+  /// The big card's bottom line — it only exists while the tier is picked:
+  /// its seats, its bags where the code states them, its real wait (or
+  /// "Reserva" with nobody of the tier near) and "Ver detalles", which
+  /// opens the tier's page again.
+  Widget _buildTierExpandedDetail(AppColors c, RideOption opt,
+      {required String waitText, required bool noDrivers}) {
+    final s = S.of(context);
+    final bags = s.tierLuggageChip(opt.id);
+    return Row(
+      children: [
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TierChip(
+                      icon: Icons.person_rounded, label: '${opt.capacity}'),
+                  if (bags != null) ...[
+                    const SizedBox(width: 6),
+                    TierChip(icon: Icons.luggage_rounded, label: bags),
+                  ],
+                  if (noDrivers) ...[
+                    const SizedBox(width: 6),
+                    TierChip(
+                        icon: Icons.calendar_month_rounded,
+                        label: s.tierReserveChip),
+                  ] else if (waitText.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    TierChip(icon: Icons.schedule_rounded, label: waitText),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        TierSeeDetails(
+          label: s.tierSeeDetails,
+          onTap: () => _openTierPageFromCard(opt),
         ),
       ],
     );
@@ -1287,12 +1330,6 @@ extension _RideRequestWidgets on _RideRequestScreenState {
   /// keeps measuring sheet+panel exactly as before. Grows in with
   /// AnimatedSize the first time a tier is picked.
   Widget _buildActionPanel(AppColors c, RideOption option, bool faresReady) {
-    final needsPaymentMethod = !option.hasServerPrice ||
-        rideHoldAmountCents(
-              option: option,
-              balanceCents: _cruiseCashCents,
-            ) >
-            0;
     return AnimatedSize(
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeInOutCubic,
@@ -1331,40 +1368,236 @@ extension _RideRequestWidgets on _RideRequestScreenState {
               // reservation. An unknown count still requests now.
               // Not before the fares are real, or Cruise Cash comes up
               // short of the FULL fare (user spec 2026-08-04).
-              enabled: !_isProcessingPayment &&
-                  (!needsPaymentMethod || _hasAnyPaymentMethod) &&
-                  faresReady &&
-                  !_cruiseCashShort(option),
+              enabled: _selectEnabled(option, faresReady),
               isLoading: _isProcessingPayment,
               // "Select {tier}" (2026-08-22): the button no longer pays
               // inline — it opens the pickup-pin page first, and the SAME
               // payment pipeline runs from there. The label crossfades on
               // every tier change inside the button itself.
               label: S.of(context).selectTierLabel(_tierDisplayName(option)),
-              onTap: () async {
-                HapticService.mediumImpact();
-                if (!_isScheduledMode && _tierHasNoDrivers(option)) {
-                  final picked = await _openScheduleFromSheet();
-                  if (!picked || !mounted) return;
-                  // A reservation is quoted again (it carries its own
-                  // surcharge): the pin page shows THAT price, not the
-                  // on-demand one this tap started with.
-                  await _ctrl.refreshQuote();
-                  if (!mounted) return;
-                  final fresh = _ctrl.state.selectedOption;
-                  if (fresh == null || !fresh.hasServerPrice) {
-                    _messenger?.showSnackBar(
-                      SnackBar(content: Text(S.of(context).quoteRefreshRequired)),
-                    );
-                    return;
-                  }
-                  _openPickupConfirm(c, fresh);
-                  return;
-                }
-                _openPickupConfirm(c, option);
-              },
+              onTap: () => _onSelectTierPressed(c, option),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// "Select {tier}" can go on: not mid-payment, something to pay with
+  /// when the fare needs it, the fares real, Cruise Cash not short.
+  bool _selectEnabled(RideOption option, bool faresReady) {
+    final needsPaymentMethod = !option.hasServerPrice ||
+        rideHoldAmountCents(
+              option: option,
+              balanceCents: _cruiseCashCents,
+            ) >
+            0;
+    return !_isProcessingPayment &&
+        (!needsPaymentMethod || _hasAnyPaymentMethod) &&
+        faresReady &&
+        !_cruiseCashShort(option);
+  }
+
+  /// What "Select {tier}" does — the sheet's button and the tier page's.
+  Future<void> _onSelectTierPressed(AppColors c, RideOption option) async {
+    HapticService.mediumImpact();
+    if (!_isScheduledMode && _tierHasNoDrivers(option)) {
+      final picked = await _openScheduleFromSheet();
+      if (!picked || !mounted) return;
+      // A reservation is quoted again (it carries its own
+      // surcharge): the pin page shows THAT price, not the
+      // on-demand one this tap started with.
+      await _ctrl.refreshQuote();
+      if (!mounted) return;
+      final fresh = _ctrl.state.selectedOption;
+      if (fresh == null || !fresh.hasServerPrice) {
+        _messenger?.showSnackBar(
+          SnackBar(content: Text(S.of(context).quoteRefreshRequired)),
+        );
+        return;
+      }
+      _openPickupConfirm(c, fresh);
+      return;
+    }
+    _openPickupConfirm(c, option);
+  }
+
+  // ── "Conoce …" pages (owner 2026-12-13, drawings priceart / vipart6) ──
+
+  /// A row tapped. The FIRST tap on a tier in this booking grows the row
+  /// into the tier's own page (and picks it); later taps only pick it.
+  void _onTierRowTap(BuildContext rowCtx, RideOption opt) {
+    HapticService.selectionClick();
+    if (_tierPageId == null && _tierPageMemory.firstTap(opt.id)) {
+      final rect = _globalRectOf(rowCtx);
+      if (rect != null) {
+        _openTierPage(opt, rect, fromCard: false);
+        return;
+      }
+    }
+    _ctrl.selectRideOption(opt);
+    _refitRouteAfterPick();
+  }
+
+  /// "Ver detalles" on the big card: the tier's page again, grown out of
+  /// the card.
+  void _openTierPageFromCard(RideOption opt) {
+    HapticService.selectionClick();
+    if (_tierPageId != null) return;
+    final rect = _pickedTierRect();
+    if (rect == null) return;
+    _tierPageMemory.markSeen(opt.id);
+    _openTierPage(opt, rect, fromCard: true);
+  }
+
+  void _openTierPage(RideOption opt, Rect origin, {required bool fromCard}) {
+    _setState(() {
+      _tierPageId = opt.id;
+      _tierPageOrigin = origin;
+      _tierPageFromCard = fromCard;
+    });
+    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+      _tierPageCtrl.value = 1;
+    } else {
+      _tierPageCtrl.forward(from: 0);
+    }
+    if (!fromCard) {
+      // Picked once the page covers the sheet: the row folding and the big
+      // card turning into this tier happen out of sight.
+      Future.delayed(const Duration(milliseconds: 520), () {
+        if (mounted && _tierPageId == opt.id) _pickTierOf(opt.id);
+      });
+    }
+  }
+
+  void _pickTierOf(String id) {
+    if (_ctrl.state.selectedOption?.id == id) return;
+    final opt = _sheetOptionById(id);
+    if (opt == null) return;
+    _ctrl.selectRideOption(opt);
+    _refitRouteAfterPick();
+  }
+
+  /// Back: the page shrinks into the big card of its tier.
+  Future<void> _closeTierPage() async {
+    final id = _tierPageId;
+    if (id == null) return;
+    _pickTierOf(id);
+    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+      _tierPageCtrl.value = 0;
+    } else {
+      if (_tierPageCtrl.status == AnimationStatus.reverse) return;
+      try {
+        await _tierPageCtrl.reverse().orCancel;
+      } on TickerCanceled {
+        return;
+      }
+    }
+    if (!mounted || _tierPageId != id) return;
+    _setState(() => _tierPageId = null);
+  }
+
+  /// "Seleccionar …" on a page: the tier is picked and the booking goes on
+  /// exactly as the sheet's own button would (when it could); the page
+  /// shrinks back into its card underneath.
+  void _onTierPageSelect(AppColors c, String id) {
+    _pickTierOf(id);
+    final opt = _ctrl.state.selectedOption;
+    if (opt != null &&
+        opt.id == id &&
+        _selectEnabled(opt, _faresReadyFor(_sheetDisplayOptions()))) {
+      unawaited(_onSelectTierPressed(c, opt));
+    }
+    unawaited(_closeTierPage());
+  }
+
+  Rect? _globalRectOf(BuildContext ctx) {
+    if (!ctx.mounted) return null;
+    final ro = ctx.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
+    return ro.localToGlobal(Offset.zero) & ro.size;
+  }
+
+  /// The picked tier's big card on screen (the body of this screen starts
+  /// at the top-left corner, so global = overlay coordinates).
+  Rect? _pickedTierRect() {
+    final ctx = _pickedTierCtx;
+    return ctx == null ? null : _globalRectOf(ctx);
+  }
+
+  /// The open tier page, over the whole screen — no route, no second map:
+  /// its map card draws this booking's route itself.
+  Widget _buildTierPageOverlay(AppColors c) {
+    final id = _tierPageId!;
+    final opt = _sheetOptionById(id);
+    if (opt == null) return const SizedBox.shrink();
+    final s = S.of(context);
+    final name = _tierDisplayName(opt);
+    final price = TierPrice.of(opt);
+    final waitText = _tierWaitText(opt);
+    final st = _ctrl.state;
+    final pu = st.pickup;
+    final dr = st.dropoff;
+    final TierRouteData? route = (pu == null || dr == null)
+        ? null
+        : TierRouteData(
+            points: st.route?.points ?? const <LatLng>[],
+            pickup: LatLng(pu.lat, pu.lng),
+            dropoff: LatLng(dr.lat, dr.lng),
+            stop: (st.stopLat != null && st.stopLng != null)
+                ? LatLng(st.stopLat!, st.stopLng!)
+                : null,
+            pickupLabel: st.pickupLabel,
+            dropoffLabel: st.dropoffLabel,
+            pickupDoorText: RecentPlaceNames.placeNear(pu.lat, pu.lng) != null
+                ? s.entrancePin.toUpperCase()
+                : '',
+            etaMinutes: _routeEtaMinutesText(),
+            pickupPin: _goldPinIcon,
+            dropoffPin: _goldDropoffPinIcon,
+          );
+    return Positioned.fill(
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: _tierPageCtrl,
+          builder: (context, _) {
+            // Going back it shrinks into the big card — wherever that card
+            // is now (the pick re-laid the sheet out under the page).
+            final closing = _tierPageCtrl.status == AnimationStatus.reverse;
+            final live = closing ? _pickedTierRect() : null;
+            final fromCard = live != null || _tierPageFromCard;
+            final t = _tierPageCtrl.value;
+            return TierShowcaseMorph(
+              t: t,
+              origin: live ?? _tierPageOrigin,
+              fromCard: fromCard,
+              originContent: fromCard
+                  ? _buildTierBigCard(c, opt, waitText: waitText, bare: true)
+                  : _buildTierListRow(c, opt, waitText: waitText, bare: true),
+              car: _tierCarImage(opt, large: true),
+              vip: opt.id == 'suburban',
+              header: s.tierPageHeader(name),
+              kicker: s.tierPageKicker(opt.id),
+              title: s.tierPageTitle(opt.id),
+              subtitle: s.tierPageSubtitle(opt.id),
+              specs: tierSpecs(s, opt.id, opt.capacity),
+              price: TierPriceBlock(price: price, freeLabel: s.free, scale: 1.2),
+              priceCaption: price.discounted ? null : s.tierTripPrice,
+              selectLabel: s.selectTierLabel(name),
+              mapCard: route == null
+                  ? null
+                  : TierRouteCard(
+                      data: route,
+                      pickupText: s.pickupUpperLabel,
+                      dropoffText: s.dropoffUpperLabel,
+                      revealLabels: t >= 0.6,
+                    ),
+              interactive: _tierPageCtrl.status == AnimationStatus.completed,
+              onBack: () => unawaited(_closeTierPage()),
+              onSelect: () => _onTierPageSelect(c, id),
+              backLabel: s.back,
+            );
+          },
         ),
       ),
     );

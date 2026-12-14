@@ -2020,15 +2020,16 @@ extension _RideRequestMap on _RideRequestScreenState {
   /// How tall the tier list's window is at [size]: the picked card alone
   /// (down) or every row up to that height's ceiling. Every row = the
   /// list's own scroll extent when it is laid out with all rows, else the
-  /// picked card + a compact row (62 + 4 margin) per other tier.
+  /// picked tier's big card (+ its 8 below) + a row per other tier.
   double _tierListHeightFor(_TierSheet size, int tierCount) {
     final pickedCtx = _pickedTierCtx;
-    final pickedH = (pickedCtx != null && pickedCtx.mounted
-            ? pickedCtx.size?.height
-            : null) ??
-        168.0;
+    final pickedH = ((pickedCtx != null && pickedCtx.mounted
+                ? pickedCtx.size?.height
+                : null) ??
+            kTierBigCardHeight) +
+        8.0;
     if (size == _TierSheet.collapsed) return pickedH;
-    var content = pickedH + 66.0 * (tierCount - 1);
+    var content = pickedH + kTierRowHeight * (tierCount - 1);
     if (_tierSheet != _TierSheet.collapsed && _tierScrollCtrl.hasClients) {
       final p = _tierScrollCtrl.position;
       if (p.hasContentDimensions) {

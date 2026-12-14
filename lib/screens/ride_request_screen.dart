@@ -57,17 +57,18 @@ import 'rider_tracking_screen.dart';
 import 'airport_terminal_sheet.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/tier_strings.dart';
+import '../l10n/tier_page_strings.dart';
 import '../widgets/car_image_3d.dart';
 import '../widgets/electric_bolt_badge.dart';
 import '../widgets/neu_style.dart';
 import '../widgets/glass_notification_banner.dart';
 import '../widgets/gold_location_dot.dart';
 import '../widgets/gold_pin_renderer.dart';
-import '../widgets/quoted_fare_view.dart';
 import '../widgets/map/animated_map_label.dart';
 
 import '../widgets/map/circular_pin_renderer.dart';
 import '../widgets/tier_badge.dart';
+import '../widgets/tier_showcase.dart';
 import '../widgets/verified_avatar.dart';
 import '../widgets/cancel_reason_sheet.dart';
 import 'schedule_datetime_screen.dart';
@@ -524,6 +525,23 @@ class _RideRequestScreenState extends State<RideRequestScreen>
   BuildContext? _pickedTierCtx;
   String? _tierScrolledFor;
   double _tierDragDy = 0; // travel of the drag on the sheet, for slow drags
+
+  // ── "Conoce …" pages (owner 2026-12-13, drawings priceart / vipart6) ──
+  // The FIRST tap on a tier row in this booking grows the row into the
+  // tier's own page; back shrinks it into the big picked card. Later taps
+  // only pick; "Ver detalles" on the big card reopens it. The page is an
+  // overlay of THIS screen (no route, no second map): 0 = the card/row,
+  // 1 = the page open.
+  late final AnimationController _tierPageCtrl;
+  final TierPageMemory _tierPageMemory = TierPageMemory();
+  String? _tierPageId; // option id of the page on screen
+  Rect _tierPageOrigin = Rect.zero; // global rect it grows out of
+  bool _tierPageFromCard = true;
+
+  // The price's one-time entrance (strike, count-down, pill) — once per
+  // booking, the first time a real discount shows. At rest (1.0) until.
+  late final AnimationController _priceIntroCtrl;
+  bool _priceIntroStarted = false;
   AnimationController? _labelPopCtrl;
   Animation<double>? _labelPopAnim;
   LatLng? _center;
@@ -1047,6 +1065,17 @@ class _RideRequestScreenState extends State<RideRequestScreen>
       vsync: this,
       duration: const Duration(milliseconds: 400),
     );
+    // Container transform < 1 s each way (owner 2026-12-13).
+    _tierPageCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+      reverseDuration: const Duration(milliseconds: 650),
+    );
+    _priceIntroCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1150),
+      value: 1.0,
+    );
     _shakeAnim = TweenSequence<double>([
       TweenSequenceItem(tween: Tween(begin: 0.0, end: -8.0), weight: 1),
       TweenSequenceItem(tween: Tween(begin: -8.0, end: 8.0), weight: 2),
@@ -1352,6 +1381,8 @@ class _RideRequestScreenState extends State<RideRequestScreen>
     _pickerMotion.dispose();
     _pickerRippleTicker?.dispose();
     _shakeCtrl.dispose();
+    _tierPageCtrl.dispose();
+    _priceIntroCtrl.dispose();
     // Nulled the instant they're disposed, and BEFORE _cleanupMapAnnotations()
     // runs seven lines down. That cleanup does `_tiltCtrl?.stop()`, and
     // `_resetCinematic()` stops all four in a row — `?.` guards a null FIELD,
@@ -1402,8 +1433,16 @@ class _RideRequestScreenState extends State<RideRequestScreen>
         phase == RiderPhase.searchingDriver ||
         phase == RiderPhase.driverAssigned;
 
+    // A tier's page open: back shrinks it into its card first.
+    final tierPageOpen = _tierPageId != null &&
+        (phase == RiderPhase.previewRoute ||
+            phase == RiderPhase.selectingRide);
+
     return PopScope(
-      canPop: !blockBack,
+      canPop: !blockBack && !tierPageOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && tierPageOpen) unawaited(_closeTierPage());
+      },
       child: AnnotatedRegion<SystemUiOverlayStyle>(
       value: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       child: Scaffold(
@@ -1973,6 +2012,9 @@ class _RideRequestScreenState extends State<RideRequestScreen>
             // ── Driver Found overlay ──
             if (_driverFoundVisible && _ctrl.state.driver != null)
               _buildDriverFoundOverlay(c),
+
+            // ── A tier's "Conoce …" page, grown out of its card/row ──
+            if (tierPageOpen) _buildTierPageOverlay(c),
           ],
         ),
       ),

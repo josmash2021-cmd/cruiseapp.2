@@ -28,7 +28,13 @@ void main() {
     }
     expect(state, contains('ApiService.createRideQuote'));
     expect(state, contains('rideOptionsFromQuote'));
-    expect(widgets, contains('QuotedFareView('));
+    // The sheet prints the server quote's own cents (price option #2,
+    // owner 2026-12-13: TierPrice replaced QuotedFareView on the sheet).
+    expect(widgets, contains('TierPrice.of('));
+    final showcase = File('lib/widgets/tier_showcase.dart').readAsStringSync();
+    expect(showcase, contains('if (!o.hasServerPrice) {'));
+    expect(showcase, contains('fullCents: o.originalTotalCents!,'));
+    expect(showcase, contains('nowCents: o.promoTotalCents!,'));
   });
 
   test('quote, revision and promotions use the authenticated endpoints', () {

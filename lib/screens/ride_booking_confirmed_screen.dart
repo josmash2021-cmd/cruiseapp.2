@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 
@@ -16,6 +16,7 @@ import '../map/map_surface_coordinator.dart';
 import '../map/web_map_view.dart';
 import '../models/lat_lng.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/vip_reservation_strings.dart';
 import '../services/api_service.dart';
 import '../services/directions_service.dart';
 import '../services/local_data_service.dart';
@@ -53,6 +54,12 @@ export '../widgets/reservation_card.dart' show splitBookedAddress;
 /// https://claude.ai/artifact/KzawVoUMMVyLpHnKS7r7UU): who is coming (or
 /// "Buscando conductor"), until when cancelling is free, "Cancelar reserva"
 /// and "Ver política" under it.
+///
+/// A VIP reservation's page is the same page in the VIP style (owner
+/// 2026-12-13, drawings v5/v6): "RESERVA VIP", a gold card with the SUV seen
+/// from the side — "Buscando conductor" or the chauffeur, his car ("Negra ·
+/// 2024", the real color and year) and the state's plate — the legs with
+/// their times, "10 min de espera gratis", smaller pins.
 class RideBookingConfirmedScreen extends StatefulWidget {
   final DateTime scheduledAt;
   final String pickupAddress;
@@ -80,6 +87,13 @@ class RideBookingConfirmedScreen extends StatefulWidget {
 
   /// Set when the page shows an existing reservation, not a fresh booking.
   final Reservation? reservation;
+
+  /// Tests only: what stands in for the native map (it cannot run in a
+  /// widget test), drawn for the camera this page framed; the page then
+  /// treats the map as ready, so the pins fall as they do on a phone. Null
+  /// in the app.
+  @visibleForTesting
+  static Widget Function(LatLng center, double zoom)? debugMapStandIn;
 
   RideBookingConfirmedScreen.reservation(Reservation r, {super.key})
       : reservation = r,
@@ -271,6 +285,19 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   bool get _isDetail => widget.reservation != null;
   List<LatLng>? get _routePoints => widget.routePoints ?? _fetchedRoute;
 
+  /// A VIP reservation (legacy name "Black" included): the VIP style.
+  bool get _isVip =>
+      widget.reservation != null &&
+      tripTierKey(widget.reservation!.vehicleType) == kTierVip;
+
+  /// The pins' size: the VIP page's map draws them smaller (owner
+  /// 2026-12-13, "siguen muy grande los pines"), shrunk about their point.
+  double get _pinScale => _isVip ? 0.62 : 1.0;
+  static final Alignment _pinTipAlignment = Alignment(
+    ChevronPin.tip.dx / ChevronPin.width * 2 - 1,
+    ChevronPin.tip.dy / ChevronPin.height * 2 - 1,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -336,6 +363,16 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
           unawaited(_refreshReservation());
         }
       });
+      // The VIP card names the car's year, which only GET /trips/{id}
+      // carries (the reservations list does not): read it on open.
+      final r = widget.reservation!;
+      if (_isVip &&
+          r.hasDriver &&
+          (r.trip['vehicle_year'] ?? '').toString().trim().isEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_refreshReservation());
+        });
+      }
     }
   }
 
@@ -408,7 +445,17 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
         }
       }
       final r = Reservation.fromTrip(fresh);
-      if (r != null) setState(() => _reservation = r);
+      if (r != null) {
+        final cardChanged =
+            _isVip && r.hasDriver != (_reservation?.hasDriver ?? false);
+        setState(() => _reservation = r);
+        // The VIP card changes height with the chauffeur: once it has
+        // settled, frame the route again above it.
+        if (cardChanged) {
+          unawaited(Future<void>.delayed(
+              const Duration(milliseconds: 420), _fitRoute));
+        }
+      }
     } catch (e) {
       debugPrint('[ReservationPage] refresh failed: $e');
     } finally {
@@ -441,6 +488,11 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
       return;
     }
     setState(() => _mapMounted = true);
+    // A test's stand-in is ready at once (no style to load).
+    if (RideBookingConfirmedScreen.debugMapStandIn != null) {
+      _mapCreated = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _fitRoute());
+    }
   }
 
   Future<void> _loadRoute() async {
@@ -635,7 +687,7 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
       points: pts,
       viewport: media.size,
       // Room for the pin standing over each end.
-      top: media.padding.top + 48 + ChevronPin.pinBox,
+      top: media.padding.top + 48 + ChevronPin.pinBox * _pinScale,
       bottom: _sheetHeight + 16,
       left: 48,
       right: 48,
@@ -698,13 +750,22 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
       child: AnimatedBuilder(
         key: ValueKey(key),
         animation: m.listenable,
-        builder: (_, __) => ChevronPin(
-          pin: Image.memory(png, width: 52, gaplessPlayback: true),
-          lift: m.liftPx,
-          anchor: m.anchorValue,
-          squash: m.squashValue,
-          ripple: m.ripple.value,
-        ),
+        builder: (_, __) {
+          final pin = ChevronPin(
+            pin: Image.memory(png, width: 52, gaplessPlayback: true),
+            lift: m.liftPx,
+            anchor: m.anchorValue,
+            squash: m.squashValue,
+            ripple: m.ripple.value,
+          );
+          if (_pinScale == 1) return pin;
+          // Smaller about its point, which stays on the coordinate.
+          return Transform.scale(
+            scale: _pinScale,
+            alignment: _pinTipAlignment,
+            child: pin,
+          );
+        },
       ),
     );
   }
@@ -749,6 +810,7 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
     final pickupAt = _onScreen(widget.pickupLat, widget.pickupLng, media.size);
     final dropoffAt =
         _onScreen(widget.dropoffLat, widget.dropoffLng, media.size);
+    final standIn = RideBookingConfirmedScreen.debugMapStandIn;
 
     return PopScope(
       // Back = Listo: the booking is done, there is nothing behind to undo.
@@ -768,7 +830,11 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                 child: RepaintBoundary(
                   // The native MapWidget has no web implementation — GL JS
                   // takes over in the browser with the same route + pins.
-                  child: kIsWeb
+                  child: standIn != null
+                      ? (cam == null
+                          ? const ColoredBox(color: neuBase)
+                          : standIn(cam.center, cam.zoom))
+                      : kIsWeb
                       ? WebMapView(
                           key: const ValueKey('booking_confirmed_map_web'),
                           initialLng: midLng,
@@ -854,7 +920,28 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                 child: GestureDetector(
                   key: const ValueKey('reservation-back'),
                   onTap: () => Navigator.maybeOf(context)?.maybePop(),
-                  child: Container(
+                  child: _isVip
+                      // The VIP drawing's: a little larger, lifted off the map.
+                      ? Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: const Color(0xCC15151C),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.08)),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Colors.black54,
+                                blurRadius: 10,
+                                offset: Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(Icons.arrow_back_rounded,
+                              color: Colors.white, size: 22),
+                        )
+                      : Container(
                     width: 42,
                     height: 42,
                     decoration: BoxDecoration(
@@ -943,6 +1030,7 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   Widget _sheet(S s, MediaQueryData media) {
     // The fresh copy (null right after booking, like widget.reservation).
     final r = _reservation;
+    if (r != null && _isVip) return _vipSheet(s, media, r);
     final minutes = widget.routeMinutes ?? _fetchedMinutes;
     final arrival = minutes != null && minutes > 0
         ? widget.scheduledAt.add(Duration(minutes: minutes))
@@ -1319,29 +1407,7 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
               ),
             ),
             const SizedBox(height: 6),
-            TweenAnimationBuilder<double>(
-              key: const ValueKey('reservation-free-bar'),
-              tween: Tween(begin: 1, end: _freeLeft(r, now)),
-              duration: const Duration(milliseconds: 1200),
-              curve: Curves.easeOut,
-              builder: (_, v, __) => ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: SizedBox(
-                  height: 3,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ColoredBox(color: Colors.white.withValues(alpha: 0.08)),
-                      FractionallySizedBox(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: v.clamp(0.0, 1.0),
-                        child: const ColoredBox(color: _gold),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            _freeBar(r, now),
             const SizedBox(height: 10),
             SizedBox(
               height: 46,
@@ -1399,6 +1465,535 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  /// The bar that drains until cancelling stops being free.
+  Widget _freeBar(
+    Reservation r,
+    DateTime now, {
+    double height = 3,
+    double radius = 2,
+    Color? track,
+  }) {
+    return TweenAnimationBuilder<double>(
+      key: const ValueKey('reservation-free-bar'),
+      tween: Tween(begin: 1, end: _freeLeft(r, now)),
+      duration: const Duration(milliseconds: 1200),
+      curve: Curves.easeOut,
+      builder: (_, v, __) => ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: SizedBox(
+          height: height,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(
+                  color: track ?? Colors.white.withValues(alpha: 0.08)),
+              FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: v.clamp(0.0, 1.0),
+                child: const ColoredBox(color: _gold),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── VIP (owner 2026-12-13, drawings v5/v6: https://claude.ai/artifact/
+  // SdPLv81TfmbVCEJErzngzC, https://claude.ai/artifact/BZhBjKyExyxkEc8ZTZZWM9)
+
+  static const _vipSheetBg = Color(0xFF111116);
+  static const _vipGrey = Color(0xFF9A9AA8);
+  static const _vipRed = Color(0xFFE5484D);
+  static const _vipGreen = Color(0xFF34C759);
+
+  /// VIP's free wait at the pickup (owner 2026-12-13: 10 minutes; the
+  /// other categories keep 5).
+  static const int _vipFreeWaitMinutes = 10;
+
+  /// A VIP reservation's card: everything the page of any reservation has
+  /// (#108 — the time and the countdown, who is coming, the route, the
+  /// price, the note, until when cancelling is free, Cancelar reserva and
+  /// Ver política), drawn the VIP way. Two states: "Reservada" while it
+  /// looks for a chauffeur (no plate yet), "Chofer asignado" once one took
+  /// it (his car and the state's plate).
+  Widget _vipSheet(S s, MediaQueryData media, Reservation r) {
+    final now = DateTime.now();
+    final counting = widget.scheduledAt.isAfter(now);
+    final minutes = widget.routeMinutes ?? _fetchedMinutes;
+    final arrival = minutes != null && minutes > 0
+        ? widget.scheduledAt.add(Duration(minutes: minutes))
+        : null;
+    final driver = r.hasDriver;
+    final (pickTitle, pickSub) = splitBookedAddress(widget.pickupAddress);
+    final (dropTitle, dropSub) = splitBookedAddress(widget.dropoffAddress);
+    final price =
+        widget.fare > 0 ? '\$${widget.fare.toStringAsFixed(2)}' : '';
+    final pay = [widget.paymentLabel ?? '', price]
+        .where((p) => p.isNotEmpty)
+        .join(' · ');
+    final trip = r.trip;
+    final carName = [
+      (trip['vehicle_make'] ?? '').toString().trim(),
+      (trip['vehicle_model'] ?? '').toString().trim(),
+    ].where((p) => p.isNotEmpty).join(' ');
+    final body = Theme.of(context).textTheme.bodyMedium;
+
+    return Container(
+      key: _sheetKey,
+      width: double.infinity,
+      padding: EdgeInsets.fromLTRB(16, 10, 16, media.padding.bottom + 6),
+      decoration: const BoxDecoration(
+        color: _vipSheetBg,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black54,
+            blurRadius: 20,
+            offset: Offset(0, -4),
+          ),
+        ],
+      ),
+      // The drawing's type: the app's font at its own line height, with no
+      // added tracking (the theme's body style adds both).
+      child: DefaultTextStyle(
+        style: TextStyle(
+          fontFamily: body?.fontFamily,
+          fontFamilyFallback: body?.fontFamilyFallback,
+          fontSize: body?.fontSize ?? 14,
+          color: Colors.white,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Text(
+                  s.vipResvLabel,
+                  style: const TextStyle(
+                    color: _gold,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 2,
+                  ),
+                ),
+                const Spacer(),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 300),
+                  child: _vipStatusPill(s, driver),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              s.vipWhen(widget.scheduledAt),
+              key: const ValueKey('booked-when'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 25,
+                fontWeight: FontWeight.w800,
+                height: 1.2,
+              ),
+            ),
+            if (counting)
+              TweenAnimationBuilder<double>(
+                key: const ValueKey('reservation-countdown'),
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 400),
+                builder: (_, o, child) => Opacity(opacity: o, child: child),
+                child: Text(
+                  s.vipTimeLeft(widget.scheduledAt.difference(now)),
+                  style: const TextStyle(
+                    color: _gold,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 12),
+
+            // Who is coming: the gold card with the SUV from the side.
+            AnimatedSize(
+              duration: const Duration(milliseconds: 350),
+              curve: Curves.easeOut,
+              alignment: Alignment.topCenter,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 350),
+                switchInCurve: Curves.easeOut,
+                switchOutCurve: Curves.easeIn,
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: Alignment.topCenter,
+                  children: [...previous, if (current != null) current],
+                ),
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.06),
+                      end: Offset.zero,
+                    ).animate(anim),
+                    child: child,
+                  ),
+                ),
+                child: driver
+                    ? _VipChauffeurCard(
+                        key: ValueKey('vip-chauffeur-${trip['driver_id']}'),
+                        reservation: r,
+                        label: s.vipYourChauffeur,
+                        carName: carName.isEmpty ? s.vipFleet : carName,
+                        carDetails: s.vipCarDetails(
+                          color: (trip['vehicle_color'] ?? '').toString(),
+                          year: (trip['vehicle_year'] ?? '').toString(),
+                        ),
+                        plate: (trip['vehicle_plate'] ?? '').toString().trim(),
+                        plateState:
+                            (trip['vehicle_plate_state'] ?? '').toString(),
+                        plateLabel: s.plateLabel.toUpperCase(),
+                      )
+                    : _VipSearchingCard(
+                        key: const ValueKey('vip-searching'),
+                        label: s.vipYourChauffeur,
+                        title: s.findingDriverLabel,
+                        subtitle: s.vipSearchingSub,
+                        fleet: s.vipFleet,
+                        fleetSub: s.vipFleetSub,
+                        breath: _pulseCtrl,
+                        shimmer: _shimmerCtrl,
+                      ),
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Pickup → drop-off, each with its time; the note for the driver
+            // belongs to the pickup, so it sits under it.
+            _vipLeg(
+              pickup: true,
+              title: pickTitle,
+              subtitle: pickSub,
+              time: s.bookedClock(widget.scheduledAt),
+              extra: _vipNoteLine(s, r),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(width: 2, height: 12, color: Colors.white24),
+              ),
+            ),
+            _vipLeg(
+              pickup: false,
+              title: dropTitle,
+              subtitle: dropSub,
+              time: arrival == null ? '' : '≈ ${s.bookedClock(arrival)}',
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                _vipChip(Icons.hourglass_bottom_rounded,
+                    s.vipFreeWait(_vipFreeWaitMinutes),
+                    key: const ValueKey('vip-free-wait')),
+                if (pay.isNotEmpty)
+                  _vipChip(Icons.credit_card_rounded, pay,
+                      key: const ValueKey('vip-price')),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Until when it is free: with no chauffeur, always; with one, the
+            // hour before the pickup, and a bar that drains toward it.
+            Text(
+              driver ? _cancelNote(s, r) : s.vipCancelFreeNoDriver,
+              key: const ValueKey('reservation-cancel-note'),
+              style: const TextStyle(color: _vipGrey, fontSize: 12.5),
+            ),
+            if (driver) ...[
+              const SizedBox(height: 6),
+              _freeBar(r, now, height: 4, radius: 3, track: Colors.white12),
+            ],
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 48,
+              child: ElevatedButton(
+                key: const ValueKey('reservation-cancel'),
+                onPressed: _cancelling ? null : () => _confirmCancel(r),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _vipRed,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: _vipRed,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  elevation: 0,
+                ),
+                child: _cancelling
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : Text(
+                        s.cancelReservation,
+                        style: const TextStyle(
+                            fontSize: 15.5, fontWeight: FontWeight.w800),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Center(
+              child: TextButton(
+                key: const ValueKey('reservation-policy'),
+                onPressed: () => Navigator.maybeOf(context)
+                    ?.push(slideUpFadeRoute(const ScheduleCancelPolicyScreen())),
+                style: TextButton.styleFrom(
+                  foregroundColor: _gold,
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(
+                  s.viewCancelPolicy,
+                  style: const TextStyle(
+                    color: _gold,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    decoration: TextDecoration.underline,
+                    decorationColor: _gold,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// "Reservada" (gold) or "Chofer asignado" (green), top right.
+  Widget _vipStatusPill(S s, bool driver) {
+    final c = driver ? _vipGreen : _gold;
+    return Container(
+      key: ValueKey('vip-pill-$driver'),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: c.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            driver ? Icons.check_circle_rounded : Icons.schedule_rounded,
+            color: c,
+            size: 14,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            driver ? s.vipResvAssigned : s.vipResvBooked,
+            style: TextStyle(
+              color: c,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One end: its ring (gold with a dot = pickup, white = drop-off), the
+  /// place and its street, and the time on the right.
+  Widget _vipLeg({
+    required bool pickup,
+    required String title,
+    required String subtitle,
+    required String time,
+    Widget? extra,
+  }) {
+    final c = pickup ? _gold : Colors.white;
+    // The ring and the time sit level with the place and its street (two
+    // lines), whatever comes under them.
+    final lead = subtitle.isEmpty ? 1.0 : 8.5;
+    final ring = Container(
+      width: 16,
+      height: 16,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: c, width: 3.5),
+        color: const Color(0xFF0B1530),
+      ),
+      child: pickup
+          ? Center(
+              child: Container(
+                width: 5,
+                height: 5,
+                decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+              ),
+            )
+          : null,
+    );
+    final row = Row(
+      crossAxisAlignment: extra == null
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: 22,
+          child: Column(
+            children: [
+              SizedBox(height: lead),
+              ring,
+              // Something under the place (the note): the rail runs on
+              // past it to the next end.
+              if (extra != null) ...[
+                const SizedBox(height: 8),
+                Expanded(
+                  child: Container(width: 2, color: Colors.white24),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (subtitle.isNotEmpty)
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: _vipGrey, fontSize: 12),
+                ),
+              if (extra != null) extra,
+            ],
+          ),
+        ),
+        if (time.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          Padding(
+            padding: EdgeInsets.only(top: lead),
+            child: Text(
+              time,
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+    return extra == null ? row : IntrinsicHeight(child: row);
+  }
+
+  /// The rider's note for the driver, under the pickup: "+ Agregar nota
+  /// para el conductor", or the note and a pencil. Same sheet and same
+  /// save as every reservation's ([_editNote]).
+  Widget _vipNoteLine(S s, Reservation r) {
+    final note = _noteOverride ?? riderOwnNote(r.trip['notes']);
+    final has = note.isNotEmpty;
+    return InkWell(
+      key: const ValueKey('reservation-note'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: _savingNote ? null : () => _editNote(r, note),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 5, bottom: 5, right: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_savingNote)
+              const SizedBox(
+                width: 13,
+                height: 13,
+                child: CircularProgressIndicator(strokeWidth: 1.6, color: _gold),
+              )
+            else
+              Icon(
+                has ? Icons.sticky_note_2_outlined : Icons.add_rounded,
+                color: _gold,
+                size: 15,
+              ),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                has ? note : s.addNoteForDriver,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: has ? Colors.white : _gold,
+                  fontSize: 12.5,
+                  fontWeight: has ? FontWeight.w600 : FontWeight.w700,
+                ),
+              ),
+            ),
+            if (has) ...[
+              const SizedBox(width: 5),
+              Icon(Icons.edit_outlined,
+                  color: Colors.white.withValues(alpha: 0.55), size: 13),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _vipChip(IconData icon, String text, {Key? key}) {
+    return Container(
+      key: key,
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: _gold),
+          const SizedBox(width: 5),
+          Text(
+            text,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ],
       ),
     );
@@ -1615,28 +2210,8 @@ class _ResvSearchingRow extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AnimatedBuilder(
-                animation: shimmer,
-                builder: (_, child) {
-                  if (!shimmer.isAnimating) return child!;
-                  // A light from right to left across the words.
-                  final x = 1.0 - 2.5 * shimmer.value;
-                  return ShaderMask(
-                    blendMode: BlendMode.srcIn,
-                    shaderCallback: (rect) => LinearGradient(
-                      colors: const [
-                        Colors.white,
-                        Colors.white,
-                        _gold,
-                        Colors.white,
-                        Colors.white,
-                      ],
-                      stops: const [0, 0.4, 0.5, 0.6, 1],
-                      transform: _SlideGradient(x),
-                    ).createShader(rect),
-                    child: child,
-                  );
-                },
+              _Shimmer(
+                shimmer: shimmer,
                 child: Text(
                   title,
                   style: const TextStyle(
@@ -1660,6 +2235,45 @@ class _ResvSearchingRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// A light that runs from right to left across [child] ("Buscando
+/// conductor"); still when [shimmer] is not running.
+class _Shimmer extends StatelessWidget {
+  const _Shimmer({required this.shimmer, required this.child});
+
+  final AnimationController shimmer;
+  final Widget child;
+
+  static const _gold = Color(0xFFE8C547);
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: shimmer,
+      builder: (_, child) {
+        if (!shimmer.isAnimating) return child!;
+        // A light from right to left across the words.
+        final x = 1.0 - 2.5 * shimmer.value;
+        return ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (rect) => LinearGradient(
+            colors: const [
+              Colors.white,
+              Colors.white,
+              _gold,
+              Colors.white,
+              Colors.white,
+            ],
+            stops: const [0, 0.4, 0.5, 0.6, 1],
+            transform: _SlideGradient(x),
+          ).createShader(rect),
+          child: child,
+        );
+      },
+      child: child,
     );
   }
 }
@@ -1812,6 +2426,392 @@ class _ResvDriverRow extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+// ── The VIP card (owner 2026-12-13, drawings v5/v6) ─────────────────────
+
+const _kVipGold = Color(0xFFE8C547);
+const _kVipGoldLight = Color(0xFFFBE47A);
+const _kVipGrey = Color(0xFF9A9AA8);
+
+/// The SUV seen from the side (owner: never the top view on this page).
+const String kVipReservationSideCar = 'assets/images/cruisert1.png';
+
+/// A soft round light.
+Widget _vipGlow(double w, double h, Color color, double a) => SizedBox(
+      width: w,
+      height: h,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            colors: [color.withValues(alpha: a), color.withValues(alpha: 0)],
+          ),
+        ),
+      ),
+    );
+
+/// The gold card: on top, who is coming over the side SUV in its light; a
+/// hairline; under it, the car.
+class _VipCardFrame extends StatelessWidget {
+  const _VipCardFrame({
+    required this.carRight,
+    required this.carTop,
+    required this.carWidth,
+    required this.light,
+    required this.top,
+    required this.bottom,
+    required this.bottomPadding,
+  });
+
+  final double carRight;
+  final double carTop;
+  final double carWidth;
+
+  /// The warm light on the SUV: (right, top, width, height).
+  final (double, double, double, double) light;
+  final Widget top;
+  final Widget bottom;
+  final EdgeInsets bottomPadding;
+
+  /// The card's width in the drawing (a 390-pt phone).
+  static const double _drawnWidth = 358;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, box) {
+      // On a narrower phone the SUV slides right with the edge, so the
+      // words on the left keep the room they have in the drawing.
+      final shift = box.maxWidth.isFinite
+          ? math.max(0.0, _drawnWidth - box.maxWidth)
+          : 0.0;
+      return _card(shift);
+    });
+  }
+
+  Widget _card(double shift) {
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF221E12), Color(0xFF15151B)],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+            color: _kVipGold.withValues(alpha: 0.55), width: 1.2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 112),
+            child: Stack(
+              children: [
+                Positioned(
+                  right: -70 - shift,
+                  top: 10,
+                  child: _vipGlow(300, 150, _kVipGold, 0.26),
+                ),
+                Positioned(
+                  right: carRight - shift,
+                  top: carTop,
+                  child: Image.asset(
+                    kVipReservationSideCar,
+                    key: const ValueKey('vip-side-car'),
+                    width: carWidth,
+                    filterQuality: FilterQuality.high,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                ),
+                Positioned(
+                  right: light.$1 - shift,
+                  top: light.$2,
+                  child: _vipGlow(light.$3, light.$4, _kVipGoldLight, 1),
+                ),
+                top,
+              ],
+            ),
+          ),
+          Container(height: 1, color: Colors.white.withValues(alpha: 0.06)),
+          Padding(padding: bottomPadding, child: bottom),
+        ],
+      ),
+    );
+  }
+}
+
+/// No chauffeur yet: "Buscando conductor" with a dot that breathes and a
+/// light across the words; the cars VIP sends, and no plate.
+class _VipSearchingCard extends StatelessWidget {
+  const _VipSearchingCard({
+    super.key,
+    required this.label,
+    required this.title,
+    required this.subtitle,
+    required this.fleet,
+    required this.fleetSub,
+    required this.breath,
+    required this.shimmer,
+  });
+
+  final String label;
+  final String title;
+  final String subtitle;
+  final String fleet;
+  final String fleetSub;
+  final AnimationController breath;
+  final AnimationController shimmer;
+
+  @override
+  Widget build(BuildContext context) {
+    return _VipCardFrame(
+      carRight: -86,
+      carTop: 30,
+      carWidth: 200,
+      light: (-76, 47, 46, 28),
+      bottomPadding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+      top: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 18, 0, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(
+                color: _kVipGold,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.4,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedBuilder(
+                  animation: breath,
+                  builder: (_, __) {
+                    final v = breath.isAnimating ? breath.value : 1.0;
+                    return Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _kVipGold.withValues(alpha: 0.55 + 0.45 * v),
+                        boxShadow: [
+                          BoxShadow(
+                            color: _kVipGold.withValues(alpha: 0.6 * v),
+                            blurRadius: 10,
+                            spreadRadius: 3 * v,
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(width: 9),
+                _Shimmer(
+                  shimmer: shimmer,
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              width: 176,
+              child: Text(
+                subtitle,
+                style: const TextStyle(
+                  color: _kVipGrey,
+                  fontSize: 12,
+                  height: 1.3,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      bottom: Row(
+        children: [
+          const Icon(Icons.directions_car_filled_rounded,
+              color: _kVipGold, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  fleet,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  fleetSub,
+                  style: const TextStyle(color: _kVipGrey, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A chauffeur took it: his photo in a gold ring, "Carlos M." ★, and his
+/// car — make and model, "Negra · 2024" (the real color and year) and the
+/// plate drawn as his state's plate.
+class _VipChauffeurCard extends StatelessWidget {
+  const _VipChauffeurCard({
+    super.key,
+    required this.reservation,
+    required this.label,
+    required this.carName,
+    required this.carDetails,
+    required this.plate,
+    required this.plateState,
+    required this.plateLabel,
+  });
+
+  final Reservation reservation;
+  final String label;
+  final String carName;
+  final String carDetails;
+  final String plate;
+  final String plateState;
+  final String plateLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = reservation;
+    final rating = r.driverRating;
+    return _VipCardFrame(
+      carRight: -44,
+      carTop: 22,
+      carWidth: 220,
+      light: (-36, 41, 50, 30),
+      bottomPadding: const EdgeInsets.fromLTRB(16, 10, 14, 12),
+      top: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 0, 12),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              padding: const EdgeInsets.all(1.6),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xFF2A2620),
+                border: Border.all(color: _kVipGold, width: 1.6),
+              ),
+              child: UserProfilePhoto(
+                photoUrl: r.driverPhotoUrl.isEmpty ? null : r.driverPhotoUrl,
+                radius: 19.8,
+                fallbackName: r.driverName,
+                noBorder: true,
+              ),
+            ),
+            const SizedBox(width: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 150),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      color: _kVipGold,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.4,
+                    ),
+                  ),
+                  Text(
+                    r.driverName.isEmpty ? '—' : r.driverName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  if (rating != null)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.star_rounded,
+                            color: _kVipGold, size: 15),
+                        const SizedBox(width: 2),
+                        Text(
+                          rating.toStringAsFixed(1),
+                          style: const TextStyle(
+                              color: _kVipGrey, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      bottom: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  carName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (carDetails.isNotEmpty)
+                  Text(
+                    carDetails,
+                    key: const ValueKey('vip-car-details'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: _kVipGrey, fontSize: 12),
+                  ),
+              ],
+            ),
+          ),
+          if (plate.isNotEmpty) ...[
+            const SizedBox(width: 10),
+            LicensePlate(
+              key: const ValueKey('resv-plate'),
+              plate: plate,
+              state: plateState,
+              label: plateLabel,
+              width: 92,
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

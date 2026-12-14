@@ -63,6 +63,7 @@ import 'services/socket_service.dart';
 import 'services/driver_trip_launch.dart';
 import 'services/rider_presence_service.dart';
 import 'services/support_bubble_controller.dart';
+import 'services/patch_updater.dart';
 import 'screens/chat_screen.dart';
 import 'screens/help_screen.dart';
 import 'screens/ride_request_screen.dart';
@@ -1506,6 +1507,9 @@ void main() async {
       SocketService.rideChanged
           .addListener(() => HomeScreen.scheduledRideRefresh.value++);
       runApp(const UberCloneApp());
+      // Patches download while the app is open, so the next launch already
+      // runs them (owner 2026-12-14: no closing and reopening twice).
+      PatchUpdater.instance.start();
     },
     (error, stack) {
       debugPrint('[ZoneError] $error\n$stack');

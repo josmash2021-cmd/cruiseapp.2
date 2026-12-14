@@ -8,6 +8,7 @@ import '../../config/page_transitions.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/waybill_strings.dart';
 import '../../services/api_service.dart';
+import '../../widgets/neu_style.dart';
 
 /// The driver's Waybill, laid out like Lyft's (owner 2026-12-14, "hazlo
 /// como el de Lyft, que diga waybill y todo"): a light page, "Waybill", and
@@ -81,7 +82,8 @@ class _WaybillScreenState extends State<WaybillScreen> {
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark,
+      // Light status-bar icons over the dark top bar.
+      value: SystemUiOverlayStyle.light,
       child: Scaffold(
         backgroundColor: _page,
         body: Column(
@@ -100,8 +102,10 @@ class _WaybillScreenState extends State<WaybillScreen> {
     return Container(
       padding: EdgeInsets.only(top: top),
       decoration: const BoxDecoration(
-        color: Colors.white,
-        boxShadow: [BoxShadow(color: Color(0x14000000), blurRadius: 4, offset: Offset(0, 2))],
+        // The app's dark grey like every other page (owner 2026-12-14);
+        // the document below stays light, as Lyft's.
+        color: neuBase,
+        boxShadow: [BoxShadow(color: Color(0x40000000), blurRadius: 6, offset: Offset(0, 2))],
       ),
       child: SizedBox(
         height: 56,
@@ -111,7 +115,7 @@ class _WaybillScreenState extends State<WaybillScreen> {
             Align(
               alignment: Alignment.centerLeft,
               child: IconButton(
-                icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF1F2328), size: 26),
+                icon: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 26),
                 onPressed: () => Navigator.maybeOf(context)?.maybePop(),
               ),
             ),

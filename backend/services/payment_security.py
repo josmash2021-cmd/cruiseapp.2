@@ -482,9 +482,13 @@ async def record_trip_refund(
     refundable_cents = captured_cents
     if trip.status == "cancelled" and 0 < fee_cents < captured_cents:
         from services import vehicle_tiers
-        fee_driver_share = round(
-            (fee_cents / 100.0) * vehicle_tiers.driver_share(trip.vehicle_type), 2,
-        )
+        # The share the fee was credited at (_credit_driver_cancellation_fee
+        # uses the trip's snapshot); the tier's table only for a bad row.
+        try:
+            _fee_rate = vehicle_tiers.driver_share_for_trip(trip)
+        except ValueError:
+            _fee_rate = vehicle_tiers.driver_share(trip.vehicle_type)
+        fee_driver_share = round((fee_cents / 100.0) * _fee_rate, 2)
         original_fare_earnings = max(0.0, original_fare_earnings - fee_driver_share)
         refundable_cents = captured_cents - fee_cents
     refundable_cents = max(1, refundable_cents)

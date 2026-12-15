@@ -66,12 +66,12 @@ async def test_preview_writes_nothing(client, db, test_rider, monkeypatch, quiet
     resp = await _share(client, trip_id, 95, dry_run=True)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["percent_before"] == 90 and body["percent"] == 95
-    assert body["before"]["driver_gets"] == 9.81
+    assert body["percent_before"] == 70 and body["percent"] == 95  # policy 2026-12-14: 70 %, 60 % over $60
+    assert body["before"]["driver_gets"] == round(10.90 * 0.70, 2)
     assert body["after"]["driver_gets"] == round(10.90 * 0.95, 2)
     assert body["before"]["rider_pays"] == body["after"]["rider_pays"] == 10.90
     trip = await _reload(Trip, trip_id)
-    assert trip.driver_share_rate in (None, 0.90)
+    assert trip.driver_share_rate == 0.70
 
 
 async def test_the_raise_keeps_its_dollars(client, db, test_rider, monkeypatch, quiet_dispatch):
@@ -108,12 +108,12 @@ async def test_the_promo_credit_follows_the_new_share(
     await db.commit()
     trip_id = await _waiting(client, db, rider, monkeypatch)
     trip = await _reload(Trip, trip_id)
-    assert trip.platform_credit_cents == 450  # 90 % of the $5 off
-    assert (await _share(client, trip_id, 70)).status_code == 200
+    assert trip.platform_credit_cents == 350  # 70 % of the $5 off (policy 2026-12-14)
+    assert (await _share(client, trip_id, 80)).status_code == 200
     trip = await _reload(Trip, trip_id)
-    assert trip.platform_credit_cents == 350
+    assert trip.platform_credit_cents == 400
     assert trip.fare == 5.90
-    assert _offer(trip) == round(5.90 * 0.70 + 3.50, 2)
+    assert _offer(trip) == round(5.90 * 0.80 + 4.00, 2)
 
 
 async def test_cruise_paid_trip(client, db, test_rider, monkeypatch, quiet_dispatch):
@@ -121,7 +121,7 @@ async def test_cruise_paid_trip(client, db, test_rider, monkeypatch, quiet_dispa
     trip_id = await _waiting(client, db, rider, monkeypatch, funding_mode="platform",
                              custom_fare=70.0)
     trip = await _reload(Trip, trip_id)
-    assert trip.platform_credit_cents == 6300
+    assert trip.platform_credit_cents == 4200  # $70 is over $60: 60 % (policy 2026-12-14)
     assert (await _share(client, trip_id, 95)).status_code == 200
     trip = await _reload(Trip, trip_id)
     assert trip.platform_credit_cents == 6650 and trip.fare == 0.0

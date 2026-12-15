@@ -5,10 +5,14 @@ and the only two notices the panel shows.
   GET /admin/panel/pulse  → asked every 10 s with the tab visible, every
                             20 s hidden (the tab title still counts)
 
-Only two things ever notify, because someone must act now:
+Only these notify, because someone must act now:
   · support: people waiting for a PERSON (the Soporte inbox's rule)
   · unassigned: a ride nobody accepted for 2 min, or a reservation with no
     driver 2 h or less before its pickup
+  · vip_approval: a VIP a rider booked waits for the owner's approval of
+    the driver's % (owner 2026-12-14) — no driver sees it until then. ONE
+    grouped notice with the number, never one per trip; such a trip is not
+    also counted as unassigned (the action is the approval)
 Everything else is a number: reservations with no driver (24 h), drivers
 online / without signal, payouts that failed. Read-only and cheap: no
 ETAs, no geocoding.
@@ -24,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.database import Cashout, Trip, User, get_db
 from routers.admin_home import (_PAYOUT_WINDOW, _STALE_DRIVER_S, _aware, _iso, _place)
 from routers.admin_support_inbox import waiting_chats
+from services.driver_share_policy import is_waiting_vip_approval, waiting_trips
 from utils.helpers import ACTIVE_ACCOUNT_STATUSES, is_real_reservation
 from utils.security import _require_dispatch_auth
 
@@ -63,6 +68,11 @@ async def pulse_snapshot(db: AsyncSession) -> dict:
     reservations_open = 0
     for t in trips:
         sched = _aware(t.scheduled_at)
+        if is_waiting_vip_approval(t):
+            # Counted below, whatever its day: its alert is the approval.
+            if t.status == "scheduled" or (sched is not None and sched > now + _FUTURE_RESERVATION):
+                reservations_open += 1
+            continue
         reservation = sched is not None and is_real_reservation(t) and (
             t.status == "scheduled" or sched > now + _FUTURE_RESERVATION)
         if reservation:
@@ -78,6 +88,15 @@ async def pulse_snapshot(db: AsyncSession) -> dict:
             urgent.append({"trip_id": t.id, "reservation": False, "since": _iso(created),
                            "label": f"{_place(t.pickup_address, t)} → {_place(t.dropoff_address, t)}"})
     urgent.sort(key=lambda r: r["since"] or "")
+
+    # Every VIP waiting for the owner, any day ahead (oldest first).
+    vip_waiting = []
+    for t in await waiting_trips(db):
+        sched = _aware(t.scheduled_at)
+        vip_waiting.append({"trip_id": t.id, "reservation": sched is not None and is_real_reservation(t),
+                            "since": _iso(_aware(t.created_at)),
+                            "pickup_at": _iso(sched) if sched is not None else None,
+                            "label": f"{_place(t.pickup_address, t)} → {_place(t.dropoff_address, t)}"})
 
     drivers = (await db.execute(select(User.id, User.last_active_at).where(
         User.role == "driver", User.is_online.is_(True),
@@ -103,6 +122,9 @@ async def pulse_snapshot(db: AsyncSession) -> dict:
                     "first": support[0] if support else None},
         "unassigned": {"n": len(urgent), "oldest": urgent[0]["since"] if urgent else None,
                        "first": urgent[0] if urgent else None},
+        "vip_approval": {"n": len(vip_waiting),
+                         "oldest": vip_waiting[0]["since"] if vip_waiting else None,
+                         "first": vip_waiting[0] if vip_waiting else None},
         "reservations_open": reservations_open,
         "drivers": {"online": len(drivers), "quiet": quiet},
         "payouts_failed": {"n": len(failed), "amount": round(sum(float(a or 0) for a in failed), 2)},

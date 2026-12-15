@@ -10,6 +10,11 @@ from services import vehicle_tiers
 async def _make_trip(db, rider, driver, *, status="completed",
                      payment_status="paid", fare=100.0, rate="unset"):
     extra = {} if rate == "unset" else {"driver_share_rate": rate}
+    if rate is None:
+        # A pre-policy row: since 2026-12-14 a NULL on a NEW row means "a VIP
+        # waiting for the owner's approval" (services/driver_share_policy.py).
+        from datetime import datetime, timezone
+        extra["created_at"] = datetime(2026, 10, 1, tzinfo=timezone.utc)
     trip = Trip(
         rider_id=rider.id,
         driver_id=driver.id,

@@ -538,6 +538,12 @@ class GhostDriverAgent:
     async def _create_reoffer(self, db, trip, new_driver):
         """Create a DispatchOffer row for the replacement driver."""
         try:
+            # A VIP waiting for the owner's approval of the driver's %
+            # (2026-12-14) is never offered.
+            from services.driver_share_policy import is_waiting_vip_approval
+            if is_waiting_vip_approval(trip):
+                logger.warning("[GhostRecovery] trip=%d waits for the VIP approval — no reoffer", trip.id)
+                return
             from models.database import DispatchOffer
             offer = DispatchOffer(trip_id=trip.id, driver_id=new_driver.id)
             db.add(offer)

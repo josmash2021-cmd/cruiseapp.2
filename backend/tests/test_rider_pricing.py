@@ -161,7 +161,8 @@ def test_the_bigger_discount_in_dollars_wins_between_percent_and_amount():
     # $30 ride: 20% = $6 < $10 → the $10.
     pick = _select_promotion([percent, amount], {}, "standard", 5.0, 3000)
     assert pick["discount_kind"] == "amount" and pick["promo_total_cents"] == 2000
-    assert pick["driver_fare_cents"] == 3000 and pick["platform_credit_cents"] == 900
+    # Cruise pays the driver's share of the $10: 70 % (policy 2026-12-14).
+    assert pick["driver_fare_cents"] == 3000 and pick["platform_credit_cents"] == 700
     assert pick["promotion_grant_id"] == 2
     # $80 ride: 20% = $16 > $10 → the percent, which the driver shares.
     pick = _select_promotion([percent, amount], {}, "standard", 5.0, 8000)

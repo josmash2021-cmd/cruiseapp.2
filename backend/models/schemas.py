@@ -489,7 +489,8 @@ class AdminCreateTripIn(BaseModel):
     # Dispatch sets the price and the driver's share (owner 2026-12-12).
     # custom_fare replaces the quote's price — no promotion applies to it;
     # what the rider pays (or, "Paga Cruise", what the trip is worth).
-    # driver_share_percent replaces the 90 % on this trip only, 50-100.
+    # driver_share_percent replaces the policy % on this trip only, 50-100
+    # (a VIP 60-70, checked in dispatch_trip_booking; owner 2026-12-14).
     custom_fare: Optional[float] = Field(default=None, ge=3, le=2000)
     driver_share_percent: Optional[int] = Field(default=None, ge=50, le=100)
 

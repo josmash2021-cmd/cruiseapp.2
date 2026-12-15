@@ -39,6 +39,9 @@ from services import vehicle_tiers
 from services import pickup_eta
 from services import chain_pause
 from services.platform_earnings import driver_fare_basis, driver_offer_dict
+from services.driver_share_policy import (
+    guard_offerable, is_waiting_vip_approval, offerable_clause, WAITING_MESSAGE as _VIP_WAITING,
+)
 from routers.admin import _pricing_config
 from utils.bounded_cache import TTLCache, BoundedDict
 
@@ -801,7 +804,12 @@ async def _send_offer_to_driver(
 
     Reuse rather than skip: the caller needs an offer object back, and the
     push is re-sent so a notification lost the first time still lands.
+
+    A VIP waiting for the owner's approval of the driver's % (2026-12-14)
+    is never offered: AwaitingVipApproval (409 in a request, logged in a
+    loop) — the last line behind every caller's own check.
     """
+    guard_offerable(trip, "send_offer")
     existing = (
         await db.execute(
             select(DispatchOffer)
@@ -1949,6 +1957,11 @@ async def dispatch_request(body: DispatchRequestIn, user: User = Depends(_get_cu
         except Exception as e:
             logging.error("Firestore sync on dispatch_request failed: %s", e)
 
+    # A VIP waits for the owner's approval of the driver's % (owner
+    # 2026-12-14): nobody is offered it until then; approving dispatches it.
+    if is_waiting_vip_approval(trip):
+        return {**_trip_dict(trip), "trip_id": trip.id, "offer_id": None, "dispatched_to": None}
+
     # Find nearby online drivers using shared helper (SQL haversine sort)
     drivers_sorted = await _find_nearest_drivers(
         db,
@@ -2167,6 +2180,12 @@ async def get_driver_pending(driver_id: int = Query(...), user: User = Depends(_
 
     offers = []
     for offer, trip, rider in rows:
+        # A VIP waiting for the owner's approval of the driver's % has no
+        # offer (2026-12-14); a stray row is never shown.
+        if is_waiting_vip_approval(trip):
+            logging.warning("[get_driver_pending] offer %s for trip %s hidden — waiting for the VIP approval",
+                            offer.id, trip.id)
+            continue
         rider_name, rider_phone = _resolve_rider_display(trip, rider)
         rider_photo_url = (_abs_photo_url(rider.photo_url) or "") if rider else ""
         estimated_driver_fare = round(driver_fare_basis(trip) * vehicle_tiers.driver_share_for_trip(trip), 2)
@@ -2519,6 +2538,12 @@ async def accept_offer(offer_id: int = Query(...), driver_id: int = Query(...), 
             status_code=409,
             detail="Trip is no longer available -- it was canceled or completed",
         )
+    # No offer can exist for a VIP waiting for the owner's approval
+    # (2026-12-14); a stray one still cannot be accepted.
+    if is_waiting_vip_approval(trip):
+        logging.warning("[Dispatch] offer %s for trip %s refused — waiting for the VIP approval",
+                        offer_id, trip.id)
+        raise HTTPException(409, "Trip is no longer available")
 
     # Step 2: lock the offer itself (second in the canonical order).
     result = await db.execute(
@@ -2645,6 +2670,8 @@ async def list_available_trips(driver_id: int = Query(...), user: User = Depends
                 select(DispatchOffer.id)
                 .where(DispatchOffer.trip_id == Trip.id)
                 .exists(),
+                # A VIP waiting for the owner's approval (2026-12-14).
+                offerable_clause(),
             )
         ).order_by(Trip.created_at).limit(10)
     )
@@ -2755,6 +2782,11 @@ async def claim_available_trip(trip_id: int = Query(...), driver_id: int = Query
     )
     trip = trip_result.scalar_one_or_none()
     if not trip or trip.status != "requested" or trip.driver_id is not None:
+        raise HTTPException(409, "trip_no_longer_available")
+    # A VIP waiting for the owner's approval of the driver's % (2026-12-14).
+    if is_waiting_vip_approval(trip):
+        logging.warning("[Dispatch] driver %s tried to claim trip %s — waiting for the VIP approval",
+                        driver_id, trip.id)
         raise HTTPException(409, "trip_no_longer_available")
 
     # Same eligibility the cascade demands of a candidate before ringing.
@@ -2908,6 +2940,10 @@ async def _dispatch_first_offer_after_delay(trip_id: int) -> None:
                     "out (status=%s)",
                     trip_id, trip.status if trip else "missing",
                 )
+                return
+            if is_waiting_vip_approval(trip):
+                logging.info("[Dispatch] Trip %s: waits for the VIP approval — no first offer",
+                             trip_id)
                 return
 
             # Chosen now, not twenty seconds ago: whoever was nearest then
@@ -3515,6 +3551,10 @@ async def admin_reassign_trip(
     )).scalar_one_or_none()
     if not trip:
         raise HTTPException(404, "Trip not found")
+    # A VIP waiting for the owner's approval of the driver's % (2026-12-14):
+    # «Aprobar y enviar» on the trip page releases it; nothing else may.
+    if is_waiting_vip_approval(trip):
+        raise HTTPException(409, _VIP_WAITING + " Apruébalo primero en la página del viaje.")
     # Reservations (owner report 2026-10-30: "no me deja cambiar de
     # conductor" on a reservation) have their own path: no live offer, the
     # reservation goes back to the marketplace — aimed at the chosen driver

@@ -74,7 +74,9 @@ async def test_quoted_stop_ignores_client_extra_and_charges_server_price(
     assert trip.fare == 11.50
     assert trip.rider_promo_total_cents == 1150
     assert trip.driver_fare_cents == 2500
-    assert trip.platform_credit_cents == 1215
+    # The % was decided at booking (70 %, policy 2026-12-14) and a stop
+    # does not move it: 70 % of the $13.50 the free ride covers.
+    assert trip.platform_credit_cents == 945
 
 
 async def test_quoted_destination_ignores_client_new_fare(

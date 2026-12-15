@@ -476,6 +476,11 @@ const SHARE_CSS=`
 .tp-cmp .tp-kv{border-top:0;padding:5px 0}
 .tp-warn{margin-top:10px;background:rgba(232,197,71,.08);border:1px solid rgba(232,197,71,.25);border-radius:12px;padding:10px 12px;color:#e9d99a;font-size:12.5px;line-height:1.45}
 .tp-warn b{color:#fff}
+.tp-vip{margin:0 0 12px;background:rgba(232,197,71,.10);border:1px solid rgba(232,197,71,.55);border-radius:16px;padding:12px 14px}
+.tp-vip-h{font:600 13.5px/1.4 Inter,system-ui,sans-serif;color:#e9d99a}
+.tp-vip-h b{color:${GOLD};font-weight:800}
+.tp-vip .tp-cmp{margin-top:8px}
+.tp-vip .tp-row-end{margin-top:10px}
 .tp-wbbtn{height:40px;padding:0 14px;border-radius:12px;border:1px solid rgba(232,197,71,.4);background:rgba(232,197,71,.14);color:${GOLD};font:600 13.5px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
 .tp-wbbtn:hover{background:rgba(232,197,71,.22)}
 .tp-wb{width:min(420px,100%);background:#F7F8F9;color:#333A44;border-radius:18px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.6);max-height:92vh;display:flex;flex-direction:column;font-family:Inter,system-ui,sans-serif}
@@ -498,10 +503,14 @@ const SHARE_CSS=`
 `;
 function ensureShareCss(){if(typeof document==="undefined"||document.getElementById("tp-share-css"))return;const s=document.createElement("style");s.id="tp-share-css";s.textContent=SHARE_CSS;document.head.appendChild(s)}
 
-const SHARE_STEPS=[80,85,90,95,100];
+const SHARE_STEPS=[60,70,80,90,100];
+const VIP_STEPS=[60,63,65,68,70];
 function ShareDialog({page,dFirst,rFirst,onClose,onDone}){
  ensureShareCss();
- const m=page.money,was=m.driver_rate?Math.round(m.driver_rate*100):90;
+ const m=page.money,was=m.driver_rate?Math.round(m.driver_rate*100):70;
+ // VIP 60-70, the rest 50-100 (owner 2026-12-14); the server says which.
+ const rng=Array.isArray(m.share_range)&&m.share_range.length===2?m.share_range:[50,100];
+ const steps=(m.vip?VIP_STEPS:SHARE_STEPS).filter(v=>v>=rng[0]&&v<=rng[1]);
  const[pct,setPct]=React.useState(was),[prev,setPrev]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(null);
  React.useEffect(()=>{const k=e=>{if(e.key==="Escape"&&!busy)onClose()};window.addEventListener("keydown",k);return()=>window.removeEventListener("keydown",k)},[onClose,busy]);
  React.useEffect(()=>{if(pct===was){setPrev(null);setError(null);return}let live=true;setPrev(null);
@@ -520,8 +529,8 @@ function ShareDialog({page,dFirst,rFirst,onClose,onDone}){
   el("div",{className:"tp-dlg",role:"dialog","aria-modal":"true","aria-label":`% para ${dFirst}`},
    el("div",{className:"tp-dh"},el("div",null,el("h2",null,`% para ${dFirst}`),el("div",{className:"tp-muted",style:{marginTop:2}},`Viaje #${page.id} · ${stateWord} · tarifa ${money(m.original)}`)),el("button",{type:"button",className:"tp-x","aria-label":"Cerrar",disabled:busy,onClick:onClose},"×")),
    el("div",{className:"tp-pct"},el("b",null,`${pct} %`),el("span",null,`antes ${was} %`)),
-   el("input",{type:"range",className:"tp-range",min:50,max:100,step:1,value:pct,disabled:busy,"aria-label":"% para el conductor",onChange:e=>setPct(Number(e.target.value))}),
-   el("div",{className:"tp-pchips"},SHARE_STEPS.map(v=>el("button",{key:v,type:"button",className:"tp-pchip"+(pct===v?" on":""),disabled:busy,onClick:()=>setPct(v)},`${v} %`))),
+   el("input",{type:"range",className:"tp-range",min:rng[0],max:rng[1],step:1,value:pct,disabled:busy,"aria-label":"% para el conductor",onChange:e=>setPct(Number(e.target.value))}),
+   el("div",{className:"tp-pchips"},steps.map(v=>el("button",{key:v,type:"button",className:"tp-pchip"+(pct===v?" on":""),disabled:busy,onClick:()=>setPct(v)},`${v} %`))),
    el("div",{className:"tp-cmp"},
     pct===was?el("div",{className:"tp-muted"},"Mueve la barra o elige un %."):
     !prev?el("div",{className:"tp-muted"},error?"":"Calculando…"):
@@ -634,6 +643,37 @@ function WaybillButton({tripId,driverId}){
   open?el(WaybillDialog,{tripId,driverId,onClose:()=>setOpen(false)}):null]});
 }
 
+// guard-pin vip_share_approval (owner 2026-12-14): a VIP a rider booked
+// waits for the owner's % (60-70) before ANY driver sees it — «Aprobar y
+// enviar» = POST /admin/trips/{id}/vip-approve; the dry_run gives "El
+// conductor recibe $X" from the server. Approving sends it out exactly as a
+// new trip (a reservation: the push and the board; a ride for now: the
+// dispatch). Other categories: 70 %, 60 % over $60, set when booked.
+function VipApprove({page,onDone}){
+ ensureShareCss();
+ const m=page.money,rng=Array.isArray(m.share_range)&&m.share_range.length===2?m.share_range:[60,70];
+ const start=Math.min(rng[1],Math.max(rng[0],m.vip_suggested||65));
+ const[pct,setPct]=React.useState(start),[prev,setPrev]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(null);
+ React.useEffect(()=>{let live=true;setPrev(null);
+  const t=setTimeout(()=>{apiPost(`/admin/trips/${page.id}/vip-approve`,{percent:pct,dry_run:true},{retry:{maxAttempts:1}}).then(r=>{if(live){setPrev(r);setError(null)}}).catch(e=>{if(live)setError((e&&e.message)||"No se pudo calcular.")})},200);
+  return()=>{live=false;clearTimeout(t)}},[pct]);
+ const go=async()=>{if(busy||!prev)return;setBusy(true);setError(null);
+  try{const r=await apiPost(`/admin/trips/${page.id}/vip-approve`,{percent:pct},{retry:{maxAttempts:1}});
+   onDone(`Listo: aprobado al ${pct} %${r&&r.driver_gets!=null?` (el conductor recibe ${money(r.driver_gets)})`:""}. ${page.reservation?"Ya está en el tablero de reservas y les avisamos a los conductores VIP cercanos.":"Ya se le está ofreciendo a los conductores VIP cercanos."}`)}
+  catch(e){setError((e&&e.message)||"No se pudo aprobar. Reintenta.");setBusy(false)}};
+ return el("div",{className:"tp-vip",role:"group","aria-label":"VIP por aprobar"},
+  el("div",{className:"tp-vip-h"},el("b",null,"Este VIP espera tu aprobación"),` · el conductor no lo ve todavía`),
+  el("div",{className:"tp-pct"},el("b",null,`${pct} %`),el("span",null,`para el conductor · de ${rng[0]} a ${rng[1]} %`)),
+  el("input",{type:"range",className:"tp-range",min:rng[0],max:rng[1],step:1,value:pct,disabled:busy,"aria-label":"% para el conductor",onChange:e=>setPct(Number(e.target.value))}),
+  el("div",{className:"tp-pchips"},VIP_STEPS.filter(v=>v>=rng[0]&&v<=rng[1]).map(v=>el("button",{key:v,type:"button",className:"tp-pchip"+(pct===v?" on":""),disabled:busy,onClick:()=>setPct(v)},`${v} %`))),
+  el("div",{className:"tp-cmp"},
+   Row("El conductor recibe",prev?el("span",{style:{color:GOLD}},money(prev.driver_gets)):(error?"—":"Calculando…")),
+   Row("Paga el pasajero",`${money(m.rider_pays)} (no cambia)`)),
+  error?el("div",{className:"tp-note",style:{color:"#FF9A7A",marginTop:8}},error):null,
+  el("div",{className:"tp-row-end"},
+   el("button",{type:"button",className:"tp-btn gold",disabled:busy||!prev,onClick:go},busy?"Aprobando…":"Aprobar y enviar")));
+}
+
 function MoneyCard({page,onChanged}){
  const[ask,setAsk]=React.useState(false),[boostOpen,setBoostOpen]=React.useState(false),[shareOpen,setShareOpen]=React.useState(false),[msg,setMsg]=React.useState(null);
  const m=page.money,tier=tierName(page.vehicle_type),rider=page.rider,driver=page.driver;
@@ -658,7 +698,9 @@ function MoneyCard({page,onChanged}){
   cancelled?(m.cancellation_fee>0?`Se cobró el cargo de cancelación${card?" a la "+card:""}.`:"No se cobró el viaje."):
   done?`Cobrado${card?" a la "+card:""}.${m.tip>0?" La propina va completa al conductor.":""}`:
   `Se cobra${card?" a la "+card:""} al terminar el viaje${page.reservation?"; se retiene 1 hora antes de la recogida":""}.`;
- return el(Card,{title:"Dinero"},el("div",null,...rows),el("div",{className:"tp-note"},note),
+ return el(Card,{title:"Dinero"},
+  m.vip_pending&&!cancelled?el(VipApprove,{key:"vip",page,onDone:t=>{setMsg(t);onChanged&&onChanged()}}):null,
+  el("div",null,...rows),el("div",{className:"tp-note"},note),
   msg?el("div",{className:"tp-note",style:{color:"#7BE0A6"}},msg):null,
   m.can_cruise_pay||m.can_boost?el("div",{className:"tp-row"},
    m.can_boost?el("button",{type:"button",className:"tp-btn",onClick:()=>setBoostOpen(true)},"Subir precio"):null,

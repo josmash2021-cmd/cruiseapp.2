@@ -227,7 +227,7 @@ async def test_admin_quote_contract(client, db, test_rider, monkeypatch):
     assert standard["discount_amount_cents"] == 0
     assert standard["discount_percent"] == 0
     assert standard["is_free"] is False
-    assert body["driver_estimate_cents"] == round(1090 * 0.9)
+    assert body["driver_estimate_cents"] == round(1090 * 0.70)  # policy 2026-12-14: 70 %, 60 % over $60
     assert body["platform_credit_cents"] == 0
     assert body["cruise_cash_balance_cents"] == 500
     methods = body["payment_methods"]
@@ -536,7 +536,7 @@ async def test_courtesy_skips_promotions_and_cruise_cash_and_pays_driver(
     assert trip.original_fare_cents == 1090
     assert trip.rider_promo_total_cents == 0
     assert trip.driver_fare_cents == 1090
-    assert trip.platform_credit_cents == 981
+    assert trip.platform_credit_cents == 763  # policy 2026-12-14: 70 %, 60 % over $60
     assert trip.cruise_cash_cents == 0
     assert trip.stripe_payment_intent_id is None
 
@@ -547,22 +547,22 @@ async def test_courtesy_skips_promotions_and_cruise_cash_and_pays_driver(
     )).scalar_one()
     assert balance.balance_cents == 5000
 
-    # Completion pays the driver 90% of the original fare, exactly once.
+    # Completion pays the driver his share (70 %) of the original fare, exactly once.
     trip = await _completed_dispatch_trip(db, trip.id, driver)
     from services.completed_trip_settlement import settle_completed_trip
     result = await settle_completed_trip(db, trip)
     await db.commit()
     assert result["platform_credit"] is True
     driver = await _reload(User, driver.id)
-    assert driver.pending_balance == 9.81
+    assert driver.pending_balance == 7.63
     trip = await _reload(Trip, trip.id)
-    assert trip.driver_earnings == 9.81
+    assert trip.driver_earnings == 7.63
 
     result = await settle_completed_trip(db, trip)
     await db.commit()
     assert result["platform_credit"] is False
     driver = await _reload(User, driver.id)
-    assert driver.pending_balance == 9.81
+    assert driver.pending_balance == 7.63
 
 
 # ── Dispatch tips ───────────────────────────────────────────────────────
@@ -652,13 +652,13 @@ async def test_platform_tip_credits_driver_idempotently(
     assert trip.tip_amount == 8.0
     assert trip.dispatch_tip_status == "paid"
     driver = await _reload(User, driver.id)
-    # 90% fare credit ($9.81) + 100% of the tip ($8.00).
-    assert driver.pending_balance == round(9.81 + 8.0, 2)
+    # 70 % fare credit ($7.63, policy 2026-12-14) + 100% of the tip ($8.00).
+    assert driver.pending_balance == round(7.63 + 8.0, 2)
 
     await settle_completed_trip(db, trip)
     await db.commit()
     driver = await _reload(User, driver.id)
-    assert driver.pending_balance == round(9.81 + 8.0, 2)  # idempotent
+    assert driver.pending_balance == round(7.63 + 8.0, 2)  # idempotent
 
 
 async def test_cancellation_releases_the_tip_hold_without_charging(

@@ -2203,6 +2203,9 @@ async def _web_create_booking_impl(request: Request, db: AsyncSession):
         else:
             trip = Trip(**trip_kwargs)
             db.add(trip)
+            # The driver's % (owner 2026-12-14), as on every booking path.
+            from services.driver_share_policy import stamp_new_trip
+            await stamp_new_trip(db, trip, source="web")
             await db.commit()
             await db.refresh(trip)
     except HTTPException:
@@ -2370,6 +2373,12 @@ async def _web_dispatch_to_drivers(
             r = await db.execute(select(Trip).where(Trip.id == trip_id))
             trip = r.scalar_one_or_none()
             if not trip:
+                return
+            # A VIP waits for the owner's approval of the driver's % (owner
+            # 2026-12-14): approving it dispatches it.
+            from services.driver_share_policy import is_waiting_vip_approval
+            if is_waiting_vip_approval(trip):
+                logging.info("[WebDispatch] trip %d waits for the VIP approval — not offered yet", trip_id)
                 return
 
             # Guest info takes priority — rider_id on web bookings points to

@@ -23,6 +23,12 @@ const TIER_LABEL=Object.fromEntries(TIERS.map(t=>[t.key,t.label]));
 const REQ_RULE={standard:["standard","compact"],compact:["compact"],electric_pro:["electric_pro"],premium:["premium","vip"],vip:["vip"]};
 const LEGACY={sedan:"standard",comfort:"standard",economy:"standard",suv:"compact",suv_xl:"premium",black:"vip",luxury:"vip"};
 const TIP_MAX=100;
+// guard-pin vip_share_policy (owner 2026-12-14): the driver's % of a new
+// trip — 70 %, 60 % when the price before promotions is over $60; a VIP
+// 60-70 % (65 suggested) and created here it counts as approved. The quote
+// sends the server's numbers (share_policy); these are the fallback. The %
+// is ALWAYS sent (the server's default is no longer 90).
+const SHARE_POLICY_DEFAULT={standard_percent:70,high_fare_percent:60,high_fare_above_cents:6000,vip_min_percent:60,vip_max_percent:70,vip_suggested_percent:65};
 const DRAFT_KEY="cruise-new-trip-draft-v1",RECENT_KEY="cruise-new-trip-recent-v1",DRAFT_TTL_MS=12*3600e3;
 const EMPTY={type:"FeatureCollection",features:[]};
 
@@ -462,7 +468,8 @@ function parseQuote(raw,tier){
  return{quoteId:raw.quote_id,tier:normTier(snap.tier),prices,originalCents,promoCents,discountCents:n(snap.discount_amount_cents)??Math.max(0,originalCents-promoCents),
   isFree:snap.is_free===true||(promoCents===0&&originalCents>0),distanceMiles:n(raw.distance_miles),durationMinutes:n(raw.duration_minutes),pricingVersion:n(raw.pricing_version),
   methods,defaultMethod:methods.find(m=>m.is_default===true)||methods[0]||null,cruiseCashCents:n(raw.cruise_cash_balance_cents)||0,
-  driverFareCents:n(raw.driver_fare_cents),platformCreditCents:n(raw.platform_credit_cents)};
+  driverFareCents:n(raw.driver_fare_cents),platformCreditCents:n(raw.platform_credit_cents),
+  sharePolicy:raw.share_policy&&typeof raw.share_policy==="object"?Object.assign({},SHARE_POLICY_DEFAULT,raw.share_policy):SHARE_POLICY_DEFAULT};
 }
 function riderPayment(q){
  if(!q)return{canCharge:false,method:null,cashCents:0,chargeCents:0};
@@ -488,7 +495,7 @@ function buildTripBody(i){
  if(i.notes.trim()!=="")body.notes=i.notes.trim();
  if(i.airportEnd){body.airport_end=i.airportEnd;if(i.airline)body.airline=i.airline}
  if(typeof i.customFare==="number")body.custom_fare=i.customFare;
- if(typeof i.driverPct==="number"&&i.driverPct!==90)body.driver_share_percent=i.driverPct;
+ if(typeof i.driverPct==="number")body.driver_share_percent=i.driverPct;
  return body;
 }
 
@@ -528,7 +535,8 @@ function NewTripScreen(){
  const[target,setTarget]=React.useState(()=>init("target",null));
  const[fundingMode,setFundingMode]=React.useState(()=>init("fundingMode","rider"));
  const[customFare,setCustomFare]=React.useState(()=>init("customFare","")),[tipAmount,setTipAmount]=React.useState(()=>init("tipAmount","")),[tipFunding,setTipFunding]=React.useState(()=>init("tipFunding","rider"));
- const[driverPct,setDriverPct]=React.useState(()=>init("driverPct",90));
+ // null = the policy's % for this tier and price (an old draft's "driverPct" 90 is ignored).
+ const[driverPct,setDriverPct]=React.useState(()=>{const v=init("sharePct",null);return typeof v==="number"?v:null});
  const[notes,setNotes]=React.useState(()=>init("notes",""));
  const[placePick,setPlacePick]=React.useState(()=>init("placePick",null));
  const[pmChoice,setPmChoice]=React.useState(null);
@@ -589,21 +597,26 @@ function NewTripScreen(){
  React.useEffect(()=>{if(!quote)return;const ids=(quote.methods||[]).filter(m=>typeof m.id==="number").map(m=>m.id);if(pmChoice===null||!ids.includes(pmChoice)){const d=quote.defaultMethod;setPmChoice(d&&typeof d.id==="number"?d.id:(ids[0]??null))}},[quote]);
 
  // The draft (only what the form holds; cleared when the trip is created).
- const draftData={v:1,rider:rider?{id:rider.id,first_name:rider.first_name||"",last_name:rider.last_name||"",phone:rider.phone||"",photo_url:rider.photo_url||null}:null,pickup,dropoff,stop,hasStop,isScheduled,scheduledAt,tier,target,fundingMode,customFare,tipAmount,tipFunding,driverPct,notes,placePick};
+ const draftData={v:1,rider:rider?{id:rider.id,first_name:rider.first_name||"",last_name:rider.last_name||"",phone:rider.phone||"",photo_url:rider.photo_url||null}:null,pickup,dropoff,stop,hasStop,isScheduled,scheduledAt,tier,target,fundingMode,customFare,tipAmount,tipFunding,sharePct:driverPct,notes,placePick};
  const draftSig=JSON.stringify(draftData);
  const meaningful=!!(rider||(pickup&&pickup.address)||(dropoff&&dropoff.address)||notes.trim());
  React.useEffect(()=>{if(!meaningful)return;const t=setTimeout(()=>{writeJson(DRAFT_KEY,Object.assign({},draftData,{at:Date.now()}));setSavedAt(new Date())},700);return()=>clearTimeout(t)},[draftSig]);
- const startOver=()=>{writeJson(DRAFT_KEY,null);setRider(null);setPickup(null);setDropoff(null);setStop(null);setHasStop(false);setIsScheduled(false);setScheduledAt("");setTier("standard");setTarget(null);setFundingMode("rider");setCustomFare("");setTipAmount("");setTipFunding("rider");setDriverPct(90);setNotes("");setPlacePick(null);setSavedAt(null);setShowErrors(false);setCreateError(null)};
+ const startOver=()=>{writeJson(DRAFT_KEY,null);setRider(null);setPickup(null);setDropoff(null);setStop(null);setHasStop(false);setIsScheduled(false);setScheduledAt("");setTier("standard");setTarget(null);setFundingMode("rider");setCustomFare("");setTipAmount("");setTipFunding("rider");setDriverPct(null);setNotes("");setPlacePick(null);setSavedAt(null);setShowErrors(false);setCreateError(null)};
 
  // ── Money ──
- const tipValue=numOf(tipAmount)??0,customValue=numOf(customFare),pct=Number(driverPct);
+ const tipValue=numOf(tipAmount)??0,customValue=numOf(customFare);
  const customOk=customValue===null||(Number.isFinite(customValue)&&customValue>=3&&customValue<=2000);
- const pctOk=Number.isInteger(pct)&&pct>=50&&pct<=100;
  const tipOk=Number.isFinite(tipValue)&&tipValue>=0&&tipValue<=TIP_MAX&&!(tipValue>0&&tipValue<0.5);
  const quoteFresh=!!quote&&quoteSig===currentSig&&currentSig!==""&&!quoting;
  const customCents=customValue!==null&&customOk?Math.round(customValue*100):null;
  const eff=quote&&customCents!==null?Object.assign({},quote,{originalCents:customCents,promoCents:customCents,discountCents:0,isFree:false,platformCreditCents:0,driverFareCents:customCents}):quote;
  const basisCents=!eff?null:fundingMode==="platform"?eff.originalCents:(eff.driverFareCents??eff.originalCents);
+ const pol=quote&&quote.sharePolicy||SHARE_POLICY_DEFAULT,isVip=tier==="vip";
+ const pctMin=isVip?pol.vip_min_percent:50,pctMax=isVip?pol.vip_max_percent:100;
+ const policyPct=isVip?pol.vip_suggested_percent:basisCents!==null&&basisCents>pol.high_fare_above_cents?pol.high_fare_percent:pol.standard_percent;
+ // A % picked for another tier is kept inside this tier's range (VIP 60-70).
+ const pct=driverPct===null?policyPct:Math.min(pctMax,Math.max(pctMin,Number(driverPct)));
+ const pctOk=Number.isInteger(pct)&&pct>=pctMin&&pct<=pctMax;
  const driverSeesCents=basisCents!==null&&pctOk?Math.round(basisCents*pct/100):null;
  const payment=eff?riderPayment(eff):null;
  const tipCents=tipOk?Math.round(tipValue*100):0;
@@ -623,7 +636,7 @@ function NewTripScreen(){
   target:!targetCan?`El carro de ${target.name} no hace ${TIER_LABEL[tier]}.`:target&&!isScheduled&&target.online===false?`${target.name} no está en línea: para un viaje de ahora elige uno en línea.`:undefined,
   tip:tipOk?undefined:`La propina va de $0.50 a $${TIP_MAX}.`,
   customFare:customOk?undefined:"El precio va de $3 a $2,000.",
-  driverPct:pctOk?undefined:"El % va de 50 a 100.",
+  driverPct:pctOk?undefined:`El % va de ${pctMin} a ${pctMax}.`,
  };
  const valid=Object.values(errors).every(v=>v===undefined);
  const canSubmit=valid&&quoteFresh&&paymentOk&&!saving;
@@ -733,8 +746,10 @@ function NewTripScreen(){
       el("button",{type:"button",className:"nt-chip btn"+(tipFunding==="rider"?" g":""),onClick:()=>setTipFunding("rider")},"El pasajero"),
       el("button",{type:"button",className:"nt-chip btn"+(tipFunding==="platform"?" g":""),onClick:()=>setTipFunding("platform")},"Cruise")):null,
      el("div",{className:"nt-pct"},el("span",null,"% para el conductor"),el("b",null,pctOk?`${pct} %`:"—")),
-     el("input",{type:"range",className:"nt-range",min:50,max:100,step:1,value:pctOk?pct:90,"aria-label":"% para el conductor",onChange:e=>setDriverPct(Number(e.target.value))}),
-     el("div",{className:"nt-scale"},el("span",null,"50 %"),el("span",null,"90 % normal"),el("span",null,"100 %")),
+     el("input",{type:"range",className:"nt-range",min:pctMin,max:pctMax,step:1,value:pctOk?pct:policyPct,"aria-label":"% para el conductor",onChange:e=>setDriverPct(Number(e.target.value))}),
+     el("div",{className:"nt-scale"},el("span",null,`${pctMin} %`),el("span",null,isVip?`${pol.vip_suggested_percent} % sugerido`:`${policyPct} % normal`),el("span",null,`${pctMax} %`)),
+     el("div",{className:"nt-hint"},isVip?"VIP: de 60 a 70 %. Creado aquí ya cuenta como aprobado.":`70 % normal; 60 % si el viaje pasa de $${(pol.high_fare_above_cents/100).toFixed(0)}.`,
+      driverPct!==null&&pct!==policyPct?frag([" ",el("button",{type:"button",className:"nt-link",onClick:()=>setDriverPct(null)},`Volver al ${policyPct} %`)]):null),
      driverSeesCents!==null?el("div",{className:"nt-box"},"El conductor ve ",el("b",{style:{color:GOLD}},money(driverSeesCents))," (",String(pct)," % de ",money(basisCents),")",tipCents>0?frag([" + ",money(tipCents)," de propina"]):null,"."):null,
      fundingMode==="rider"&&quote&&rider?el(React.Suspense,{fallback:null},el(RiderCardPickerLazy,{methods:quote.methods,value:pmChoice,onChange:setPmChoice,riderId:rider.id,person:rider,scheduled:isScheduled,chargeCents:payment?payment.chargeCents:null,onAdded:()=>{setQuote(null);setQuoteSig("");setQuoteRetry(v=>v+1);setInfoTick(x=>x+1)}})):null,
      fundingMode==="rider"&&payment&&payment.cashCents>0?el("div",{className:"nt-hint"},`Usa ${money(payment.cashCents)} de su Cruise Cash.`):null,

@@ -84,7 +84,7 @@ async def test_without_overrides_nothing_changes(client, db, test_rider, monkeyp
     resp = await _create_trip(client, rider)
     trip = await _reload(Trip, resp.json()["id"])
     assert trip.fare == 10.90 and trip.driver_fare_cents == 1090
-    assert trip.driver_share_rate in (None, 0.90)
+    assert trip.driver_share_rate == 0.70  # policy 2026-12-14: 70 %, 60 % over $60
 
 
 # ── Raising a trip nobody takes ─────────────────────────────────────────
@@ -107,13 +107,13 @@ async def test_raise_shows_in_every_offer_and_costs_the_rider_nothing(
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["boost"] == 5.0
-    # 90 % of $10.90 = $9.81, plus the $5 Cruise puts in.
-    assert body["driver_gets"] == 14.81
+    # 70 % of $10.90 = $7.63 (policy 2026-12-14), plus the $5 Cruise puts in.
+    assert body["driver_gets"] == 12.63
     trip = await _reload(Trip, trip_id)
     assert trip.fare == 10.90, "the rider pays the same"
     assert trip.platform_credit_cents == 500
     from services.platform_earnings import driver_offer_dict
-    assert driver_offer_dict(trip)["driver_earnings"] == 14.81
+    assert driver_offer_dict(trip)["driver_earnings"] == 12.63
     page = (await client.get(f"/admin/trips/{trip_id}/page", headers=_dispatch_headers())).json()
     assert page["money"]["boost"] == 5.0 and page["money"]["can_boost"] is True
 
@@ -205,7 +205,7 @@ async def test_quote_gives_the_drivers_basis(client, db, test_rider, monkeypatch
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["driver_fare_cents"] > 0
-    assert body["driver_estimate_cents"] == round(body["driver_fare_cents"] * 0.90)
+    assert body["driver_estimate_cents"] == round(body["driver_fare_cents"] * 0.70)  # policy 2026-12-14: 70 %, 60 % over $60
 
 
 def _asset(name):

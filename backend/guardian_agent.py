@@ -1391,12 +1391,16 @@ class UnmatchedTripRetryAgent:
             # trip — quadratic loop burn that starved the single uvicorn
             # worker (py-spy caught the loop parsing rows here for seconds).
             # 25 per pass drains a backlog in a few ticks without the spike.
+            # A VIP waiting for the owner's approval of the driver's % is
+            # never offered (2026-12-14): approving it runs this pass again.
+            from services.driver_share_policy import offerable_clause
             trips_result = await db.execute(
                 select(Trip).where(
                     and_(
                         Trip.status == "requested",
                         Trip.driver_id.is_(None),
                         Trip.created_at >= min_age,
+                        offerable_clause(),
                     )
                 ).order_by(Trip.created_at).limit(25)
             )

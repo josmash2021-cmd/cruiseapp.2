@@ -59,8 +59,10 @@ async def apply_cruise_cash_to_trip(db, trip, rider_id: int) -> dict:
             note=f"Applied to ride {trip.id}",
         ))
         trip.cruise_cash_cents = int(trip.cruise_cash_cents or 0) + spend
+        # The trip's own % — or, for a VIP waiting for the owner's approval
+        # (2026-12-14), the provisional one its approval rescales from.
         trip.platform_credit_cents = int(trip.platform_credit_cents or 0) + int(
-            round(spend * vehicle_tiers.driver_share_for_trip(trip))
+            round(spend * vehicle_tiers.credit_share_for_trip(trip))
         )
         trip.funding_source = "cruise_cash"
     elif trip.cruise_cash_cents is None:
@@ -91,6 +93,11 @@ async def finalize_booking(db, trip, selection, user, hold_intent, *, payment_ex
     pi_id = trip.stripe_payment_intent_id
     try:
         db.add(trip)
+        # The driver's % (owner 2026-12-14): 70 %, 60 % over $60, a VIP
+        # waits for the owner's approval. Before the first flush; a % the
+        # panel chose is kept.
+        from services.driver_share_policy import stamp_new_trip
+        await stamp_new_trip(db, trip, source="booking")
         await db.flush()
         if selection:
             redemption = await reserve_promotion(db, selection, trip.id)

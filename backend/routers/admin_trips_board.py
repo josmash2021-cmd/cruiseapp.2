@@ -31,6 +31,7 @@ from models.database import Trip, User, get_db
 from routers.admin_home import (_aware, _day_time, _etas, _iso, _ok, _place, _short_name,
                                 _tier, _user_short)
 from services import airports, local_zone
+from services.driver_share_policy import is_waiting_vip_approval
 from services.market_area import market_of
 from utils.helpers import _resolve_rider_display, is_real_reservation
 from utils.security import _require_dispatch_auth
@@ -174,6 +175,9 @@ async def trips_board(tab: str = Query("vivo"), db: AsyncSession = Depends(get_d
             "airline": _airline(t), "tier": _tier(t.vehicle_type),
             "price": round(float(t.fare or 0), 2), "reservation": bool(reservation),
             "kind": None, "since": None, "eta_min": None, "note": None,
+            # A VIP waiting for the owner's approval of the driver's %
+            # (2026-12-14): the row's «Por aprobar» chip.
+            "vip_pending": is_waiting_vip_approval(t),
         }
         if t.status == "requested" and not (reservation and sched > now + _FUTURE_RESERVATION):
             row["kind"], row["since"] = "search", _iso(_aware(t.created_at))

@@ -409,6 +409,14 @@ async def admin_update_trip(trip_id: int, body: AdminUpdateTripIn, db: AsyncSess
         raise HTTPException(404, "Trip not found")
     update_data = body.model_dump(exclude_unset=True)
     had_driver = bool(trip.driver_id or trip.driver_assigned_at)
+    # A VIP waiting for the owner's approval of the driver's % (2026-12-14)
+    # gets no driver by hand either: «Aprobar y enviar» first.
+    from services.driver_share_policy import guard_offerable
+    _new_status = (update_data.get("status") or "").lower()
+    if update_data.get("driver_id") or _new_status in (
+            "accepted", "driver_en_route", "arrived", "in_trip", "completed",
+            "scheduled_accepted", "scheduled_active"):
+        guard_offerable(trip, "admin_patch")
     for key, value in update_data.items():
         setattr(trip, key, value)
 
@@ -782,6 +790,9 @@ async def admin_accept_trip(trip_id: int, request: Request, db: AsyncSession = D
     trip = result.scalar_one_or_none()
     if not trip:
         raise HTTPException(404, "Trip not found")
+    # A VIP waiting for the owner's approval of the driver's % (2026-12-14).
+    from services.driver_share_policy import guard_offerable
+    guard_offerable(trip, "admin_accept")
     # Verify driver exists and is a driver
     driver_r = await db.execute(select(User).where(User.id == driver_id))
     driver = driver_r.scalar_one_or_none()
@@ -1165,15 +1176,41 @@ async def admin_dispatch_trip(request: Request, db: AsyncSession = Depends(get_d
 async def admin_list_verifications(
     status: Optional[str] = None,
     limit: int = 100, offset: int = Query(0, ge=0, le=10000),
+    user_id: Optional[int] = Query(None, ge=1),
+    include_ocr: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
-    """List verification requests. Optionally filter by status (pending/approved/rejected)."""
+    """List verification requests. Optionally filter by status (pending/approved/rejected).
+
+    `user_id` narrows the list to one person. With `include_ocr=true` AND a
+    `user_id` (Verificación, 2026-12-14) that one row also carries the text
+    the app read from the rider's ID and whether the account name is in it —
+    never for the whole queue (the live queue polls this list every few
+    seconds) and never logged.
+    """
     query = select(User).where(User.verification_status != "none")
+    if user_id is not None:
+        query = query.where(User.id == user_id)
     if status:
         query = query.where(User.verification_status == status)
     query = query.order_by(User.id.desc()).offset(offset).limit(limit)
     result = await db.execute(query)
     users = result.scalars().all()
+    if include_ocr and user_id is not None:
+        from utils.helpers import _name_matches
+
+        def _ocr_fields(u) -> dict:
+            text = (getattr(u, "verification_ocr_text", None) or "").strip()
+            if not text:
+                return {"verification_ocr_text": None, "ocr_name_matches": None}
+            account = f"{u.first_name or ''} {u.last_name or ''}".strip()
+            return {
+                "verification_ocr_text": text,
+                "ocr_name_matches": _name_matches(account, text) if account else None,
+            }
+    else:
+        def _ocr_fields(u) -> dict:
+            return {}
     return [{
         "user_id": u.id,
         "first_name": u.first_name,
@@ -1205,6 +1242,7 @@ async def admin_list_verifications(
         # the account creation date these rows carried submittedAt=null and
         # sank to the bottom of the list regardless of how recent they were.
         "created_at": u.created_at.isoformat() if u.created_at else None,
+        **_ocr_fields(u),
     } for u in users]
 
 
@@ -2257,6 +2295,9 @@ async def admin_assign_driver(
         trip = trip_result.scalar_one_or_none()
         if not trip:
             raise HTTPException(404, "Trip not found")
+        # A VIP waiting for the owner's approval of the driver's % (2026-12-14).
+        from services.driver_share_policy import guard_offerable
+        guard_offerable(trip, "admin_assign")
         
         # Get driver
         driver_result = await db.execute(

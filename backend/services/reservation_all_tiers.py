@@ -67,6 +67,11 @@ async def drivers_who_can_take(db, driver_ids, trip) -> set[int]:
     ids = [int(d) for d in driver_ids if d]
     if not ids:
         return set()
+    # A VIP waiting for the owner's approval of the driver's % (2026-12-14):
+    # no car may take it yet.
+    from services.driver_share_policy import is_waiting_vip_approval
+    if is_waiting_vip_approval(trip):
+        return set()
     if await is_open(db, trip.id):
         rows = (await db.execute(
             select(Vehicle.user_id).where(

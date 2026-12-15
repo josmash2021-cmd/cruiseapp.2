@@ -883,6 +883,12 @@ async def accept_trip(trip_id: int, body: AcceptTripIn, user: User = Depends(_ge
         raise HTTPException(409, "Trip is no longer available")
     if trip.driver_id is not None:
         raise HTTPException(409, "Trip already has a driver")
+    # A VIP waiting for the owner's approval of the driver's % (2026-12-14).
+    from services.driver_share_policy import is_waiting_vip_approval
+    if is_waiting_vip_approval(trip):
+        logging.warning("[Accept] driver %s tried trip %s — waiting for the VIP approval",
+                        body.driver_id, trip.id)
+        raise HTTPException(409, "Trip is no longer available")
     trip.driver_id = body.driver_id
     trip.status = "driver_en_route"
     await db.commit()

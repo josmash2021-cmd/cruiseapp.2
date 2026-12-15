@@ -61,7 +61,9 @@ def can_cruise_pay(trip) -> bool:
 def driver_rate(trip) -> float:
     from services import vehicle_tiers
     try:
-        return vehicle_tiers.driver_share_for_trip(trip)
+        # A VIP waiting for the owner's approval (2026-12-14): the
+        # provisional %; approving rescales the credit to the approved one.
+        return vehicle_tiers.credit_share_for_trip(trip)
     except ValueError:
         return vehicle_tiers.DRIVER_SHARE_RATE
 

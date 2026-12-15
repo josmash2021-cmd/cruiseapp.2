@@ -3165,6 +3165,15 @@ async def _scheduled_ride_dispatcher():
                     if not should_dispatch:
                         continue
 
+                    # A VIP waiting for the owner's approval of the driver's %
+                    # (2026-12-14) is offered to nobody — no hold, no offer —
+                    # until it is approved. The expiry above still applies.
+                    from services.driver_share_policy import is_waiting_vip_approval
+                    if is_waiting_vip_approval(trip):
+                        logging.info("[Scheduler] trip=%d waits for the VIP approval — not dispatched",
+                                     trip.id)
+                        continue
+
                     # A reservation offer already on a driver's screen (owner
                     # 2026-12-10, below): wait for his answer. Past its
                     # countdown it lapsed — the next nearest gets it.
@@ -3570,7 +3579,10 @@ async def _scheduled_rides_available_notify_loop():
                         )
                     )
                 )
-                unclaimed = sched_result.scalars().all()
+                # A VIP waiting for the owner's approval is on nobody's board.
+                from services.driver_share_policy import is_waiting_vip_approval
+                unclaimed = [t for t in sched_result.scalars().all()
+                             if not is_waiting_vip_approval(t)]
                 if not unclaimed:
                     continue
 

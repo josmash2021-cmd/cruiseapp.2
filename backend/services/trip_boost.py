@@ -45,8 +45,12 @@ async def boost_cents(db, trip_id: int) -> int:
 
 
 def can_boost(trip) -> bool:
+    # A VIP waiting for the owner's approval of the driver's % (2026-12-14)
+    # is approved first: a raise is dollars over a % that does not exist yet.
+    from services import vehicle_tiers
     return (trip.driver_id is None
-            and (trip.status or "").lower() in BOOSTABLE_STATUSES)
+            and (trip.status or "").lower() in BOOSTABLE_STATUSES
+            and not vehicle_tiers.share_pending(trip))
 
 
 def basis_cents(trip) -> int:

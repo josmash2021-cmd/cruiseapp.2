@@ -90,7 +90,7 @@ async def test_owner_free_promotion_full_lifecycle(client, db, test_rider, test_
     )
     assert response.status_code == 200, response.text
     pending = next(item for item in response.json() if item["offer_id"] == offer.id)
-    assert pending["fare"] == 12.15
+    assert pending["fare"] == 9.45  # 70 % of $13.50 (policy 2026-12-14)
     assert "platform_credit_cents" not in pending
 
     response = await client.post(
@@ -107,9 +107,9 @@ async def test_owner_free_promotion_full_lifecycle(client, db, test_rider, test_
 
     await db.refresh(trip)
     await db.refresh(driver)
-    assert trip.driver_earnings == 12.15
-    assert trip.platform_credit_applied_cents == 1215
-    assert driver.pending_balance == 12.15
+    assert trip.driver_earnings == 9.45
+    assert trip.platform_credit_applied_cents == 945
+    assert driver.pending_balance == 9.45
     redemption = (await db.execute(select(RiderPromotionRedemption))).scalars().one()
     assert redemption.status == "completed"
 
@@ -119,11 +119,11 @@ async def test_owner_free_promotion_full_lifecycle(client, db, test_rider, test_
     assert detail["fare"] == 0
     assert detail["original_fare_cents"] == 1350
     assert detail["driver_fare_cents"] == 1350
-    assert detail["platform_credit_cents"] == 1215
-    assert detail["platform_credit_applied_cents"] == 1215
-    assert detail["driver_earnings"] == 12.15
+    assert detail["platform_credit_cents"] == 945
+    assert detail["platform_credit_applied_cents"] == 945
+    assert detail["driver_earnings"] == 9.45
 
     response = await client.get("/admin/reports/revenue?period=today", headers=_headers(dispatch=True))
     assert response.status_code == 200, response.text
     assert response.json()["total_revenue"] == 0
-    assert response.json()["promotional_cost"] == 12.15
+    assert response.json()["promotional_cost"] == 9.45

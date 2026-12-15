@@ -66,6 +66,10 @@ const CSS=`
 .rv-tags{display:flex;gap:6px;flex-wrap:wrap}
 .rv-tag{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:6px;background:#262630;font-size:11px;font-weight:700;color:#fff;max-width:100%;box-sizing:border-box}
 .rv-tag.air{background:#2A2618;color:#E8C547}
+.rv-tag.vip{background:rgba(232,197,71,.18);color:#E8C547;box-shadow:inset 0 0 0 1px rgba(232,197,71,.55)}
+.rv-vip{background:rgba(232,197,71,.10);border:1px solid rgba(232,197,71,.55);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.rv-vip b{color:#E8C547;font-size:14px}
+.rv-vip small{color:#e9d99a;font-size:12.5px;line-height:1.45}
 .rv-who{display:flex;align-items:center;gap:9px;min-width:0}
 .rv-who>div{min-width:0}
 .rv-who b{display:block;font-size:13.5px;font-weight:600}
@@ -166,7 +170,7 @@ function inText(r){
  if(r.day_delta===1)return["mañana",""];
  return[`en ${Math.max(2,r.day_delta||2)} días`,""];
 }
-const sig=r=>[r.kind,r.status,r.driver?r.driver.id+":"+r.driver.online:"",r.target?r.target.id:"",r.pill&&r.pill.text].join("|");
+const sig=r=>[r.kind,r.status,r.driver?r.driver.id+":"+r.driver.online:"",r.target?r.target.id:"",r.pill&&r.pill.text,r.vip_pending?1:0].join("|");
 const errText=e=>{const m=e instanceof Error?e.message:String(e||"");return m||"No se pudo completar"};
 
 function Tiles({t,setTab}){
@@ -187,7 +191,7 @@ function Row({r,sel,flash,onPick}){
   el("div",{className:"rv-route"},
    el("div",{className:"rv-stop"},el("span",{className:"rv-ring g"}),el("b",{className:"rv-cut"},r.from||"—"),r.from_city?el("small",{className:"rv-cut"},r.from_city):null),
    el("div",{className:"rv-stop"},el("span",{className:"rv-ring"}),el("b",{className:"rv-cut"},r.to||"—"),r.to_city?el("small",{className:"rv-cut"},r.to_city):null),
-   el("div",{className:"rv-tags"},r.tier?el("span",{className:"rv-tag"},r.tier):null,el("span",{className:"rv-tag"},money(r.price)),r.airport&&r.airport.airline?el("span",{className:"rv-tag air rv-cut"},"✈ ",r.airport.airline):null,el("span",{className:"rv-tag",style:{background:"transparent",color:"#A1A1AA",padding:0}},`#${r.id}`))),
+   el("div",{className:"rv-tags"},r.vip_pending?el("span",{className:"rv-tag vip"},"Por aprobar"):null,r.tier?el("span",{className:"rv-tag"},r.tier):null,el("span",{className:"rv-tag"},money(r.price)),r.airport&&r.airport.airline?el("span",{className:"rv-tag air rv-cut"},"✈ ",r.airport.airline):null,el("span",{className:"rv-tag",style:{background:"transparent",color:"#A1A1AA",padding:0}},`#${r.id}`))),
   el("div",{className:"rv-who c-rider"},el("span",{className:"rv-av",style:{background:avBg(r.rider.id||r.id)}},initials(r.rider.name)),el("div",null,el("b",{className:"rv-cut"},r.rider.name),el("small",null,r.rider.rating?`★ ${Number(r.rider.rating).toFixed(1)}`:(r.rider.id?"Sin calificación":"Reserva web")))),
   el("div",{className:"rv-state"},
    d?el("div",{className:"rv-who"},el("span",{className:"rv-av",style:{background:avBg(d.id)}},initials(d.name)),el("div",null,el("b",{className:"rv-cut"},d.name),el("small",{className:d.online?"on":""},d.online?"● Conectado":"○ Desconectado"))):null,
@@ -221,6 +225,9 @@ function Detail({r,onClose,onAction,sheet}){
    el("div",null,el("b",{className:"rv-cut"},d.name),el("small",{style:d.online?{color:"#5FE3A1"}:undefined},d.online?"Conductor · conectado":"Conductor · desconectado")),
    d.phone?el("button",{type:"button",className:"rv-btn sm",onClick:()=>onAction("call",{name:d.name,phone:d.phone})},"Llamar"):null,
    el("button",{type:"button",className:"rv-btn sm",onClick:()=>onAction("write",{id:d.id,name:d.name})},"Escribir")):null,
+  /*! guard-pin vip_share_approval: un VIP que reservó un pasajero espera que el dueño apruebe el % del conductor (60-70) antes de que lo vea cualquier conductor (dueño 2026-12-14); se aprueba en la página del viaje (Dinero → «Aprobar y enviar») */
+  r.vip_pending?el("div",{className:"rv-vip"},el("b",null,"VIP por aprobar"),el("small",null,"Ningún conductor la ve todavía: aprueba el % del conductor (60 a 70 %) y sale al tablero con el aviso de siempre."),
+   el("button",{type:"button",className:"rv-btn gold big",onClick:()=>onAction("open",r)},"Aprobar en la página del viaje")):null,
   r.can_offer?el("button",{type:"button",className:"rv-btn gold big",onClick:()=>onAction("offer",r)},d?"Ofrecer a otro conductor":"Ofrecer a un conductor"):null,
   r.can_offer?el("button",{type:"button",className:"rv-btn big",onClick:()=>onAction("notify",r)},d?"Avisar a los demás conductores":"Avisar a los conductores cercanos"):null,
   /*! guard-pin reservation_all_tiers: "Abrir a todas las categorías" = POST /admin/trips/{id}/all-tiers (dueño 2026-11-30, reserva #840, dibujo ThNVVtaq567C1NF3ZCPQX9); cualquier carro del estado a 50 km la ve y la toma, nunca toda la app; el precio no cambia */

@@ -23,6 +23,11 @@ afterwards, on any trip:
   his next payouts settle it, the rule of
   `admin.delete_trip_and_take_back` (rule #102).
 
+A VIP stays inside 60-70 % (owner 2026-12-14, vehicle_tiers.percent_range);
+a VIP still waiting for the owner's approval is approved with «Aprobar y
+enviar» (services/driver_share_policy.py), which reuses this plan with
+`approving=True`.
+
 Refused (409): cancelled trips, a completed trip with a refund (the refund
 clawback ledger is built on the old split) or excluded from the driver's
 pay, a completed trip with no driver, and a payout of his in flight
@@ -80,6 +85,9 @@ def _rescale(cents: int, old_rate: float, new_rate: float) -> int:
 def current_rate(trip) -> float:
     try:
         return vehicle_tiers.commission_for_trip(trip)[1]
+    except vehicle_tiers.SharePendingApproval:
+        raise ShareChangeError(
+            409, "Este VIP espera tu aprobación: usa «Aprobar y enviar».") from None
     except ValueError:
         raise ShareChangeError(
             409, "El % guardado en este viaje no es válido; hay que revisarlo a mano.") from None
@@ -135,6 +143,10 @@ async def lock_reason(db, trip) -> Optional[str]:
     status = (trip.status or "").lower()
     if status in _CANCELLED:
         return "El viaje está cancelado: no hay ganancia que repartir."
+    # A VIP waiting for the owner (2026-12-14) gets its % from «Aprobar y
+    # enviar», which also releases it to the drivers.
+    if vehicle_tiers.share_pending(trip):
+        return "Este VIP espera tu aprobación: usa «Aprobar y enviar»."
     if status != "completed":
         return None
     if not trip.driver_id:
@@ -149,14 +161,27 @@ async def lock_reason(db, trip) -> Optional[str]:
     return None
 
 
-async def plan_share_change(db, trip, percent: int) -> SharePlan:
-    """What changing this trip to `percent` writes. No writes here."""
+async def plan_share_change(db, trip, percent: int, *, approving: bool = False) -> SharePlan:
+    """What changing this trip to `percent` writes. No writes here.
+
+    `approving`: the owner's approval of a VIP that waits for it
+    (services/driver_share_policy.py). Its credit was sized at
+    VIP_PROVISIONAL_SHARE, so that is the rate it is rescaled from."""
     if not MIN_PERCENT <= int(percent) <= MAX_PERCENT:
         raise ShareChangeError(400, f"El % debe estar entre {MIN_PERCENT} y {MAX_PERCENT}.")
-    reason = await lock_reason(db, trip)
-    if reason is not None:
-        raise ShareChangeError(409, reason)
-    old = current_rate(trip)
+    # VIP 60-70 (owner 2026-12-14), the rest 50-100.
+    lo, hi = vehicle_tiers.percent_range(trip.vehicle_type)
+    if not lo <= int(percent) <= hi:
+        raise ShareChangeError(400, f"Para un VIP el % va de {lo} a {hi}.")
+    if approving:
+        if not vehicle_tiers.share_pending(trip):
+            raise ShareChangeError(409, "Este viaje no espera aprobación.")
+        old = vehicle_tiers.VIP_PROVISIONAL_SHARE
+    else:
+        reason = await lock_reason(db, trip)
+        if reason is not None:
+            raise ShareChangeError(409, reason)
+        old = current_rate(trip)
     new = int(percent) / 100.0
     boost = await trip_boost.boost_cents(db, trip.id)
 

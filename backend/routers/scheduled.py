@@ -212,6 +212,9 @@ async def get_available_scheduled_trips(
     now = datetime.now(timezone.utc)
     cutoff = now + timedelta(minutes=MIN_ADVANCE_MINUTES)
 
+    # A VIP waiting for the owner's approval of the driver's % is on no
+    # driver's board until it is approved (owner 2026-12-14).
+    from services.driver_share_policy import offerable_clause
     result = await db.execute(
         select(Trip).where(
             and_(
@@ -219,6 +222,7 @@ async def get_available_scheduled_trips(
                 Trip.scheduled_at.isnot(None),
                 Trip.driver_id.is_(None),
                 Trip.scheduled_at > cutoff,  # at least 30 min out
+                offerable_clause(),
             )
         ).order_by(Trip.scheduled_at.asc())
     )
@@ -372,6 +376,13 @@ async def claim_scheduled_trip(
         raise HTTPException(404, "Trip not found")
     if trip.status != "scheduled" or trip.driver_id is not None:
         raise HTTPException(409, "This ride has already been claimed")
+    # A VIP waiting for the owner's approval of the driver's % (2026-12-14):
+    # not on any board, and not claimable by a stale id either.
+    from services.driver_share_policy import is_waiting_vip_approval
+    if is_waiting_vip_approval(trip):
+        logging.warning("[Scheduled] driver %d tried to claim trip %d — waiting for the VIP approval",
+                        user.id, trip.id)
+        raise HTTPException(409, "This ride is not available")
     # Lost at the deadline, or taken away by dispatch → not for him any more.
     from services.reservation_claims import NOT_FOR_DRIVER
     if (await db.execute(select(DispatchOffer.id).where(

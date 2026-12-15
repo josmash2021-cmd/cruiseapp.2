@@ -67,6 +67,7 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import datetime, timezone
 
 # ── The five tiers ────────────────────────────────────────────────────
 # These strings are written to vehicles.vehicle_type and read by the
@@ -117,13 +118,106 @@ LEGACY_COMMISSION = {
 
 DEFAULT_COMMISSION = COMMISSION[TIER_STANDARD]
 
+# ── The driver's share of a NEW trip (owner 2026-12-14) ───────────────
+# "Quiero que el porcentaje de los viajes para los VIP sea 60% a 70%, pero
+# yo debo de aprobarlo en el panel antes que salga mientras entreno el
+# sistema; y para las demás categorías será 70%; si sobrepasa los $60 el
+# viaje será 60% para el driver y 40% para la plataforma."
+#
+# Decided ONCE, when the trip is created, and snapshotted in
+# trips.driver_share_rate (a later reprice, boost or route change does not
+# move it). The basis is what the driver's % is taken from —
+# platform_earnings.driver_fare_basis, the price before a promotion.
+# The column default (database.py, 0.90) and CURRENT_DRIVER_SHARE above stay
+# for rows written outside the booking paths; every booking path stamps the
+# policy explicitly (services/driver_share_policy.py).
+POLICY_DRIVER_SHARE = 0.70             # Standard, Compact, Electric Pro, Premium
+POLICY_HIGH_FARE_DRIVER_SHARE = 0.60   # ... when the basis is over the line
+POLICY_HIGH_FARE_ABOVE_CENTS = 6000    # strictly more than $60.00
+VIP_MIN_PERCENT = 60                   # VIP: the owner approves 60-70 % per trip
+VIP_MAX_PERCENT = 70
+VIP_SUGGESTED_PERCENT = 65             # the panel's starting point
+# While a VIP waits for the owner, Cruise's credit that follows the % (a
+# promo, Cruise Cash, a courtesy) is sized at this rate; approving rescales
+# it to the approved % (trip_driver_share.plan_share_change). Never what a
+# driver is paid: a waiting trip reaches no driver.
+VIP_PROVISIONAL_SHARE = VIP_SUGGESTED_PERCENT / 100.0
+# NULL driver_share_rate on a row created from here on = "waiting for the
+# owner's approval" (a VIP from the app or the web). Before it, NULL was a
+# pre-snapshot row and keeps its old 60/40 (PRE_SNAPSHOT_DRIVER_SHARE): no
+# row got a NULL between the column's 0.90 default and this policy.
+SHARE_POLICY_START = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+
+class SharePendingApproval(ValueError):
+    """The trip's % waits for the owner's approval (a VIP booked by a
+    rider). Raised instead of guessing a rate: nothing may pay or offer it."""
+
+
+def is_vip(tier: str | None) -> bool:
+    """VIP by the same rule everywhere (rule #57): vip / black / luxury."""
+    return normalize_tier(tier) == TIER_VIP
+
+
+def policy_driver_share(tier: str | None, basis_cents) -> float | None:
+    """The driver's share a NEW trip of this tier and basis gets.
+    None = VIP: no automatic %, the owner approves it."""
+    if is_vip(tier):
+        return None
+    try:
+        cents = int(basis_cents or 0)
+    except (TypeError, ValueError):
+        cents = 0
+    if cents > POLICY_HIGH_FARE_ABOVE_CENTS:
+        return POLICY_HIGH_FARE_DRIVER_SHARE
+    return POLICY_DRIVER_SHARE
+
+
+def credit_share_for_new_trip(tier: str | None, basis_cents) -> float:
+    """The rate a quote sizes Cruise's credit with (promo / free ride)."""
+    rate = policy_driver_share(tier, basis_cents)
+    return VIP_PROVISIONAL_SHARE if rate is None else rate
+
+
+def percent_range(tier: str | None) -> tuple[int, int]:
+    """What dispatch may set on a trip of this tier: VIP 60-70, the rest
+    50-100 (rule #120 / #133)."""
+    if is_vip(tier):
+        return VIP_MIN_PERCENT, VIP_MAX_PERCENT
+    return 50, 100
+
+
+def _as_utc(dt):
+    if dt is None or not isinstance(dt, datetime):
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def share_pending(trip) -> bool:
+    """True while the trip's % waits for the owner (NULL on a row created
+    under the 2026-12-14 policy). Pure: the AppConfig marker
+    `vip_share_pending:{id}` written next to it is the record, this is the
+    test every path can run without a database."""
+    if getattr(trip, "driver_share_rate", None) is not None:
+        return False
+    if getattr(trip, "id", None) is None:
+        return False
+    created = _as_utc(getattr(trip, "created_at", None))
+    return created is not None and created >= SHARE_POLICY_START
+
 
 def commission_for_trip(trip) -> tuple[float, float]:
-    """Read the rate snapshotted at creation; old rows keep their old rate."""
+    """Read the rate snapshotted at creation; old rows keep their old rate.
+
+    A trip whose % waits for the owner's approval raises
+    SharePendingApproval (a ValueError): never a silent 60 % or 90 %."""
     raw_rate = getattr(trip, "driver_share_rate", None)
     if raw_rate is None:
         if getattr(trip, "id", None) is None:
             return DEFAULT_COMMISSION
+        if share_pending(trip):
+            raise SharePendingApproval(
+                f"trip {getattr(trip, 'id', None)}: the driver's % waits for approval")
         driver_rate = PRE_SNAPSHOT_DRIVER_SHARE
     else:
         try:
@@ -138,6 +232,15 @@ def commission_for_trip(trip) -> tuple[float, float]:
 
 
 def driver_share_for_trip(trip) -> float:
+    return commission_for_trip(trip)[1]
+
+
+def credit_share_for_trip(trip) -> float:
+    """The rate Cruise's credit on this trip is sized with: the trip's own
+    %, or VIP_PROVISIONAL_SHARE while it waits for approval (approving
+    rescales the credit). Never use it for what a driver is paid."""
+    if share_pending(trip):
+        return VIP_PROVISIONAL_SHARE
     return commission_for_trip(trip)[1]
 
 # Old tier string → new one, for the migration and for any row that

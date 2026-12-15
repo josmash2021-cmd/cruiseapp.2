@@ -397,7 +397,9 @@ def _amount_selection(grant: RiderPromotionGrant, tier: str, original_cents: int
     the driver's share of the discount at settlement, like Cruise Cash. When
     the discount covers the whole fare the ride is a free one."""
     from services import vehicle_tiers
-    share = vehicle_tiers.commission(tier)[1]
+    # The driver's % this trip will get (owner 2026-12-14: 70 %, 60 % over
+    # $60, a VIP at the provisional % its approval rescales from).
+    share = vehicle_tiers.credit_share_for_new_trip(tier, original_cents)
     final = original_cents - off
     return {
         "promotion_grant_id": grant.id,
@@ -414,6 +416,11 @@ def _amount_selection(grant: RiderPromotionGrant, tier: str, original_cents: int
         "free_max_miles": None,
         "free_ineligible_reason": None,
     }
+
+
+def _credit_share(tier: str, basis_cents: int) -> float:
+    from services import vehicle_tiers
+    return vehicle_tiers.credit_share_for_new_trip(tier, basis_cents)
 
 
 def _select_promotion(
@@ -436,7 +443,8 @@ def _select_promotion(
             "discount_amount_cents": original_cents,
             "promo_total_cents": 0,
             "driver_fare_cents": original_cents,
-            "platform_credit_cents": int(round(original_cents * 0.90)),
+            "platform_credit_cents": int(round(
+                original_cents * _credit_share(tier, original_cents))),
             "funding_source": "platform_courtesy",
             "free_max_miles": selected.max_miles,
             "free_ineligible_reason": None,

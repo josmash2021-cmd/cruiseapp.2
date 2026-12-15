@@ -156,12 +156,34 @@ async def create_admin_quote(db, body: AdminTripQuoteIn) -> dict:
         "payment_methods": await _chargeable_methods(db, rider.id),
         "cruise_cash_balance_cents": int(balance.balance_cents) if balance else 0,
         "driver_estimate_cents": int(round(
-            int(selected["driver_fare_cents"]) * vehicle_tiers.DRIVER_SHARE_RATE)),
+            int(selected["driver_fare_cents"]) * _default_share(tier, int(selected["driver_fare_cents"])))),
         # What the driver's % is taken from, so the panel can show what the
         # driver sees when dispatch picks another % (owner 2026-12-12).
         "driver_fare_cents": int(selected["driver_fare_cents"]),
         "platform_credit_cents": int(selected["platform_credit_cents"]),
+        # The driver's-share policy (owner 2026-12-14) for the form's
+        # default: 70 %, 60 % over $60, VIP 60-70 (65 suggested).
+        "share_policy": share_policy(),
     }
+
+
+def share_policy() -> dict:
+    return {
+        "standard_percent": int(round(vehicle_tiers.POLICY_DRIVER_SHARE * 100)),
+        "high_fare_percent": int(round(vehicle_tiers.POLICY_HIGH_FARE_DRIVER_SHARE * 100)),
+        "high_fare_above_cents": vehicle_tiers.POLICY_HIGH_FARE_ABOVE_CENTS,
+        "vip_min_percent": vehicle_tiers.VIP_MIN_PERCENT,
+        "vip_max_percent": vehicle_tiers.VIP_MAX_PERCENT,
+        "vip_suggested_percent": vehicle_tiers.VIP_SUGGESTED_PERCENT,
+    }
+
+
+def _default_share(tier, basis_cents: int) -> float:
+    """The % a panel trip gets when the operator does not pick one: the
+    policy, and for a VIP the suggested 65 % (created by dispatch = the
+    owner's own approval)."""
+    rate = vehicle_tiers.policy_driver_share(tier, basis_cents)
+    return vehicle_tiers.VIP_SUGGESTED_PERCENT / 100.0 if rate is None else rate
 
 
 async def _validate_target_driver(
@@ -306,12 +328,20 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
             "is_free": False,
             "funding_source": "rider",
         })
-    # The driver's share on this trip, 50-100 % (default: the tier's 90 %).
-    share_rate = (body.driver_share_percent / 100.0
-                  if body.driver_share_percent is not None else None)
+    # The driver's share on this trip (owner 2026-12-14): what dispatch
+    # picked — 50-100 %, a VIP 60-70 % — or the policy (70 %, 60 % over
+    # $60; a VIP made here gets the suggested 65 %: dispatch creating it is
+    # the owner's approval, it never waits).
+    lo, hi = vehicle_tiers.percent_range(selection["tier"])
+    if body.driver_share_percent is not None:
+        if not lo <= int(body.driver_share_percent) <= hi:
+            raise HTTPException(422, f"Para un VIP el % del conductor va de {lo} a {hi}.")
+        share_rate = body.driver_share_percent / 100.0
+    else:
+        share_rate = _default_share(selection["tier"], int(selection["driver_fare_cents"]))
     if share_rate is not None:
         data["driver_share_rate"] = share_rate
-        # The quote priced Cruise's promo credit at the tier's 90 %; with
+        # The quote priced Cruise's promo credit at the policy's %; with
         # another % the credit follows it, so what the driver is paid at
         # close is what the offer showed (review 2026-12-12). Same rule as
         # the quote: $10 off → off × %, free ride → whole fare × %, percent
@@ -376,6 +406,10 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
 
     if courtesy:
         original_cents = int(selection["original_total_cents"])
+        # A courtesy's basis is the whole fare: the policy's % follows it.
+        if body.driver_share_percent is None:
+            share_rate = _default_share(selection["tier"], original_cents)
+            data["driver_share_rate"] = share_rate
         # The rider pays nothing; the platform owes the driver 90% of the
         # ORIGINAL fare. No promotion use, no Cruise Cash, no hold.
         data.update({
@@ -383,9 +417,7 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
             "payment_status": "not_required",
             "rider_promo_total_cents": 0,
             "driver_fare_cents": original_cents,
-            "platform_credit_cents": int(round(
-                original_cents * (share_rate if share_rate is not None
-                                  else vehicle_tiers.DRIVER_SHARE_RATE))),
+            "platform_credit_cents": int(round(original_cents * share_rate)),
             "platform_credit_applied_cents": 0,
             "cruise_cash_cents": 0,
             "funding_source": COURTESY_FUNDING_SOURCE,

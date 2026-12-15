@@ -48,6 +48,7 @@ from routers.admin_home import _aware, _iso, _ok, _short_name, _tier, _user_shor
 from routers.admin_trip_page import _card_label
 from routers.admin_trips_board import _airline, _cancel_by
 from services import airports, local_zone
+from services.driver_share_policy import is_waiting_vip_approval
 from services.market_area import market_of
 from utils.helpers import ACTIVE_ACCOUNT_STATUSES, _resolve_rider_display, is_real_reservation
 from utils.security import _require_dispatch_auth
@@ -380,7 +381,13 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
     # The pill and its note: only what the server will really do.
     pill, tone, note = "", "gray", None
     online_by = sched - _ONLINE_LEAD
-    if kind == "sin_conductor":
+    # A VIP waiting for the owner's approval of the driver's % (2026-12-14):
+    # nothing is offered or pushed until «Aprobar y enviar».
+    vip_pending = is_waiting_vip_approval(t)
+    if kind == "sin_conductor" and vip_pending:
+        pill, tone = "Por aprobar", "gold"
+        note = "VIP: el conductor no la ve hasta que apruebes su % en la página del viaje"
+    elif kind == "sin_conductor":
         if t.status == "requested":
             pill, tone, note = "Buscando conductor", "red", "Se está ofreciendo a los conductores en línea"
         elif target is not None:
@@ -420,7 +427,11 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
     steps: list[dict] = []
     if created is not None:
         steps.append({"t": "Reservada", "w": at(created), "state": "done"})
-        steps.append({"t": "Avisada a los conductores cercanos", "w": at(created), "state": "done"})
+        if vip_pending:
+            steps.append({"t": "Espera tu aprobación del % (VIP)", "w": None, "state": "next",
+                          "sub": "el conductor no la ve todavía"})
+        else:
+            steps.append({"t": "Avisada a los conductores cercanos", "w": at(created), "state": "done"})
     took = taken.get((t.id, t.driver_id)) if t.driver_id else None
     if driver is not None and kind in ("con_conductor", "en_curso", "completadas"):
         steps.append({"t": f"La tomó {driver['name']}",
@@ -431,7 +442,7 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
     if kind == "sin_conductor":
         when = _dispatch_at(t, sched)
         steps.append({"t": "Se ofrece al conductor más cercano en línea",
-                      "w": at(when), "state": "done" if when <= now else "next",
+                      "w": at(when), "state": "later" if vip_pending else "done" if when <= now else "next",
                       "sub": "1 h antes" if sched - when <= timedelta(minutes=60) else "2 h antes"})
     elif kind == "con_conductor":
         steps.append({"t": f"{driver['name'] if driver else 'Su conductor'} tiene que estar en línea",
@@ -476,7 +487,8 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
         "rider": rider, "driver": driver,
         "target": {"id": target.id, "name": _user_short(target)} if target is not None else None,
         "pill": {"text": pill, "tone": tone}, "note": note, "steps": steps,
-        "can_offer": kind in ("sin_conductor", "con_conductor"),
+        "vip_pending": vip_pending,
+        "can_offer": kind in ("sin_conductor", "con_conductor") and not vip_pending,
         "can_cancel": kind in ("sin_conductor", "con_conductor"),
     }
 

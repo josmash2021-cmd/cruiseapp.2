@@ -97,6 +97,13 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
                 or trip.driver_id is not None
             ):
                 return
+            # A VIP waiting for the owner's approval of the driver's % (owner
+            # 2026-12-14) reaches no driver: approving it sends this push.
+            from services.driver_share_policy import is_waiting_vip_approval
+            if is_waiting_vip_approval(trip):
+                logging.info("[ScheduledPush] trip %d — no notifications: the VIP waits for approval",
+                             trip.id)
+                return
 
             from routers.dispatch import _state_for  # lazy: import cycle
             from services.vehicle_tiers import eligible_tiers, normalize_tier

@@ -17,6 +17,10 @@ driver while the trip is live.
                                ("Cambiar %", 2026-12-14); `dry_run` = the
                                dialog's before → after, nothing written
                                (services/trip_driver_share.py)
+  POST /admin/trips/{id}/vip-approve → the owner approves the % of a VIP a
+                               rider booked (60-70, 2026-12-14) and the trip
+                               goes out to the drivers; `dry_run` = what the
+                               driver would get (services/driver_share_policy.py)
 
 The two GETs are read-only. The panel asks every few seconds only while the
 page is open and the trip is live; never the rider's position (CLAUDE.md #67:
@@ -35,7 +39,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import DispatchOffer, RiderPaymentMethod, Trip, User, Vehicle, get_db
-from services import trip_boost, trip_driver_share, trip_nav_route, vehicle_tiers
+from services import driver_share_policy, trip_boost, trip_driver_share, trip_nav_route, vehicle_tiers
 from utils.helpers import _resolve_rider_display, _safe_create_task, is_real_reservation
 from utils.security import _require_dispatch_auth
 from routers.admin_airports import airport_block as _airport_block
@@ -128,6 +132,8 @@ def _money_block(trip: Trip) -> dict:
     original = (trip.original_fare_cents / 100.0) if trip.original_fare_cents else fare + cash
     rider_pays = fare
     discount = round(max(0.0, original - rider_pays - cash), 2)
+    # None for a VIP waiting for the owner's approval (2026-12-14): it has
+    # no % yet, so no "Gana" number either.
     try:
         rate = vehicle_tiers.commission_for_trip(trip)[1]
     except ValueError:
@@ -297,6 +303,13 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
             # "Cambiar %" (2026-12-14): why it can no longer change (None =
             # it can), said before the operator opens the dialog.
             "share_lock": await trip_driver_share.lock_reason(db, trip),
+            # The driver's-share policy (owner 2026-12-14): the range this
+            # trip's % may take (VIP 60-70, the rest 50-100) and whether it
+            # is a VIP waiting for «Aprobar y enviar».
+            "share_range": list(vehicle_tiers.percent_range(trip.vehicle_type)),
+            "vip": vehicle_tiers.is_vip(trip.vehicle_type),
+            "vip_pending": driver_share_policy.is_waiting_vip_approval(trip),
+            "vip_suggested": vehicle_tiers.VIP_SUGGESTED_PERCENT,
         },
     }
 
@@ -319,6 +332,8 @@ async def admin_trip_boost(trip_id: int, body: TripBoostIn,
     )).scalar_one_or_none()
     if trip is None:
         raise HTTPException(404, "Trip not found")
+    if vehicle_tiers.share_pending(trip):
+        raise HTTPException(409, "Este VIP espera tu aprobación: apruébalo primero.")
     if not trip_boost.can_boost(trip):
         raise HTTPException(
             409, "Solo se puede subir el precio mientras ningún conductor "
@@ -409,6 +424,42 @@ async def admin_trip_driver_share(trip_id: int, body: DriverShareIn,
         "paid_out": plan.paid_out,
         "boost": plan.boost_cents / 100.0,
     }
+
+
+class VipApproveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # A VIP's range (60-70) is checked by the service, with its own message.
+    percent: int = Field(..., ge=trip_driver_share.MIN_PERCENT, le=trip_driver_share.MAX_PERCENT)
+    # The banner's "El conductor recibe $X": nothing written.
+    dry_run: bool = False
+
+
+@router.post("/admin/trips/{trip_id}/vip-approve", dependencies=[Depends(_require_dispatch_auth)])
+async def admin_trip_vip_approve(trip_id: int, body: VipApproveIn,
+                                 db: AsyncSession = Depends(get_db),
+                                 actor: dict = Depends(_require_dispatch_auth)):
+    """«Aprobar y enviar» (owner 2026-12-14): the driver's % of a VIP a
+    rider booked, 60-70. Until this the trip reached no driver; after it,
+    it goes out exactly as a new one would (a reservation: the push and the
+    board; a ride for now: the dispatch pass). Audited
+    ADMIN_VIP_SHARE_APPROVED."""
+    who = str((actor or {}).get("sub") or (actor or {}).get("email")
+              or (actor or {}).get("type") or "dispatch")
+    try:
+        if body.dry_run:
+            trip, plan, after = await driver_share_policy.preview(db, trip_id, body.percent)
+            numbers = _money_numbers(after)
+            return {"trip_id": trip.id, "percent": body.percent, "dry_run": True,
+                    "driver_gets": numbers["driver_gets"], "after": numbers,
+                    "boost": plan.boost_cents / 100.0}
+        result = await driver_share_policy.approve(db, trip_id, body.percent, actor=who)
+    except driver_share_policy.ApprovalError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    trip = (await db.execute(
+        select(Trip).where(Trip.id == trip_id).execution_options(populate_existing=True)
+    )).scalar_one()
+    numbers = _money_numbers(trip)
+    return {**result, "driver_gets": numbers["driver_gets"], "money": numbers}
 
 
 @router.post("/admin/trips/{trip_id}/cruise-pays", dependencies=[Depends(_require_dispatch_auth)])

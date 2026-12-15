@@ -104,7 +104,7 @@ async def test_free_quote_books_without_hold_and_consumes_one_use(
     assert trip.fare == 0
     assert trip.original_fare_cents == 1350
     assert trip.driver_fare_cents == 1350
-    assert trip.platform_credit_cents == 1215
+    assert trip.platform_credit_cents == 945  # 70 % of $13.50 (policy 2026-12-14)
     assert trip.payment_status == "not_required"
     assert trip.pricing_quote_id == quote_id
     assert trip.stripe_payment_intent_id is None

@@ -202,6 +202,15 @@ def _payload(kind: str, block: dict, now: datetime, long: bool) -> dict:
                     else f"{n} personas esperan respuesta · alguien lleva {wait} min")
         url = f"/soporte/chat/{first['chat_id']}" if one and first.get("chat_id") else "/soporte"
         return {"title": "Soporte", "body": body, "url": url, "tag": "cruise-support"}
+    if kind == "vip":
+        # A VIP a rider booked waits for the owner's approval of the
+        # driver's % (2026-12-14): no driver sees it until then.
+        if n == 1 and first.get("trip_id"):
+            body = f"VIP #{first['trip_id']} espera tu aprobación · {first.get('label') or ''}".rstrip(" ·")
+            url = f"/viajes/viaje/sql_{first['trip_id']}"
+        else:
+            body, url = f"{n} VIP esperan tu aprobación · el que más lleva {wait} min", "/viajes"
+        return {"title": "VIP por aprobar", "body": body, "url": url, "tag": "cruise-vip-approval"}
     one = n == 1
     if one and first.get("trip_id"):
         body = (f"Reserva #{first['trip_id']} sin conductor · {first.get('label') or ''}".rstrip(" ·")
@@ -220,7 +229,10 @@ def decide(state: dict, pulse: dict, mono: float, now: Optional[datetime] = None
     twice within a minute."""
     now = now or datetime.now(timezone.utc)
     out = []
-    for kind, block in (("sup", pulse["support"]), ("una", pulse["unassigned"])):
+    kinds = [("sup", pulse["support"]), ("una", pulse["unassigned"])]
+    if pulse.get("vip_approval") is not None:   # VIP por aprobar (2026-12-14)
+        kinds.append(("vip", pulse["vip_approval"]))
+    for kind, block in kinds:
         s = state.setdefault(kind, {"n": None, "pushed": 0, "last": -1e9, "long": False})
         n = int(block.get("n") or 0)
         long = n > 0 and _mins(block.get("oldest"), now) * 60 >= LONG_WAIT_S

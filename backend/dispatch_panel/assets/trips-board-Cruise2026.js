@@ -43,6 +43,7 @@ const CSS=`
 .p-open{background:rgba(255,154,122,.14);color:#FFB59E}.p-open i{background:#FF9A7A}
 .p-done{background:rgba(61,214,140,.12);color:#6FE3AA}.p-done i{background:#3DD68C}
 .p-off{background:#262630;color:rgba(244,244,245,.6)}.p-off i{background:rgba(244,244,245,.4)}
+.p-vip{background:rgba(232,197,71,.18);color:#E8C547;box-shadow:inset 0 0 0 1px rgba(232,197,71,.55)}.p-vip i{background:#E8C547}
 .tb-mut{color:rgba(244,244,245,.55)}
 .tb-cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .tb-route{display:flex;flex-direction:column;min-width:0;gap:3px}
@@ -79,7 +80,12 @@ const money=v=>"$"+Number(v||0).toLocaleString("en-US",{minimumFractionDigits:2,
 const ago=iso=>{const t=Date.parse(iso||"");return isFinite(t)?Math.max(0,Date.now()-t):0};
 const clock=ms=>{const s=Math.floor(ms/1e3);if(s>=3600)return`${Math.floor(s/3600)} h ${Math.floor(s%3600/60)} min`;return`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`};
 function ahead(iso){const t=Date.parse(iso||"");if(!isFinite(t))return"";const m=Math.round((t-Date.now())/6e4);if(m<=0)return"Ya es la hora";if(m<60)return`En ${m} min`;const h=Math.round(m/60);if(h<24)return`En ${h} h`;const d=Math.round(h/24);return d===1?"En 1 día":`En ${d} días`}
+// guard-pin vip_share_approval (owner 2026-12-14): a VIP a rider booked
+// waits for the owner's % before any driver sees it — its row says «Por
+// aprobar» (r.vip_pending from GET /admin/trips/board); the trip page has
+// «Aprobar y enviar».
 function now(r){
+ if(r.vip_pending)return["El conductor no lo ve","gold"];
  switch(r.kind){
   case"search":return[`Espera ${clock(ago(r.since))}`,"hot"];
   case"pickup":return[r.eta_min!=null?`Llega en ${r.eta_min} min`:"Yendo a recoger","gold"];
@@ -90,7 +96,7 @@ function now(r){
   default:return[r.note||"—","tb-mut"];
  }
 }
-const sig=r=>[r.kind,r.driver||"",r.eta_min==null?"":r.eta_min].join("|");
+const sig=r=>[r.kind,r.driver||"",r.eta_min==null?"":r.eta_min,r.vip_pending?1:0].join("|");
 
 function TripsBoard({category}){
  ensureCss();
@@ -136,7 +142,7 @@ function TripsBoard({category}){
    el("div",{className:"tb-grid",role:"table"},head,
     data===null?(err?el("div",{className:"tb-empty"},`No se pudo cargar la lista: ${err}`):[0,1,2,3].map(i=>el("div",{key:i,className:"tb-skel"}))):
     rows.length===0?el("div",{className:"tb-empty"},q.trim()?"Nada coincide con la búsqueda.":EMPTY[tab]):
-    rows.map(r=>{const[label,pill]=KIND[r.kind]||[r.status,"p-off"];const[nowText,nowCls]=now(r);
+    rows.map(r=>{const[label,pill]=r.vip_pending?["Por aprobar","p-vip"]:KIND[r.kind]||[r.status,"p-off"];const[nowText,nowCls]=now(r);
      return el("button",{type:"button",key:r.id,role:"row",className:"tb-row"+(flash.has(r.id)?" flash":""),onClick:()=>navigate(`/viajes/viaje/sql_${r.id}`)},
       el("span",{className:"c-st"},el("span",{className:`tb-pill ${pill}`},el("i"),label)),
       el("span",{className:"tb-mut c-id"},`#${r.id}`),

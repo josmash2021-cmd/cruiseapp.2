@@ -489,7 +489,7 @@ async def test_web_create_short_ride_is_free_without_stripe_and_reuse_conflict(
     assert trip.funding_source == "platform_courtesy"
     # Cruise pays the driver his share of the whole fare.
     assert trip.driver_fare_cents == original
-    assert trip.platform_credit_cents == round(original * 0.90)
+    assert trip.platform_credit_cents == round(original * 0.70)  # policy 2026-12-14
 
     redemption = (await db.execute(select(RiderPromotionRedemption))).scalars().one()
     assert redemption.status == "reserved"
@@ -601,7 +601,7 @@ async def test_web_create_ten_off_holds_the_rest_and_reserves_the_use(
     assert trip.original_fare_cents == original
     assert trip.rider_promo_total_cents == discounted
     assert trip.driver_fare_cents == original
-    assert trip.platform_credit_cents == 900
+    assert trip.platform_credit_cents == 700  # 70 % of the $10 (policy 2026-12-14)
 
     redemption = (await db.execute(select(RiderPromotionRedemption))).scalars().one()
     assert redemption.status == "reserved"
@@ -640,8 +640,8 @@ async def test_settlement_pays_the_driver_his_share_of_the_ten(
     await db.commit()
     await db.refresh(trip)
     await db.refresh(driver)
-    assert trip.platform_credit_applied_cents == 900
-    assert round(float(driver.pending_balance) - before, 2) == 9.0
+    assert trip.platform_credit_applied_cents == 700  # 70 % (policy 2026-12-14)
+    assert round(float(driver.pending_balance) - before, 2) == 7.0
     # Once only.
     assert await credit_platform_funded_earnings(db, trip) is False
 

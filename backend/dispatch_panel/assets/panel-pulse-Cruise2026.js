@@ -82,11 +82,18 @@ const mins=ms=>Math.max(1,Math.floor(ms/6e4));
 const clock=ms=>{const s=Math.floor(ms/1e3);if(s>=3600)return`${Math.floor(s/3600)} h ${Math.floor(s%3600/60)} min`;return`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`};
 const money=v=>"$"+Number(v||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 
+// guard-pin vip_share_approval (owner 2026-12-14): "VIP por aprobar" is a
+// third urgent kind — a VIP a rider booked that no driver sees until the
+// owner approves the driver's % (d.vip_approval from GET
+// /admin/panel/pulse). ONE grouped notice with the number, never one per
+// trip; an older server without the key reads as 0.
+const vipOf=d=>d&&d.vip_approval&&typeof d.vip_approval.n==="number"?d.vip_approval:{n:0,oldest:null,first:null};
+
 // ── Menu counts ───────────────────────────────────────────────────────────
 function countFor(id,d){
  if(!d)return null;
  switch(id){
-  case"viajes":return d.unassigned.n>0?{n:d.unassigned.n,tone:"hot",title:"Viajes sin conductor"}:null;
+  case"viajes":{const v=vipOf(d).n,n=d.unassigned.n+v;return n>0?{n,tone:"hot",title:v>0?(d.unassigned.n>0?"Viajes sin conductor y VIP por aprobar":"VIP por aprobar"):"Viajes sin conductor"}:null}
   case"soporte":return d.support.n>0?{n:d.support.n,tone:"hot",title:"Esperan respuesta"}:null;
   case"reservas":return d.reservations_open>0?{n:d.reservations_open,tone:"gold",title:"Reservas sin conductor en 24 h"}:null;
   case"drivers":return d.drivers.online>0?{n:d.drivers.online,label:`${d.drivers.online} en línea`,tone:"grey",title:"Conductores en línea"}:null;
@@ -185,6 +192,8 @@ function attention(d){
  if(!d)return[];
  const out=[];
  if(d.support.n>0){const f=d.support.first;out.push({k:"sup",tone:"hot",icon:IC.chat,title:d.support.n===1?`${f&&f.name||"Una persona"} espera respuesta`:`${d.support.n} personas esperan respuesta`,sub:`La que más lleva: ${mins(ago(d.support.oldest))} min`,to:d.support.n===1&&f?`/soporte/chat/${f.chat_id}`:"/soporte"})}
+ const vip=vipOf(d);
+ if(vip.n>0){const f=vip.first;out.push({k:"vip",tone:"hot",icon:IC.clock,title:vip.n===1&&f?`VIP #${f.trip_id} espera tu aprobación`:`${vip.n} VIP esperan tu aprobación`,sub:"Ningún conductor lo ve hasta que apruebes su %",to:vip.n===1&&f?`/viajes/viaje/sql_${f.trip_id}`:"/viajes"})}
  if(d.unassigned.n>0){const f=d.unassigned.first;out.push({k:"una",tone:"hot",icon:IC.clock,title:d.unassigned.n===1&&f?`${f.reservation?"Reserva":"Viaje"} #${f.trip_id} sin conductor`:`${d.unassigned.n} viajes sin conductor`,sub:`El que más lleva: ${clock(ago(d.unassigned.oldest))}`,to:d.unassigned.n===1&&f?`/viajes/viaje/sql_${f.trip_id}`:"/viajes",state:{cruiseTab:"busca"}})}
  if(d.reservations_open>0)out.push({k:"res",tone:"gold",icon:IC.cal,title:`${d.reservations_open} ${d.reservations_open===1?"reserva":"reservas"} sin conductor`,sub:"En las próximas 24 h",to:"/viajes",state:{cruiseTab:"reservas"}});
  if(d.drivers.quiet>0)out.push({k:"sig",tone:"blue",icon:IC.wifi,title:`${d.drivers.quiet} ${d.drivers.quiet===1?"conductor":"conductores"} sin señal`,sub:`De ${d.drivers.online} en línea`,to:"/mapa"});
@@ -195,7 +204,7 @@ function PulseHeader({rail}){
  const d=usePulse();const navigate=useNavigate();useTick(3e4);
  const[open,setOpen]=React.useState(false),[pos,setPos]=React.useState(null),[sound,setSound]=React.useState(soundOn());
  const btn=React.useRef(null);
- const urgent=d?d.support.n+d.unassigned.n:0;
+ const urgent=d?d.support.n+d.unassigned.n+vipOf(d).n:0;
  const toggle=()=>{if(open){setOpen(false);return}const r=btn.current&&btn.current.getBoundingClientRect();setPos(r?{top:r.bottom+8,left:Math.max(12,Math.min(window.innerWidth-352,r.left-8))}:{top:60,left:12});setOpen(true)};
  React.useEffect(()=>{if(!open)return;const k=e=>{if(e.key==="Escape")setOpen(false)};const c=e=>{if(!e.target.closest||!e.target.closest(".cp-feed,.cp-bell"))setOpen(false)};window.addEventListener("keydown",k);window.addEventListener("pointerdown",c);return()=>{window.removeEventListener("keydown",k);window.removeEventListener("pointerdown",c)}},[open]);
  const flip=()=>{const v=!sound;setSound(v);try{localStorage.setItem(SOUND_KEY,v?"1":"0")}catch{}if(v)unlockAudio()};
@@ -223,15 +232,15 @@ function setFavicon(alert){
 }
 function PulseToasts({path}){
  const d=usePulse();const navigate=useNavigate();useTick(1e3);
- const[shown,setShown]=React.useState({sup:false,una:false}),[pulse,setPulse]=React.useState({sup:0,una:0});
- const mem=React.useRef({sup:{n:null,closed:0,long:false,hide:null},una:{n:null,closed:0,long:false,hide:null}});
+ const[shown,setShown]=React.useState({sup:false,una:false,vip:false}),[pulse,setPulse]=React.useState({sup:0,una:0,vip:0});
+ const mem=React.useRef({sup:{n:null,closed:0,long:false,hide:null},una:{n:null,closed:0,long:false,hide:null},vip:{n:null,closed:0,long:false,hide:null}});
  const here=k=>k==="sup"?/^\/soporte/.test(path||""):/^\/viajes\/?$|^\/viajes\/categoria/.test(path||"");
  React.useEffect(()=>{
   if(!d)return;
-  const total=d.support.n+d.unassigned.n;
+  const total=d.support.n+d.unassigned.n+vipOf(d).n;
   document.title=total>0?`(${total>99?"99+":total}) ${baseTitle}`:baseTitle;
   setFavicon(total>0);
-  const cats=[["sup",d.support],["una",d.unassigned]];
+  const cats=[["sup",d.support],["una",d.unassigned],["vip",vipOf(d)]];
   for(const[k,c]of cats){
    const m=mem.current[k],prev=m.n,n=c.n;
    const long=n>0&&ago(c.oldest)>=LONG_WAIT;
@@ -251,8 +260,8 @@ function PulseToasts({path}){
    }
   }
  },[d]);// eslint-disable-line
- React.useEffect(()=>{for(const k of["sup","una"])if(here(k)&&shown[k])setShown(s=>Object.assign({},s,{[k]:false}))},[path]);// eslint-disable-line
- React.useEffect(()=>()=>{clearTimeout(mem.current.sup.hide);clearTimeout(mem.current.una.hide);document.title=baseTitle;setFavicon(false)},[]);
+ React.useEffect(()=>{for(const k of["sup","una","vip"])if(here(k)&&shown[k])setShown(s=>Object.assign({},s,{[k]:false}))},[path]);// eslint-disable-line
+ React.useEffect(()=>()=>{clearTimeout(mem.current.sup.hide);clearTimeout(mem.current.una.hide);clearTimeout(mem.current.vip.hide);document.title=baseTitle;setFavicon(false)},[]);
  if(!d)return null;
  const close=k=>{mem.current[k].closed=Date.now()+CLOSED_FOR;clearTimeout(mem.current[k].hide);setShown(s=>Object.assign({},s,{[k]:false}))};
  const go=(k,to,state)=>{close(k);mem.current[k].closed=0;navigate(to,state?{state}:undefined)};
@@ -276,6 +285,17 @@ function PulseToasts({path}){
      el("button",{type:"button",className:"go",onClick:()=>go("una",one&&f?`/viajes/viaje/sql_${f.trip_id}`:"/viajes",one?null:{cruiseTab:"busca"})},one?(f&&f.reservation?"Avisar a los conductores":"Despachar"):"Ver los viajes")),
     el("button",{type:"button",className:"x","aria-label":"Cerrar aviso",onClick:()=>close("una")},svg(IC.x,14))),
    el("div",{className:"bar",key:`b${pulse.una}`})));
+ }
+ const vip=vipOf(d);
+ if(shown.vip&&vip.n>0&&!here("vip")){
+  const one=vip.n===1,f=vip.first;
+  list.push(el("div",{key:`vip-${pulse.vip}`,className:pulse.vip?"cp-toast pulse":"cp-toast",role:"status"},
+   el("div",{className:"in"},el("span",{className:"tw"},svg(IC.clock,19)),
+    el("span",{style:{flex:1,minWidth:0}},el("b",{className:"t"},one?null:el("span",{className:"tn"},vip.n>99?"99+":String(vip.n)),one&&f?`VIP #${f.trip_id} espera tu aprobación`:"VIP esperan tu aprobación"),
+     el("small",null,one&&f?(f.label||"Ningún conductor lo ve todavía"):`El que más lleva: ${clock(ago(vip.oldest))}`),
+     el("button",{type:"button",className:"go",onClick:()=>go("vip",one&&f?`/viajes/viaje/sql_${f.trip_id}`:"/viajes")},one?"Aprobar":"Ver los viajes")),
+    el("button",{type:"button",className:"x","aria-label":"Cerrar aviso",onClick:()=>close("vip")},svg(IC.x,14))),
+   el("div",{className:"bar",key:`b${pulse.vip}`})));
  }
  return list.length?el("div",{className:"cp-toasts","aria-live":"polite"},list):null;
 }

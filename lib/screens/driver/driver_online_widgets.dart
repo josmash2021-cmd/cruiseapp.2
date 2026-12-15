@@ -216,10 +216,11 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
                   // heading-up chase the arrow keeps pointing UP while the
                   // world turns under it.
                   final bearing = _heading - (_onlineCamState?.bearing ?? 0);
+                  final pitch = _onlineCamState?.pitch ?? 0.0; // 3D (12-14)
                   final dot = _driverSonarActive && _driverSonarCtrl != null
-                      ? DriverSonarMarker(
-                          animation: _driverSonarCtrl!, bearing: bearing)
-                      : GoldLocationDotOverlay(bearing: bearing);
+                      ? DriverSonarMarker(animation: _driverSonarCtrl!,
+                          bearing: bearing, pitch: pitch)
+                      : GoldLocationDotOverlay(bearing: bearing, pitch: pitch);
                   const half = GoldLocationDot.driverOverlaySize / 2;
                   // Centred is only true while the camera FOLLOWS — the
                   // driver really is the centre then. Not following and no
@@ -2640,8 +2641,9 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
                     dropoffAddr,
                     // The airline's real mark at the terminal (owner
                     // 2026-11-16); an ordinary drop-off has none.
+                    // …and a cruise line's at its port (2026-12-14).
                     trailing: dropoffAirline == null
-                        ? null
+                        ? terminalMarkFor(dropoffAddr, size: 28)
                         : AirlineLogo(dropoffAirline, size: 28),
                   ),
                 ],
@@ -2717,15 +2719,30 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
         // drawing https://claude.ai/artifact/JMvGjssTAPDZTEvQJ7G1Jc): one
         // grey line cut it at "Crunch Fitness - Hallandale, 1761 E Hall…".
         if (lines.named) ...[
-          Text(
-            lines.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-            ),
+          // A cruise port's terminal wears the gold anchor (2026-12-14,
+          // drawing https://claude.ai/artifact/BT1ZYQ9U9JZ5Bx5qE686jx).
+          Row(
+            children: [
+              if (isCruisePortLabel(address)) ...[
+                const Icon(Icons.anchor_rounded,
+                    key: ValueKey('offer-port-anchor'),
+                    color: Color(0xFFE8C547),
+                    size: 15),
+                const SizedBox(width: 5),
+              ],
+              Flexible(
+                child: Text(
+                  lines.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
           ),
           if (lines.subtitle.isNotEmpty)
             Text(

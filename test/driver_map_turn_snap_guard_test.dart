@@ -103,7 +103,9 @@ void main() {
     test('navigation turns the map with the arrow on a continuous heading '
         '(owner 2026-11-02, "no modo resorte")', () {
       final nav = read('lib/screens/driver/driver_nav_view.dart');
-      expect(nav, contains('bearing: _followCamBearing(_dot.bearing),'));
+      // The drawn heading (owner 2026-12-14: the follower's curve on the
+      // route) — the camera copies it frame for frame.
+      expect(nav, contains('bearing: _followCamBearing(_arrowBearing),'));
       expect(nav, isNot(contains('_camBearingOmega')),
           reason: 'the camera spring made the arrow swing and swing back');
       expect(nav, contains('if (aim != null && _speedMps >= 1.0) _dot.setBearing(aim);'));

@@ -95,6 +95,7 @@ IconData glassBannerIconForType(String type) {
       return Icons.chat_bubble_rounded;
     case 'support_message':
     case 'support_followup':
+    case 'support_reopened':
       return Icons.support_agent_rounded;
     case 'instant_cashout':
     case 'payout_sent':

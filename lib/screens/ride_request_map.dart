@@ -20,6 +20,8 @@ extension _RideRequestMap on _RideRequestScreenState {
 
   /// Detect what icon to show on the dropoff pin based on address text.
   _PinIcon _detectDropoffType(String address) {
+    // A cruise port's "Terminal E" is not an airport (2026-12-14).
+    if (isCruisePortLabel(address)) return _PinIcon.anchor;
     final lower = address.toLowerCase();
     // Airport keywords
     if (lower.contains('airport') ||
@@ -586,6 +588,10 @@ extension _RideRequestMap on _RideRequestScreenState {
       case _PinIcon.airplane:
         // Handled externally — standalone pins use _buildAirportIconBytes,
         // pin-with-label overlays the icon after drawing the teardrop.
+        break;
+
+      case _PinIcon.anchor:
+        // Drawn by renderCircularPinBytes (Icons.anchor) like the others.
         break;
 
       case _PinIcon.none:

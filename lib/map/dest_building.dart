@@ -19,9 +19,21 @@ class DestBuilding {
     Iterable<Object?> features,
     LatLng dest, {
     double maxM = 25,
+  }) =>
+      pickWithHeight(features, dest, maxM: maxM)?.rings;
+
+  /// [pick], with the chosen building's own height from the map's data
+  /// (`height` / `min_height`, metres; null when the tile carries none) —
+  /// what raises it in 3D (owner 2026-12-14, drawing
+  /// https://claude.ai/artifact/AUiBuRD95GJaiTYXTEsQtg).
+  static ({List<List<LatLng>> rings, double? height, double? minHeight})?
+      pickWithHeight(
+    Iterable<Object?> features,
+    LatLng dest, {
+    double maxM = 25,
   }) {
     final rings = _parse(features);
-    ({Object? id, List<LatLng> ring})? best;
+    _Ring? best;
     var bestD = double.infinity;
     for (final r in rings) {
       final d = contains(r.ring, dest) ? 0.0 : edgeDistanceM(r.ring, dest);
@@ -40,15 +52,19 @@ class DestBuilding {
           ];
     // The same footprint can come back once per layer that draws it.
     final seen = <String>{};
-    return [
-      for (final p in pieces)
-        if (seen.add('${p.length}:${p.first.latitude}:${p.first.longitude}')) p,
-    ];
+    return (
+      rings: [
+        for (final p in pieces)
+          if (seen.add('${p.length}:${p.first.latitude}:${p.first.longitude}'))
+            p,
+      ],
+      height: chosen.height,
+      minHeight: chosen.minHeight,
+    );
   }
 
-  static List<({Object? id, List<LatLng> ring})> _parse(
-      Iterable<Object?> features) {
-    final rings = <({Object? id, List<LatLng> ring})>[];
+  static List<_Ring> _parse(Iterable<Object?> features) {
+    final rings = <_Ring>[];
     for (final feat in features) {
       if (feat is! Map) continue;
       final geom = feat['geometry'];
@@ -56,15 +72,31 @@ class DestBuilding {
       final coords = geom['coordinates'];
       if (coords is! List) continue;
       final id = feat['id'];
+      final props = feat['properties'];
+      double? propNum(String k) {
+        if (props is! Map) return null;
+        final v = props[k];
+        final d = v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+        return d != null && d.isFinite ? d : null;
+      }
+
+      final height = propNum('height');
+      final minHeight = propNum('min_height');
       switch (geom['type']) {
         case 'Polygon':
           final r = _outer(coords);
-          if (r != null) rings.add((id: id, ring: r));
+          if (r != null) {
+            rings.add(
+                (id: id, ring: r, height: height, minHeight: minHeight));
+          }
         case 'MultiPolygon':
           for (final poly in coords) {
             if (poly is! List) continue;
             final r = _outer(poly);
-            if (r != null) rings.add((id: id, ring: r));
+            if (r != null) {
+              rings.add(
+                  (id: id, ring: r, height: height, minHeight: minHeight));
+            }
           }
       }
     }
@@ -281,3 +313,10 @@ class DestBuilding {
     return best;
   }
 }
+
+typedef _Ring = ({
+  Object? id,
+  List<LatLng> ring,
+  double? height,
+  double? minHeight,
+});

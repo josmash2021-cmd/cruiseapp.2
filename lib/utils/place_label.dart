@@ -15,6 +15,8 @@ library;
 
 import 'dart:math' as math;
 
+import '../data/cruise_ports.dart' show parseCruisePortLabel;
+
 /// The pin may move this far from the place and still be that place.
 const double kPlaceNameRadiusM = 80;
 
@@ -146,6 +148,16 @@ String shortPlaceName(String name, String address) {
 /// "468 Golden Isles Dr, Hallandale Beach, FL 33009, USA"
 ///   → ("468 Golden Isles Dr", "Hallandale Beach, FL")
 ({String title, String subtitle, bool named}) mapLabelLines(String address) {
+  // A cruise port (2026-12-14): "PortMiami · Terminal E" over the line
+  // ("Carnival Cruise Line"), or over the port's city without one.
+  final port = parseCruisePortLabel(address);
+  if (port != null) {
+    return (
+      title: port.title,
+      subtitle: port.lineName ?? port.port.city,
+      named: true,
+    );
+  }
   final parts = [
     for (final p in address.split(','))
       if (p.trim().isNotEmpty) p.trim(),

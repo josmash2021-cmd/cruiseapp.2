@@ -15,7 +15,7 @@ import '../../widgets/neu_style.dart';
 import '../../widgets/glass_style.dart';
 import '../welcome_screen.dart';
 import '../splash_screen.dart';
-import '../help_screen.dart';
+import '../support_conversations_screen.dart';
 import 'driver_vehicle_screen.dart';
 import 'driver_documents_screen.dart';
 import 'driver_settings_screen.dart';
@@ -1071,7 +1071,8 @@ void showDriverHelpSheet(BuildContext context) {
                   Navigator.pop(ctx);
                   Navigator.push(
                     context,
-                    slideFromRightRoute(const CruiseSupportChatScreen()),
+                    // "Tus conversaciones" (2026-12-14): new or earlier chats.
+                    slideFromRightRoute(const SupportConversationsScreen()),
                   );
                 },
               ),

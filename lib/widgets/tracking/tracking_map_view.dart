@@ -288,6 +288,9 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
 
   /// Detect location type from address label for contextual icon
   _PinIcon _detectPinIcon(String label) {
+    // A cruise port's "Terminal E" is a ship's, never the plane (2026-12-14):
+    // the destination flag.
+    if (isCruisePortLabel(label)) return _PinIcon.person;
     final l = label.toLowerCase();
     if (l.contains('airport') ||
         l.contains('terminal') ||

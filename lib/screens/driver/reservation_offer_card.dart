@@ -8,7 +8,9 @@ import '../../l10n/app_localizations.dart';
 import '../../models/lat_lng.dart';
 import '../../utils/name_helper.dart' as nh;
 import '../../utils/offer_metrics.dart';
+import '../../data/cruise_ports.dart' show cruiseLineFromAddress;
 import '../../widgets/airline_logo.dart';
+import '../../widgets/cruise_line_logo.dart' show CruiseLineLogo;
 import '../../widgets/route_connector_line.dart';
 
 const _gold = Color(0xFFE8C547);
@@ -395,6 +397,10 @@ class ReservationOfferCard extends StatelessWidget {
             if (dropAirline != null) ...[
               const SizedBox(width: 10),
               AirlineLogo(dropAirline, size: 28),
+            ] else if (cruiseLineFromAddress(dropAddr) != null) ...[
+              // The cruise line's real mark at its terminal (2026-12-14).
+              const SizedBox(width: 10),
+              CruiseLineLogo(cruiseLineFromAddress(dropAddr)!, size: 28),
             ],
           ],
         ),

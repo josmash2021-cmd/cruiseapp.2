@@ -429,7 +429,9 @@ void main() {
                 'to the arrow alone, the camera only mirrors it');
         expect(src.contains('_camChaseBearingValue'), isFalse);
       }
-      expect(navSrc.contains('bearing: _dot.bearing'), isTrue);
+      // The camera mirrors the DRAWN heading (the follower's curve on the
+      // route, owner 2026-12-14).
+      expect(navSrc.contains('bearing: _arrowBearing'), isTrue);
     });
 
     test('the turn-rate blend is adaptive — noise jumps earn less trust', () {

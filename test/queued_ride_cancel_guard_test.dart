@@ -6,8 +6,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  final trip =
-      File('lib/screens/driver/driver_trip_accept_screen.dart').readAsStringSync();
+  // Line endings normalised: a checkout with CRLF must not fail the
+  // multi-line needles below.
+  final trip = File('lib/screens/driver/driver_trip_accept_screen.dart')
+      .readAsStringSync()
+      .replaceAll('\r\n', '\n');
   final cue = File('lib/services/queued_cancel_cue.dart').readAsStringSync();
 
   test('the queued ride is watched from the moment it is booked', () {

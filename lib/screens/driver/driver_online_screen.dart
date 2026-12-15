@@ -127,6 +127,8 @@ import '../../data/us_airports_geo.dart';
 import '../../data/airport_airlines.dart'
     show airlineFromAddress, tripIsAirport;
 import '../../widgets/airline_logo.dart' show AirlineLogo;
+import '../../data/cruise_ports.dart' show isCruisePortLabel;
+import '../../widgets/cruise_line_logo.dart' show terminalMarkFor;
 import 'online_intro_overlay.dart';
 import 'selfie_check_screen.dart';
 import 'onboarding/driver_notifications_screen.dart';
@@ -3484,12 +3486,14 @@ class _AcceptedOverlayData {
 }
 
 /// Place type for smart dropoff icon detection.
-enum _PlaceType { home, commerce, hotel, airport }
+enum _PlaceType { home, commerce, hotel, airport, port }
 
 _PlaceType _detectPlaceType(String address) {
   final lower = address.toLowerCase();
   bool has(List<String> kw) => kw.any((k) => lower.contains(k));
 
+  // A cruise port's "Terminal E" is a ship's (2026-12-14).
+  if (isCruisePortLabel(address)) return _PlaceType.port;
   if (has(['airport', 'aeropuerto', 'intl', 'international', 'terminal'])) {
     return _PlaceType.airport;
   }
@@ -3535,6 +3539,8 @@ IconData _dropoffIconFor(_PlaceType type) {
   switch (type) {
     case _PlaceType.airport:
       return Icons.local_airport_rounded;
+    case _PlaceType.port:
+      return Icons.anchor_rounded;
     case _PlaceType.hotel:
       return Icons.apartment_rounded;
     case _PlaceType.commerce:
@@ -3549,6 +3555,8 @@ CircularPinIcon _goldPinIconFor(_PlaceType type) {
   switch (type) {
     case _PlaceType.airport:
       return CircularPinIcon.airplane;
+    case _PlaceType.port:
+      return CircularPinIcon.anchor;
     case _PlaceType.hotel:
       return CircularPinIcon.home;
     case _PlaceType.commerce:

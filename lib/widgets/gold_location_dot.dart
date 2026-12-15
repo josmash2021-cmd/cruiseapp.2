@@ -546,6 +546,177 @@ class GoldLocationDot {
   static const Color _badgeNavy = Color(0xFF0B1530);
   static const double _ringWidth = 2.8;
 
+  // ── Design D in 3D (owner 2026-12-14, drawings
+  //    https://claude.ai/artifact/6dK7Fr3QhmqTdpcF6dg4Yg and option D of
+  //    https://claude.ai/artifact/XkqxwoPYBQkLwHG31uVWgg) ──────────────────
+  //
+  // On the tilted navigation map the badge lies ON the street: the disc is
+  // drawn in perspective with the camera's pitch (an ellipse on the ground,
+  // never a stretched sticker), with a gold side band for its thickness, and
+  // the white arrow stands on it with a thickness of its own. The math is
+  // the approved video's, scaled from its 26-px disc to this canvas's 20:
+  //   up = y·cos p + h·sin p;  depth = y·sin p − h·cos p
+  //   s = f / (f + depth);     screen = centre + (x·s, −up·s)
+  // (x right, y forward along the ground, h up). At pitch 0 it IS the flat
+  // badge — below [flatBelowPitchDeg] the flat painters draw it unchanged.
+
+  /// Below this camera pitch the flat badge is drawn, exactly as before.
+  static const double flatBelowPitchDeg = 0.5;
+
+  static const double _k3d = _dotR / 26.0;
+  static const double _focal3d = 620 * _k3d;
+  static const double _discThick = 4.5 * _k3d;
+  static const double _arrowThick = 5.0 * _k3d;
+  static const Color _bandStreet = Color(0xFF6E5610);
+  static const Color _bandTop = Color(0xFF9C7A16);
+  static const Color _arrowSide = Color(0xFF8D97AC);
+
+  /// The white arrow on the ground, pointing north (x right, y forward) —
+  /// the same outline as the flat badge's.
+  static const List<Offset> _arrowGround = [
+    Offset(0, 13.0),
+    Offset(10.2, -12.1),
+    Offset(0, -6.4),
+    Offset(-10.2, -12.1),
+  ];
+
+  /// The ground shadow of the badge lying on a map tilted [pitch] degrees:
+  /// the flat shadow's two passes, laid on the street. Independent of the
+  /// heading (the disc is round), so it never orbits the badge.
+  static void paintHeadingShadow3d(Canvas canvas, Offset center,
+      {required double pitch}) {
+    final g = _Ground(center, pitch, _focal3d);
+    canvas.drawPath(
+      g.ellipse(0, -_shadowDrop * 1.5, _dotR * 1.1, _dotR * 0.8, 0),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.62)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+    canvas.drawPath(
+      g.ellipse(0, -_shadowDrop, _dotR * 0.99, _dotR * 0.99, 0),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.88)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+    );
+  }
+
+  /// The badge lying on a map tilted [pitch] degrees, its arrow turned
+  /// [bearing] degrees clockwise on screen.
+  static void paintHeadingBadge3d(Canvas canvas, Offset center,
+      {required double bearing, required double pitch}) {
+    final g = _Ground(center, pitch, _focal3d);
+    const r = _dotR;
+    const t = _discThick;
+    // 1. The side band — only the near half can show.
+    if (t * g.sp > 0.05) {
+      const half = 36;
+      final band = Path();
+      for (var k = 0; k <= half; k++) {
+        final phi = -math.pi * k / half;
+        final p = g.at(r * math.cos(phi), r * math.sin(phi), 0);
+        if (k == 0) {
+          band.moveTo(p.dx, p.dy);
+        } else {
+          band.lineTo(p.dx, p.dy);
+        }
+      }
+      for (var k = half; k >= 0; k--) {
+        final phi = -math.pi * k / half;
+        final p = g.at(r * math.cos(phi), r * math.sin(phi), t);
+        band.lineTo(p.dx, p.dy);
+      }
+      band.close();
+      canvas.drawPath(
+        band,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            g.at(0, -r, 0),
+            g.at(0, -r, t),
+            const [_bandStreet, _bandTop],
+          ),
+      );
+    }
+    // 2. The navy face, 3. the gold ring, 4. a faint light on the rim.
+    canvas.drawPath(g.ellipse(0, 0, r, r, t), Paint()..color = _badgeNavy);
+    canvas.drawPath(
+      Path()
+        ..fillType = PathFillType.evenOdd
+        ..addPath(g.ellipse(0, 0, r, r, t), Offset.zero)
+        ..addPath(
+            g.ellipse(0, 0, r - _ringWidth, r - _ringWidth, t), Offset.zero),
+      Paint()..color = _gold,
+    );
+    final light =
+        (0.32 * g.sp / math.sin(52 * math.pi / 180)).clamp(0.0, 0.32);
+    if (light > 0.01) {
+      canvas.drawPath(
+        g.ellipse(0, 0, r - 0.4, r - 0.4, t),
+        Paint()
+          ..color = Colors.white.withValues(alpha: light)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8,
+      );
+    }
+    // 5. The arrow, standing on the face with its own thickness.
+    final rad = bearing * math.pi / 180;
+    final cb = math.cos(rad), sb = math.sin(rad);
+    final base = [
+      for (final q in _arrowGround)
+        Offset(q.dx * cb + q.dy * sb, -q.dx * sb + q.dy * cb),
+    ];
+    const h0 = t, h1 = t + _arrowThick;
+    Path poly(double h) {
+      final path = Path();
+      for (var i = 0; i < base.length; i++) {
+        final p = g.at(base[i].dx, base[i].dy, h);
+        if (i == 0) {
+          path.moveTo(p.dx, p.dy);
+        } else {
+          path.lineTo(p.dx, p.dy);
+        }
+      }
+      return path..close();
+    }
+
+    canvas.drawPath(
+      poly(h0),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5),
+    );
+    // Side faces, far to near, so the near ones cover the far ones.
+    final faces = <(int, int)>[
+      for (var i = 0; i < base.length; i++) (i, (i + 1) % base.length),
+    ]..sort((a, b) {
+        final da = base[a.$1].dy + base[a.$2].dy;
+        final db = base[b.$1].dy + base[b.$2].dy;
+        return db.compareTo(da);
+      });
+    for (final (i, j) in faces) {
+      final a = base[i], b = base[j];
+      // Outward normal of a clockwise outline; faces turned to the light
+      // (from the viewer's left) a touch brighter.
+      final ex = b.dx - a.dx, ey = b.dy - a.dy;
+      final len = math.sqrt(ex * ex + ey * ey);
+      if (len <= 0) continue;
+      final nx = -ey / len, ny = ex / len;
+      final lit = (-nx * 0.45 - ny * 0.89).clamp(-1.0, 1.0);
+      final k = (0.84 + 0.16 * lit).clamp(0.68, 1.0);
+      final pa = g.at(a.dx, a.dy, h0), pb = g.at(b.dx, b.dy, h0);
+      final qb = g.at(b.dx, b.dy, h1), qa = g.at(a.dx, a.dy, h1);
+      canvas.drawPath(
+        Path()
+          ..moveTo(pa.dx, pa.dy)
+          ..lineTo(pb.dx, pb.dy)
+          ..lineTo(qb.dx, qb.dy)
+          ..lineTo(qa.dx, qa.dy)
+          ..close(),
+        Paint()..color = Color.lerp(Colors.black, _arrowSide, k)!,
+      );
+    }
+    canvas.drawPath(poly(h1), Paint()..color = Colors.white);
+  }
+
   /// Restart the ticker if it was stopped (e.g. after app resume).
   /// Safe to call multiple times. No-op if [dispose] has already been called.
   void ensureRunning() {
@@ -589,10 +760,15 @@ class GoldLocationDotOverlay extends StatelessWidget {
     required this.bearing,
     this.heading = true,
     this.size = GoldLocationDot.driverOverlaySize,
+    this.pitch = 0,
   });
 
   /// Degrees clockwise from north, already smoothed by SmoothMotion.
   final double bearing;
+
+  /// The map camera's pitch, degrees: the badge lies on the tilted street
+  /// in perspective (design D in 3D, owner 2026-12-14). 0 = the flat badge.
+  final double pitch;
 
   /// Match [GoldLocationDot.heading]: arrow badge vs plain dot.
   final bool heading;
@@ -618,7 +794,8 @@ class GoldLocationDotOverlay extends StatelessWidget {
             child: child,
           ),
           child: CustomPaint(
-            painter: _GoldDotOverlayPainter(bearing: bearing, heading: heading),
+            painter: _GoldDotOverlayPainter(
+                bearing: bearing, heading: heading, pitch: pitch),
           ),
         ),
       ),
@@ -627,11 +804,15 @@ class GoldLocationDotOverlay extends StatelessWidget {
 }
 
 class _GoldDotOverlayPainter extends CustomPainter {
-  _GoldDotOverlayPainter({required this.bearing, required this.heading})
-      : _badgeGeneration = GoldLocationDot._artworkGeneration;
+  _GoldDotOverlayPainter({
+    required this.bearing,
+    required this.heading,
+    this.pitch = 0,
+  }) : _badgeGeneration = GoldLocationDot._artworkGeneration;
 
   final double bearing;
   final bool heading;
+  final double pitch;
 
   /// What the badge artwork looked like when this painter was made.
   ///
@@ -653,7 +834,18 @@ class _GoldDotOverlayPainter extends CustomPainter {
       GoldLocationDot.canvasSize / 2,
       GoldLocationDot.canvasSize / 2,
     );
-    if (heading) {
+    if (heading &&
+        pitch.isFinite &&
+        pitch >= GoldLocationDot.flatBelowPitchDeg) {
+      // Lying on the tilted street (design D in 3D): the shadow first and
+      // independent of the heading, then the disc and the arrow turned on
+      // the ground — the rotation is part of the perspective, not a canvas
+      // turn.
+      final p = pitch.clamp(0.0, 85.0).toDouble();
+      GoldLocationDot.paintHeadingShadow3d(canvas, center, pitch: p);
+      GoldLocationDot.paintHeadingBadge3d(canvas, center,
+          bearing: bearing, pitch: p);
+    } else if (heading) {
       // Shadow first and unrotated, so it stays under the badge instead of
       // orbiting it as the driver turns. Then the badge, rotated.
       GoldLocationDot.paintHeadingShadow(canvas, center);
@@ -673,5 +865,43 @@ class _GoldDotOverlayPainter extends CustomPainter {
   bool shouldRepaint(_GoldDotOverlayPainter old) =>
       old.bearing != bearing ||
       old.heading != heading ||
+      old.pitch != pitch ||
       old._badgeGeneration != _badgeGeneration;
+}
+
+/// The ground plane of a tilted map around the badge's centre, in the
+/// badge's own canvas units (see [GoldLocationDot.paintHeadingBadge3d]).
+class _Ground {
+  _Ground(this.c, double pitchDeg, this.f)
+      : sp = math.sin(pitchDeg * math.pi / 180),
+        cp = math.cos(pitchDeg * math.pi / 180);
+
+  final Offset c;
+  final double f;
+  final double sp, cp;
+
+  /// The screen point of ground point (x right, y forward) at height [h].
+  Offset at(double x, double y, double h) {
+    final up = y * cp + h * sp;
+    final depth = y * sp - h * cp;
+    final s = f / math.max(1.0, f + depth);
+    return Offset(c.dx + x * s, c.dy - up * s);
+  }
+
+  /// An ellipse on the ground (a circle when [rx] == [ry]) centred at
+  /// ground ([x], [y]), raised [h].
+  Path ellipse(double x, double y, double rx, double ry, double h) {
+    const n = 72;
+    final path = Path();
+    for (var i = 0; i < n; i++) {
+      final a = 2 * math.pi * i / n;
+      final p = at(x + rx * math.cos(a), y + ry * math.sin(a), h);
+      if (i == 0) {
+        path.moveTo(p.dx, p.dy);
+      } else {
+        path.lineTo(p.dx, p.dy);
+      }
+    }
+    return path..close();
+  }
 }

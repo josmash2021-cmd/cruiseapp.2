@@ -16,8 +16,11 @@ void main() {
     expect(nav.contains('Curves.easeInOutCubic.transform(t)'), isTrue);
     expect(nav.contains('(_camBearingSettled && !_pitchGliding)'), isTrue,
         reason: 'a parked car still glides: the settle ticker drives it');
-    expect(nav.contains('..rotateX(_pitch * math.pi / 180)'), isTrue,
+    // Design D in 3D (owner 2026-12-14): the badge paints its own
+    // perspective from the live pitch, which follows every glide.
+    expect(nav.contains('_arrowPitch.value = _pitch;'), isTrue,
         reason: 'the overlay arrow lies at the live tilt');
+    expect(nav.contains('pitch: _arrowPitch.value,'), isTrue);
   });
 
   test('the new leg is seeded from the fetched next leg and draws itself on',

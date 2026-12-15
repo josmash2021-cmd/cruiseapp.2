@@ -8,11 +8,15 @@ class DriverSonarMarker extends StatelessWidget {
     required this.animation,
     required this.bearing,
     this.size = GoldLocationDot.driverOverlaySize,
+    this.pitch = 0,
   });
 
   final Animation<double> animation;
   final double bearing;
   final double size;
+
+  /// The map camera's pitch — the badge lies on the tilted street.
+  final double pitch;
 
   static double waveProgress(double value, double phase) =>
       (value + phase) % 1.0;
@@ -51,7 +55,7 @@ class DriverSonarMarker extends StatelessWidget {
                 ),
               ),
             ),
-            GoldLocationDotOverlay(bearing: bearing, size: size),
+            GoldLocationDotOverlay(bearing: bearing, size: size, pitch: pitch),
           ],
         ),
       ),

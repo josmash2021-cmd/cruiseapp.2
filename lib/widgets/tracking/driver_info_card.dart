@@ -876,16 +876,15 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
     );
   }
 
-  /// "Receipt": what this trip costs, line by line, adding up to the total.
+  /// "Receipt": the trip's receipt page (owner 2026-12-14, drawing
+  /// UYudYaqArtSnUrpsRJ3FRt) — every line of the price adding up to the
+  /// total, the driver and car, and the trip's Waybill. During the trip its
+  /// pill says "En curso". A page, not a second map: its map is one static
+  /// image.
   Future<void> _openReceipt() async {
     final id = widget.tripId;
     if (id == null) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => _ReceiptSheet(tripId: id),
-    );
+    await _nav?.push(slideFromRightRoute<void>(TripReceiptScreen.forTrip(tripId: id)));
   }
 
   /// Call the driver DIRECTLY on his registered number (user spec
@@ -1962,14 +1961,14 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
     );
   }
 
+  /// The support chat every other entry uses (2026-12-14): the same
+  /// conversation, its trip card, grouped bubbles and closed-chat rules.
   void _openSupportChat() {
     _nav?.push(
       slideFromRightRoute(
-        ChatScreen(
-          recipientName: 'Support',
-          avatarInitial: 'S',
-          tripId: widget.tripId,
-          isSupport: true,
+        CruiseSupportChatScreen(
+          inTrip: true,
+          sessionKey: widget.tripId != null ? 'trip:${widget.tripId}' : null,
         ),
       ),
     );
@@ -1988,279 +1987,4 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
   /// clipBehavior: none — the car is letterboxed edge to edge horizontally,
   /// so a clipping Stack would cut the blur off in a straight line down both
   /// sides, which is the one thing that makes a shadow look fake.
-}
-
-/// Chat input pill on the rider tracking driver-info card.
-/// - Idle: dark "Type a message..." chip with subtle gold border.
-/// - Unread > 0: turns gold, shows "X new message(s) from driver" with
-///   a shimmer sweep that loops every 1.8s to draw the eye, plus a
-///   small unread counter on the right.
-
-/// The trip's "Receipt" (owner 2026-11-03): every line of the price, adding
-/// up to the total — base fare, distance, time, booking fee, and stop, wait,
-/// airport, scheduled, discount, tip when they apply; taxes only when one is
-/// charged (none is today). Reads GET /trips/{id}/fare-breakdown: its
-/// `items` list when the server sends it, the older flat fields otherwise.
-class _ReceiptSheet extends StatefulWidget {
-  const _ReceiptSheet({required this.tripId});
-
-  final int tripId;
-
-  @override
-  State<_ReceiptSheet> createState() => _ReceiptSheetState();
-}
-
-class _ReceiptSheetState extends State<_ReceiptSheet> {
-  Map<String, dynamic>? _data;
-  bool _failed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final d = await ApiService.getFareBreakdown(widget.tripId);
-      if (!mounted) return;
-      setState(() {
-        _data = d;
-        _failed = false;
-      });
-    } catch (e) {
-      debugPrint('[Receipt] load failed: $e');
-      if (mounted) setState(() => _failed = true);
-    }
-  }
-
-  static double _num(dynamic v) =>
-      v is num ? v.toDouble() : double.tryParse('${v ?? ''}') ?? 0;
-
-  static String _money(double v) =>
-      '${v < 0 ? '-' : ''}\$${v.abs().toStringAsFixed(2)}';
-
-  /// (label, detail, amount) rows, in order.
-  List<(String, String?, double)> _rows(bool es) {
-    final d = _data!;
-    final items = d['items'];
-    if (items is List && items.isNotEmpty) {
-      return [
-        for (final it in items.whereType<Map>())
-          (
-            '${(es ? it['label_es'] : it['label_en']) ?? it['key'] ?? ''}',
-            it['detail'] == null ? null : '${it['detail']}',
-            _num(it['amount']),
-          ),
-      ];
-    }
-    // Older server: the flat fields.
-    final rows = <(String, String?, double)>[
-      (es ? 'Tarifa base' : 'Base fare', null, _num(d['base_fare'])),
-      (es ? 'Distancia' : 'Distance', '${_num(d['distance_miles'])} mi',
-          _num(d['mileage_charge'])),
-      (es ? 'Tiempo' : 'Time', '${_num(d['duration_minutes']).round()} min',
-          _num(d['time_charge'])),
-    ];
-    void add(String es1, String en1, String key) {
-      final v = _num(d[key]);
-      if (v != 0) rows.add((es ? es1 : en1, null, v));
-    }
-    add('Tarifa dinámica', 'Surge', 'surge_extra');
-    add('Espera', 'Wait time', 'wait_time_charge');
-    add('Reserva programada', 'Scheduled ride', 'scheduled_surcharge');
-    add('Cargo de aeropuerto', 'Airport fee', 'airport_fee');
-    add('Meet & greet', 'Meet & greet', 'meet_greet_fee');
-    add('Propina', 'Tip', 'tip_amount');
-    return rows;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = S.of(context);
-    final es = Localizations.localeOf(context).languageCode == 'es';
-    final bottom = MediaQuery.of(context).padding.bottom;
-    Widget line(String label, String? detail, String amount,
-        {bool strong = false, Color color = Colors.white}) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            Expanded(
-              child: Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: label),
-                  if (detail != null && detail.isNotEmpty)
-                    TextSpan(
-                      text: ' · $detail',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.55),
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
-                ]),
-                style: TextStyle(
-                  color: color,
-                  fontSize: strong ? 20 : 15,
-                  fontWeight: strong ? FontWeight.w800 : FontWeight.w500,
-                ),
-              ),
-            ),
-            Text(
-              amount,
-              style: TextStyle(
-                color: color,
-                fontSize: strong ? 20 : 15,
-                fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    Widget hr() => Container(
-          margin: const EdgeInsets.symmetric(vertical: 8),
-          height: 1,
-          color: Colors.white.withValues(alpha: 0.10),
-        );
-
-    final data = _data;
-    Widget content;
-    if (data == null) {
-      content = Padding(
-        padding: const EdgeInsets.symmetric(vertical: 40),
-        child: Center(
-          child: _failed
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      s.receiptUnavailable,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.75)),
-                    ),
-                    const SizedBox(height: 12),
-                    TextButton(
-                      onPressed: () {
-                        setState(() => _failed = false);
-                        _load();
-                      },
-                      child: Text(s.retry,
-                          style: const TextStyle(color: AppColors.kGold)),
-                    ),
-                  ],
-                )
-              : const SizedBox(
-                  width: 26,
-                  height: 26,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2.4, color: AppColors.kGold),
-                ),
-        ),
-      );
-    } else {
-      final rows = _rows(es);
-      final taxes = (data['taxes'] is List) ? data['taxes'] as List : const [];
-      final total = _num(data['total']);
-      final subtotal = data['subtotal'] != null && taxes.isNotEmpty
-          ? _num(data['subtotal'])
-          : null;
-      final payment = '${data['payment_method'] ?? data['payment_method_display'] ?? ''}'.trim();
-      final number = '${data['receipt_number'] ?? ''}';
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (number.isNotEmpty)
-            Text(
-              number,
-              style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.55), fontSize: 13),
-            ),
-          const SizedBox(height: 10),
-          for (final r in rows)
-            line(r.$1, r.$2, _ReceiptSheetState._money(r.$3)),
-          if (subtotal != null) ...[
-            hr(),
-            line(s.receiptSubtotal, null, _money(subtotal)),
-            for (final t in taxes.whereType<Map>())
-              line(
-                '${(es ? t['label_es'] : t['label_en']) ?? s.receiptTaxes}',
-                t['detail'] == null ? null : '${t['detail']}',
-                _money(_num(t['amount'])),
-              ),
-          ],
-          hr(),
-          line(s.receiptTotal, null, _money(total),
-              strong: true, color: AppColors.kGold),
-          if (payment.isNotEmpty && data['is_final'] == true) ...[
-            const SizedBox(height: 6),
-            Text(
-              s.receiptPaidWith(payment),
-              style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.6), fontSize: 13),
-            ),
-          ],
-        ],
-      );
-    }
-
-    return GlassSurface(
-      blur: kGlassSheetBlurOpen,
-      tint: glassSheetOpenTint,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(22, 10, 22, bottom + 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.32),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    s.trackReceipt,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                GestureDetector(
-                  onTap: () => Navigator.maybeOf(context)?.pop(),
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white.withValues(alpha: 0.1),
-                    ),
-                    child: const Icon(Icons.close_rounded,
-                        color: Colors.white, size: 20),
-                  ),
-                ),
-              ],
-            ),
-            Flexible(child: SingleChildScrollView(child: content)),
-          ],
-        ),
-      ),
-    );
-  }
 }

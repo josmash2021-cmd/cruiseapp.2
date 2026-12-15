@@ -126,10 +126,14 @@ class TypingBubble extends StatelessWidget {
           Container(
             width: 28,
             height: 28,
-            margin: const EdgeInsets.only(right: 6, bottom: 4),
+            margin: const EdgeInsets.only(right: 6, bottom: 8),
+            // Same avatar and bubble as the support chat's messages
+            // (2026-12-14 redesign: support bubbles #26262F, light dots).
             decoration: const BoxDecoration(
               gradient: LinearGradient(
-                colors: [Color(0xFFE8C547), Color(0xFFD4A017)],
+                colors: [Color(0xFFF2D061), Color(0xFFC9A22A)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
               shape: BoxShape.circle,
             ),
@@ -137,27 +141,27 @@ class TypingBubble extends StatelessWidget {
               child: Text(
                 initial,
                 style: const TextStyle(
-                  color: Colors.black,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1A1405),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
             ),
           ),
           // Typing bubble
           Container(
-            margin: const EdgeInsets.only(bottom: 8),
+            margin: const EdgeInsets.only(bottom: 8, left: 2),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: const BoxDecoration(
-              color: Color(0xFF2A2A2A),
+              color: Color(0xFF26262F),
               borderRadius: BorderRadius.only(
-                topLeft: Radius.circular(16),
-                topRight: Radius.circular(16),
+                topLeft: Radius.circular(20),
+                topRight: Radius.circular(20),
                 bottomLeft: Radius.circular(4),
-                bottomRight: Radius.circular(16),
+                bottomRight: Radius.circular(20),
               ),
             ),
-            child: const TypingIndicator(),
+            child: const TypingIndicator(dotColor: Color(0xFFD9D9E0)),
           ),
         ],
       ),

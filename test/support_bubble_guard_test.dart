@@ -63,8 +63,12 @@ void main() {
       mainDart.indexOf('FirebaseMessaging.onMessage.listen('),
       mainDart.indexOf('FirebaseMessaging.onMessageOpenedApp.listen('),
     );
+    // 2026-12-14: the branch also takes 'support_reopened'.
     final branch = handler.substring(handler.indexOf(
-        "if (type == 'support_message' || type == 'support_followup') {"));
+        "if (type == 'support_message' ||"));
+    expect(branch.substring(0, branch.indexOf('{')),
+        allOf(contains("type == 'support_followup'"),
+            contains("type == 'support_reopened'")));
     expect(branch.substring(0, branch.indexOf('return;')),
         contains('_showSupportPush(message'));
     final fn = body(mainDart, 'Future<void> _showSupportPush(');

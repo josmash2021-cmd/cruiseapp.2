@@ -3151,6 +3151,54 @@ class ApiService {
     return null;
   }
 
+  /// One trip's waybill (GET /trips/{id}/waybill, owner 2026-12-14: every
+  /// trip has one). The trip's driver gets the licence on file; the rider's
+  /// copy never carries it. Null when it could not be read.
+  static Future<Map<String, dynamic>?> getTripWaybill(int tripId) async {
+    try {
+      final h = await _authHeaders();
+      final res = await _client
+          .get(Uri.parse('$_baseUrl/trips/$tripId/waybill'), headers: h)
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final body = jsonDecode(res.body);
+        return body is Map<String, dynamic> ? body : null;
+      }
+      debugPrint('[ApiService] getTripWaybill $tripId: HTTP ${res.statusCode}');
+    } catch (e) {
+      debugPrint('[ApiService] getTripWaybill failed: $e');
+    }
+    return null;
+  }
+
+  /// The rider's receipt as a PDF (GET /trips/{id}/receipt.pdf, once the
+  /// trip has ended), raw bytes for the share sheet. Throws on failure.
+  static Future<Uint8List> downloadTripReceiptPdf(int tripId, {required String lang}) async {
+    final h = await _authHeaders();
+    final res = await _client
+        .get(Uri.parse('$_baseUrl/trips/$tripId/receipt.pdf?lang=$lang'), headers: h)
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) {
+      throw ApiException(res.statusCode, 'receipt pdf failed');
+    }
+    return res.bodyBytes;
+  }
+
+  /// Emails the rider's receipt to the account's own address
+  /// (POST /trips/{id}/receipt/email). Returns the masked address it went
+  /// to ("maria•••@gmail.com"). Throws on failure.
+  static Future<String> emailTripReceipt(int tripId, {required String lang}) async {
+    final h = await _authHeaders();
+    final res = await _client
+        .post(Uri.parse('$_baseUrl/trips/$tripId/receipt/email?lang=$lang'), headers: h)
+        .timeout(const Duration(seconds: 25));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw ApiException(res.statusCode, 'receipt email failed');
+    }
+    final body = jsonDecode(res.body);
+    return body is Map ? '${body['to'] ?? ''}' : '';
+  }
+
   /// Saves the driver's "About you". Returns the saved value, or null with
   /// [rejected] true when the server refused the text (a phone, a link…).
   static Future<({Map<String, dynamic>? about, bool rejected})> saveDriverAbout(Map<String, dynamic> about) async {

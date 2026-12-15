@@ -63,6 +63,7 @@ import 'services/socket_service.dart';
 import 'services/driver_trip_launch.dart';
 import 'services/rider_presence_service.dart';
 import 'services/support_bubble_controller.dart';
+import 'services/support_chat_model.dart';
 import 'services/patch_updater.dart';
 import 'screens/chat_screen.dart';
 import 'screens/help_screen.dart';
@@ -205,6 +206,7 @@ String _riderNotifTitle(String type) {
     'level_down'         => isEs ? 'Actualización de Nivel' : 'Level Update',
     'instant_cashout'    => isEs ? 'Retiro Instantáneo' : 'Instant Cashout',
     'driver_waitlisted'  => isEs ? 'Estás en lista de espera' : "You're on the waitlist!",
+    'support_reopened'   => isEs ? 'Soporte Cruise' : 'Cruise Support',
     _ => 'Cruise',
   };
 }
@@ -238,6 +240,7 @@ String _riderNotifBody(String type) {
     'level_up'           => isEs ? '¡Felicidades! Subiste de nivel en Cruise.' : 'Congratulations! You leveled up in Cruise.',
     'level_down'         => isEs ? 'Tu nivel de conductor ha cambiado. Revisa la app.' : 'Your driver level has changed. Check the app for details.',
     'instant_cashout'    => isEs ? 'Tu retiro instantáneo se procesó exitosamente.' : 'Your instant cashout has been processed successfully.',
+    'support_reopened'   => isEs ? 'Reabrimos tu conversación · Toca para verla' : 'We reopened your conversation · Tap to see it',
     'driver_waitlisted'  => isEs ? 'Tu cuenta está en revisión. Te notificaremos en cuanto sea aprobada.' : 'Your account is under review. We will notify you as soon as it is approved.',
     _ => '',
   };
@@ -662,6 +665,7 @@ const _kPushBannerTapTypes = {
   'chat_message',
   'support_message',
   'support_followup',
+  'support_reopened',
 };
 
 /// First iOS build whose AppDelegate stops presenting the system banner for a
@@ -718,8 +722,18 @@ Future<void> _showSupportPush(
   final systemBannerShown = !kIsWeb &&
       Platform.isIOS &&
       (_nativeBuildNumber ?? 0) < kFirstQuietForegroundPushIosBuild;
-  final handledByBubble = await SupportBubbleController.instance
-      .handleForegroundPush(systemBannerShown: systemBannerShown);
+  // A support chat on screen re-reads at once (a reply, or the panel
+  // reopening the closed chat being read — 2026-12-14).
+  final pushedChat = supportPushRoute(message.data)?.chatId;
+  SupportChatPushSignal.notify(pushedChat);
+  // A chat screen is open on ANOTHER conversation: no bubble answer — the
+  // banner below, so its tap opens the conversation the push is about.
+  final otherChatOnScreen = pushedChat != null &&
+      CruiseSupportChatScreen.anyOpen &&
+      !CruiseSupportChatScreen.canShow(pushedChat);
+  final handledByBubble = !otherChatOnScreen &&
+      await SupportBubbleController.instance
+          .handleForegroundPush(systemBannerShown: systemBannerShown);
   if (handledByBubble) return;
   // Same text rule as the general foreground path: a data-only push with no
   // copy of its own and no fallback stays silent.
@@ -861,12 +875,12 @@ void _handleNotificationTap(RemoteMessage message) {
   }
 
   // ── Support chat tap (2026-10-20, user spec: "cuando le dan abre el chat
-  // ya listo") — a bot/dispatch message lands here; the screen resumes the
-  // user's open chat with its full transcript.
-  if (type == 'support_message' || type == 'support_followup') {
-    _navigateToSupportChat(
-      chatId: int.tryParse(message.data['chat_id']?.toString() ?? ''),
-    );
+  // ya listo") — a bot/dispatch message, or the panel reopening a closed
+  // chat (`support_reopened`, 2026-12-14), lands here; the screen opens
+  // THAT chat (`chat_id`) with its full transcript.
+  final supportRoute = supportPushRoute(message.data);
+  if (supportRoute != null) {
+    _navigateToSupportChat(chatId: supportRoute.chatId);
     return;
   }
 
@@ -1178,6 +1192,12 @@ void _navigateToSupportChat({int? chatId, int attempt = 0}) {
         () => _navigateToSupportChat(chatId: chatId, attempt: attempt + 1),
       );
     }
+    return;
+  }
+  // That chat is already on screen: refresh it, never a second copy on top.
+  if (chatId != null && CruiseSupportChatScreen.isShowing(chatId)) {
+    SupportChatPushSignal.notify(chatId);
+    debugPrint('[FCM] Support chat $chatId already on screen — refreshed');
     return;
   }
   nav.push(MaterialPageRoute(
@@ -1849,7 +1869,9 @@ Future<void> heavyInit() async {
             // Support wrote (owner 2026-11-07): for a rider the floating
             // support bubble answers it — its preview, no glass banner on
             // top. Drivers keep the banner exactly as before.
-            if (type == 'support_message' || type == 'support_followup') {
+            if (type == 'support_message' ||
+                type == 'support_followup' ||
+                type == 'support_reopened') {
               LocalDataService.addNotification(
                 title: title,
                 message: body,

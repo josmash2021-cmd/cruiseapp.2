@@ -35,6 +35,8 @@ abstract final class WaybillLabels {
   static const status = 'Status';
   static const inProgress = 'In progress';
   static const completed = 'Completed';
+  static const cancelled = 'Cancelled';
+  static const upcoming = 'Upcoming';
   static const noTrip = 'No trips yet';
   static const notOnFile = 'Not on file';
 }

@@ -17,8 +17,8 @@ import 'package:flutter_test/flutter_test.dart';
 ///   3. D7 — while the chase follows, the arrow is the Flutter vector
 ///      overlay at the camera focus; the native annotation is never written
 ///      in that state.
-///   4. D6 — the chase pose is zoom 16.8 / pitch 45 (owner request
-///      2026-11-02; was 17.5 / 55).
+///   4. D6 — the chase pose is zoom 17.3 / pitch 52 (owner drawing
+///      2026-12-14; was 16.8 / 45, and 17.5 / 55 before that).
 ///   5. D8/D9 — SmoothMotion's per-tick cap is 3 m and the correction floor
 ///      is max(6, 1.5×speed), capped at 45.
 ///   6. D4/D5/D10 + extras — recenter is a blend (no flyTo race), overview
@@ -127,9 +127,13 @@ void main() {
       // 2026-10-30: the camera follows the arrow's bearing on a damped
       // spring; the overlay shows the not-yet-turned difference (0 when the
       // map has caught up — heading-up at rest).
-      expect(build.contains('valueListenable: _arrowScreenBearing,'), isTrue);
-      expect(build.contains('bearing: rel,'), isTrue,
+      expect(build.contains('[_arrowScreenBearing, _arrowPitch]'), isTrue);
+      expect(build.contains('bearing: _arrowScreenBearing.value,'), isTrue,
           reason: 'the arrow rotates by what the camera has not turned yet');
+      // Design D in 3D (owner 2026-12-14): the badge paints its own
+      // perspective from the live pitch — no flat sticker tipped back.
+      expect(build.contains('pitch: _arrowPitch.value,'), isTrue);
+      expect(build.contains('rotateX('), isFalse);
       expect(build.contains('c.maxHeight / 2 + topPad / 2'), isTrue,
           reason: 'same focal point the chase camera writes (top padding '
               'pushes the car below centre)');
@@ -229,10 +233,10 @@ void main() {
   });
 
   group('D6: chase pose', () {
-    test('zoom 16.8 / pitch 45 (owner request 2026-11-02)', () {
-      expect(nav.contains('_chaseZoomDefault = 16.8'), isTrue);
-      expect(nav.contains('_chasePitch = 45.0'), isTrue);
-      expect(nav.contains('double _chaseZoom = 16.8;'), isTrue);
+    test('zoom 17.3 / pitch 52 (owner drawing 2026-12-14)', () {
+      expect(nav.contains('_chaseZoomDefault = 17.3'), isTrue);
+      expect(nav.contains('_chasePitch = 52.0'), isTrue);
+      expect(nav.contains('double _chaseZoom = 17.3;'), isTrue);
     });
 
     test('the nav opens with the arrow ON the line (owner report '

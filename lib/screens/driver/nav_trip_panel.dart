@@ -8,6 +8,8 @@ import 'package:flutter/rendering.dart';
 import 'package:intl/intl.dart';
 
 import '../../data/airport_airlines.dart' show airlineFromAddress;
+import '../../widgets/cruise_line_logo.dart' show terminalMarkFor;
+import '../../data/cruise_ports.dart' show parseCruisePortLabel;
 import '../../l10n/app_localizations.dart';
 import '../../l10n/waybill_strings.dart';
 import '../../services/haptic_service.dart';
@@ -140,7 +142,22 @@ class NavTripPanel extends StatefulWidget {
     this.mapControls,
     this.hintTripId,
     this.nextRide,
+    this.notice,
+    this.onNoticeDismissed,
   });
+
+  /// What the closed panel turns into while driving (owner 2026-12-14,
+  /// drawing https://claude.ai/artifact/UGbzFQrRvTbcPANofmB7e7: "el panel
+  /// de abajo se transforma en el aviso"): an incident ahead, the "Evitar"
+  /// question, "Ruta cambiada". It takes the place of the ETA row and the
+  /// panel morphs to it and back (a cross-fade with a small lift, the
+  /// height gliding). Keyed: a new key is a new face, the same key only
+  /// re-lays its words. Null = the normal face.
+  final Widget? notice;
+
+  /// A swipe down on the closed panel while a [notice] is up — the driver
+  /// put the incident's card away.
+  final VoidCallback? onNoticeDismissed;
 
   final String etaLabel;
   final String riderName;
@@ -504,6 +521,12 @@ class _NavTripPanelState extends State<NavTripPanel>
       if (_drag < -_kCommitDrag || v < -_kCommitSpeed) {
         _openUp();
       } else if (_drag > 24 || v > _kCommitSpeed) {
+        // A swipe down puts an incident's card away (owner 2026-12-14).
+        if (_noticeShown && !_noShowShown) {
+          HapticService.lightImpact();
+          widget.onNoticeDismissed?.call();
+          return;
+        }
         _close();
       }
       return;
@@ -647,8 +670,9 @@ class _NavTripPanelState extends State<NavTripPanel>
           onVerticalDragEnd: _dragEnd,
           onVerticalDragCancel: _dragCancel,
           onTap: () {
-            // Driving, a tap on the closed panel opens the options too.
-            if (!_open && widget.moving) _openUp();
+            // Driving, a tap on the closed panel opens the options too —
+            // not on an incident's card, whose buttons are what a tap means.
+            if (!_open && widget.moving && !_noticeShown) _openUp();
           },
           // Floating with its margins and round corners when closed; edge to
           // edge, square at the bottom, when open — every step in between.
@@ -835,6 +859,44 @@ class _NavTripPanelState extends State<NavTripPanel>
           ? s.navStopOf(_firstName)
           : s.navDropOffName(_firstName));
 
+  /// An incident's card (or the "Evitar" question) is the face: only while
+  /// driving — at the pickup, a stop or the destination the face is theirs.
+  bool get _noticeShown =>
+      widget.notice != null && widget.stage == NavPanelStage.driving;
+
+  /// The face's row, or the [NavTripPanel.notice] in its place: a
+  /// cross-fade with a small lift (drawing YMCx5PLTySpygTJKRV4LCJ) while the
+  /// face's AnimatedSize glides the height — the panel transforms, it
+  /// never jumps. The incoming face alone sets the height.
+  Widget _withNotice(Widget row) {
+    final notice = _noticeShown ? widget.notice! : row;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 320),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      layoutBuilder: (cur, prev) => Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.bottomCenter,
+        children: [
+          for (final p in prev)
+            Positioned(left: 0, right: 0, bottom: 0, child: p),
+          if (cur != null) cur,
+        ],
+      ),
+      transitionBuilder: (child, anim) => FadeTransition(
+        opacity: anim,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.12),
+            end: Offset.zero,
+          ).animate(anim),
+          child: child,
+        ),
+      ),
+      child: notice,
+    );
+  }
+
   Widget _closedBody(S s) {
     final stage = widget.stage;
     final atPoint = stage != NavPanelStage.driving;
@@ -871,7 +933,8 @@ class _NavTripPanelState extends State<NavTripPanel>
         if (_waiting) _waitRow(s),
         Padding(
           padding: EdgeInsets.fromLTRB(18, 14, 18, atPoint ? 16 : 24),
-          child: Row(
+          child: _withNotice(Row(
+            key: const ValueKey('nav-face-normal'),
             children: [
               // Driving: ⋮ opens the options. Parked: the rider's photo —
               // tap for the rider's info (owner 2026-11-02).
@@ -927,7 +990,7 @@ class _NavTripPanelState extends State<NavTripPanel>
               const SizedBox(width: 14),
               _contactDisc(),
             ],
-          ),
+          )),
         ),
         if (stage == NavPanelStage.approaching)
           _goldButton(s.arrived, widget.onArrived),
@@ -1327,7 +1390,10 @@ class _NavTripPanelState extends State<NavTripPanel>
                   lead: _photo(44, onTap: () => _setMode(_Mode.profile)),
                   done: false,
                   title: s.navDropOffName(_firstName),
-                  lines: [widget.dropoffAddress, widget.dropoffNote.trim()],
+                  lines: [
+                    ..._addressLines(widget.dropoffAddress),
+                    widget.dropoffNote.trim(),
+                  ],
                   trailing: _airlineMark(widget.dropoffAddress),
                   acts: dropActs,
                   // On to the expand button under it (owner 2026-11-02:
@@ -1501,7 +1567,7 @@ class _NavTripPanelState extends State<NavTripPanel>
           lead: photo(),
           done: false,
           title: s.navDropOffName(first),
-          lines: [next.dropoffAddress],
+          lines: _addressLines(next.dropoffAddress),
           trailing: _airlineMark(next.dropoffAddress),
           line: false,
         ),
@@ -1512,9 +1578,21 @@ class _NavTripPanelState extends State<NavTripPanel>
   /// The airline's real mark at an airport drop-off ("FLL · Terminal 1 —
   /// United Airlines", owner 2026-11-16); null for an ordinary address, so
   /// its row stays as it was.
+  /// A cruise port reads its terminal over its line (2026-12-14, drawing
+  /// https://claude.ai/artifact/BT1ZYQ9U9JZ5Bx5qE686jx): "PortMiami ·
+  /// Terminal E" / "Carnival Cruise Line". Any other address: one line.
+  List<String> _addressLines(String address) {
+    final port = parseCruisePortLabel(address);
+    if (port == null) return [address];
+    return [port.title, if (port.lineName != null) port.lineName!];
+  }
+
   Widget? _airlineMark(String address) {
     final airline = airlineFromAddress(address);
-    return airline == null ? null : AirlineLogo(airline, size: 30);
+    // A cruise port: its line's mark (2026-12-14), else nothing.
+    return airline == null
+        ? terminalMarkFor(address, size: 30)
+        : AirlineLogo(airline, size: 30);
   }
 
   Widget _rowDivider() => Container(

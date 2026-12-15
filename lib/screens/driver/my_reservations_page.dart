@@ -17,7 +17,9 @@ import '../../utils/name_helper.dart' as nh;
 import '../../utils/reservation_times.dart';
 import '../../utils/server_time.dart';
 import '../../utils/vehicle_tier_style.dart';
+import '../../data/cruise_ports.dart' show cruiseLineFromAddress;
 import '../../widgets/airline_logo.dart';
+import '../../widgets/cruise_line_logo.dart' show CruiseLineLogo;
 import '../../widgets/neu_style.dart';
 import '../../widgets/tracking/rider_trip_sheet.dart' show RiderStopPin;
 import '../../widgets/verified_avatar.dart';
@@ -864,13 +866,17 @@ class _MyReservationsPageState extends State<MyReservationsPage>
           last: true,
           // The airline's real mark at the terminal (owner 2026-11-16); an
           // ordinary drop-off keeps the row as it was.
-          content: dropAirline == null
+          // A cruise port shows its line's mark the same way (2026-12-14).
+          content: dropAirline == null && cruiseLineFromAddress(dropAddr) == null
               ? text(dropTitle, dropAddr)
               : Row(
                   children: [
                     Expanded(child: text(dropTitle, dropAddr)),
                     const SizedBox(width: 10),
-                    AirlineLogo(dropAirline, size: 28),
+                    if (dropAirline != null)
+                      AirlineLogo(dropAirline, size: 28),
+                    if (dropAirline == null)
+                      CruiseLineLogo(cruiseLineFromAddress(dropAddr)!, size: 28),
                   ],
                 ),
         ),

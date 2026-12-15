@@ -36,17 +36,20 @@ void main() {
           reason: '$purple is the old dispatch purple — the agent bubble is '
               'gold like the rest of the brand');
     }
+    // 2026-12-14 redesign (drawing WScY7v9wH9VSBf8uEviVkE): every support
+    // bubble — robot or a person from the panel — is the same dark #26262F;
+    // the name above the group says who wrote. Still never purple.
     final start = src.indexOf('Widget _buildBubble(_ChatMsg msg)');
     final body = src.substring(start);
-    expect(body.contains('0xFF2A2210'), isTrue,
-        reason: 'the dispatch bubble keeps a distinct dark-gold tint');
+    expect(body.contains('0xFF26262F'), isTrue,
+        reason: 'support bubbles are the drawing\'s dark #26262F');
   });
 
   test('dispatch typing drives the indicator and the status line', () {
     expect(src.contains('bool _isDispatchTyping = false;'), isTrue);
     expect(src.contains('ApiService.getSupportTyping(_chatId!)'), isTrue,
         reason: 'the 3 s message poll must also poll the typing flag');
-    final status = src.indexOf("statusLabel = _isSpanish ? 'Escribiendo...' : 'Typing...';");
+    final status = src.indexOf('statusLabel = s.supportTyping;');
     expect(status, greaterThanOrEqualTo(0));
     final before = src.substring(status - 220, status);
     expect(before.contains('_isDispatchTyping'), isTrue,

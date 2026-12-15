@@ -12,6 +12,7 @@ import '../services/places_service.dart';
 import '../services/cache_service.dart';
 import '../services/socket_service.dart';
 import '../config/api_keys.dart';
+import '../data/cruise_ports.dart' show isCruisePortLabel;
 
 export '../models/ride_quote.dart';
 
@@ -720,6 +721,10 @@ class RiderTripController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   static bool _isAirport(String label) {
+    // A cruise port's label ("PortMiami · Terminal E — …") carries the word
+    // "Terminal" but is never an airport: picking the cruise line must not
+    // make the ride an airport one (price, Terms 5.5) — 2026-12-14.
+    if (isCruisePortLabel(label)) return false;
     final l = label.toLowerCase();
     return l.contains('airport') ||
         l.contains('aeropuerto') ||

@@ -1,4 +1,5 @@
 import 'local_cache.dart';
+import 'support_chat_model.dart';
 
 /// Last-known support chat + transcript, so CruiseSupportChatScreen can paint
 /// its first frame from memory/disk and refresh in the background
@@ -88,6 +89,10 @@ class SupportChatCache {
             'sender_name': r['sender_name'],
             'created_at': r['created_at'],
             'is_read': r['is_read'],
+            // Voice notes, the robot's quick replies and close / reopen
+            // marks (2026-12-14) — only when the row carries them.
+            for (final k in kSupportExtraMessageFields)
+              if (r[k] != null) k: supportPlainJson(r[k]),
           },
     ];
     final tail = list.length > maxMessages
@@ -95,6 +100,17 @@ class SupportChatCache {
         : list;
     _memMsgs[chatId] = tail;
     LocalCache.set(_msgKey(chatId), tail).catchError((_) {});
+  }
+
+  /// The chat closed (or was reopened by the panel): the menu entry must
+  /// not paint a closed chat as the one to keep talking in. The transcript
+  /// stays — closed chats are read in "Tus conversaciones".
+  static void markStatus(int chatId, String status) {
+    final last = lastChat();
+    if (last == null || (last['id'] as num?)?.toInt() != chatId) return;
+    final m = Map<String, dynamic>.from(last)..['status'] = status;
+    _memLast = m;
+    LocalCache.set(_lastKey, m).catchError((_) {});
   }
 
   /// Drop a chat's transcript (the server closed it and started a new one).

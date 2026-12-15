@@ -3,7 +3,7 @@ import '../config/app_theme.dart';
 import '../config/page_transitions.dart';
 import '../l10n/app_localizations.dart';
 import '../services/user_session.dart';
-import 'chat_screen.dart';
+import 'help_screen.dart' show CruiseSupportChatScreen;
 import 'welcome_screen.dart';
 
 class AccountDeactivatedScreen extends StatelessWidget {
@@ -23,11 +23,8 @@ class AccountDeactivatedScreen extends StatelessWidget {
         onPressed: () {
           Navigator.of(context).push(
             slideFromRightRoute(
-              const ChatScreen(
-                recipientName: 'Support',
-                avatarInitial: 'S',
-                isSupport: true,
-              ),
+              // The support chat every other entry uses (2026-12-14).
+              const CruiseSupportChatScreen(),
             ),
           );
         },

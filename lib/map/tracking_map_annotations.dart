@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 import '../models/lat_lng.dart';
 import '../widgets/map/circular_pin_renderer.dart';
+import '../data/cruise_ports.dart' show isCruisePortLabel;
 import '../utils/mapbox_safe.dart';
 
 /// ═══════════════════════════════════════════════════════════════════
@@ -326,6 +327,7 @@ class TrackingMapAnnotations {
       case _PinIcon.house:    circIcon = CircularPinIcon.home; break;
       case _PinIcon.store:    circIcon = CircularPinIcon.store; break;
       case _PinIcon.airplane: circIcon = CircularPinIcon.airplane; break;
+      case _PinIcon.anchor:   circIcon = CircularPinIcon.anchor; break;
       case _PinIcon.person:
         circIcon = isPickup ? CircularPinIcon.person : CircularPinIcon.flag;
         break;
@@ -431,6 +433,8 @@ class TrackingMapAnnotations {
   }
 
   _PinIcon _detectPinIcon(String label) {
+    // A cruise port's "Terminal E" is a ship's (2026-12-14).
+    if (isCruisePortLabel(label)) return _PinIcon.anchor;
     final l = label.toLowerCase();
     if (l.contains('airport') ||
         l.contains('terminal') ||
@@ -470,4 +474,4 @@ class TrackingMapAnnotations {
   bool get pickupRetired => _pickupRetired;
 }
 
-enum _PinIcon { house, store, airplane, person }
+enum _PinIcon { house, store, airplane, person, anchor }

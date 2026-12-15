@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../models/lat_lng.dart';
+import 'route_fillet.dart';
 
 /// The rider's car ALONG the route (owner 2026-11-05: "que se vea mucho más
 /// fluido el carrito avanzando al mismo tiempo que el conductor y cuando gire
@@ -27,8 +28,11 @@ import '../models/lat_lng.dart';
 /// Pure (no Flutter, no map): the rider tracking controller feeds it fixes
 /// and ticks it every frame; it is tested on its own.
 class RouteFollower {
-  RouteFollower({DateTime Function()? clock, this.sameClock = false})
-      : _now = clock ?? DateTime.now;
+  RouteFollower({
+    DateTime Function()? clock,
+    this.sameClock = false,
+    this.cornerReachM = riderCornerReachM,
+  }) : _now = clock ?? DateTime.now;
 
   final DateTime Function() _now;
 
@@ -49,11 +53,15 @@ class RouteFollower {
   /// follower steps aside (the free glide takes the car).
   static const double maxLateralM = 35;
 
-  /// How far before and after a corner the turn begins and ends.
-  static const double cornerReachM = 8;
+  /// How far before and after a corner the turn begins and ends. The
+  /// rider's car keeps [riderCornerReachM] (regla #63); the driver's arrow
+  /// turns wider, [FilletedRoute.navReachM], over the very curve its line
+  /// draws (owner 2026-12-14).
+  final double cornerReachM;
+  static const double riderCornerReachM = 8;
 
   /// A turn under this many degrees keeps its vertex (a slight bend).
-  static const double minTurnDeg = 8;
+  static const double minTurnDeg = FilletedRoute.minTurnDegDefault;
 
   /// The filter: a phone position along the street (σ, m), the phone's own
   /// speed reading (σ, m/s) and how hard a car changes speed (σ, m/s²).
@@ -95,6 +103,11 @@ class RouteFollower {
   double _refLat = 0, _refLng = 0, _kx = 1;
   final List<double> _x = [], _y = [], _s = [];
   int _hint = 0;
+  FilletedRoute _route = FilletedRoute.empty;
+
+  /// The rounded route this follower rides — the same geometry the driver's
+  /// navigation draws as its line ([FilletedRoute]); empty without a route.
+  FilletedRoute get route => _route;
 
   // The filter: progress and speed at the last fix, and their covariance.
   bool _filtered = false;
@@ -137,63 +150,22 @@ class RouteFollower {
     _x.clear();
     _y.clear();
     _s.clear();
+    _route = FilletedRoute.empty;
     _hint = 0;
     leaveRoute();
-    final clean = <LatLng>[
-      for (final p in pts)
-        if (p.latitude.isFinite && p.longitude.isFinite) p,
-    ];
-    if (clean.length < 2) return;
-    _refLat = clean.first.latitude;
-    _refLng = clean.first.longitude;
-    _kx = 111320.0 * math.cos(_refLat * math.pi / 180);
-    final xs = <double>[], ys = <double>[];
-    for (final p in clean) {
-      final x = (p.longitude - _refLng) * _kx;
-      final y = (p.latitude - _refLat) * 110540.0;
-      if (xs.isNotEmpty &&
-          math.sqrt(math.pow(x - xs.last, 2) + math.pow(y - ys.last, 2)) <
-              0.5) {
-        continue;
-      }
-      xs.add(x);
-      ys.add(y);
-    }
-    if (xs.length < 2) return;
-    _x.add(xs.first);
-    _y.add(ys.first);
-    for (var i = 1; i + 1 < xs.length; i++) {
-      final ax = xs[i] - xs[i - 1], ay = ys[i] - ys[i - 1];
-      final bx = xs[i + 1] - xs[i], by = ys[i + 1] - ys[i];
-      final la = math.sqrt(ax * ax + ay * ay);
-      final lb = math.sqrt(bx * bx + by * by);
-      final cos = ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0);
-      final turn = math.acos(cos) * 180 / math.pi;
-      if (turn < minTurnDeg) {
-        _x.add(xs[i]);
-        _y.add(ys[i]);
-        continue;
-      }
-      // A quadratic curve from `d` before the corner to `d` after it, the
-      // corner its control point: inside the bend by at most ~0.35·d.
-      final d = math.min(cornerReachM, math.min(la, lb) / 2);
-      final p0x = xs[i] - ax / la * d, p0y = ys[i] - ay / la * d;
-      final p2x = xs[i] + bx / lb * d, p2y = ys[i] + by / lb * d;
-      const steps = 8;
-      for (var k = 0; k <= steps; k++) {
-        final t = k / steps, m = 1 - t;
-        _x.add(m * m * p0x + 2 * m * t * xs[i] + t * t * p2x);
-        _y.add(m * m * p0y + 2 * m * t * ys[i] + t * t * p2y);
-      }
-    }
-    _x.add(xs.last);
-    _y.add(ys.last);
-    _s.add(0);
-    for (var i = 1; i < _x.length; i++) {
-      _s.add(_s.last +
-          math.sqrt(math.pow(_x[i] - _x[i - 1], 2) +
-              math.pow(_y[i] - _y[i - 1], 2)));
-    }
+    // Rounded by the shared helper: a quadratic curve from `d` before each
+    // corner to `d` after it (the corner its control point), inside the
+    // bend by at most ~0.35·d — the driver's line draws this same curve.
+    final r = FilletedRoute.of(pts,
+        reachM: cornerReachM, minTurnDeg: minTurnDeg);
+    _route = r;
+    if (r.isEmpty) return;
+    _refLat = r.refLat;
+    _refLng = r.refLng;
+    _kx = r.kx;
+    _x.addAll(r.xs);
+    _y.addAll(r.ys);
+    _s.addAll(r.s);
   }
 
   /// The driver left the route (or the screen has none usable): the free

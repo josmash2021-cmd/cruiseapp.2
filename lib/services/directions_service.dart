@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import '../map/nav_incidents.dart';
 import '../map/speed_limits.dart';
 import '../models/lat_lng.dart';
 import '../config/mapbox_config.dart';
@@ -37,11 +38,17 @@ class RouteResult {
     this.crossings = const [],
     this.estimated = false,
     this.speedLimits = SpeedLimits.empty,
+    this.incidents = const [],
   });
 
   /// The posted speed limit along the route (Mapbox `maxspeed`; others and
   /// unknown streets = none) — the sign above the nav's mph box.
   final SpeedLimits speedLimits;
+
+  /// The traffic incidents on the route (Mapbox `driving-traffic` legs'
+  /// `incidents`, owner 2026-12-14), each placed along [points] in route
+  /// order. Google/OSRM routes and other profiles carry none.
+  final List<NavIncident> incidents;
 
   /// Every intersection the route passes through, in route order (Mapbox
   /// only): a stop sign only counts at or just before one of these, in the
@@ -710,6 +717,7 @@ class DirectionsService {
     String? language,
     List<LatLng>? waypoints,
     double? originHeadingDeg,
+    List<LatLng> avoid = const [],
   }) async {
     try {
       // driving-traffic (user spec 2026-09-17): the plain 'driving' profile
@@ -731,6 +739,7 @@ class DirectionsService {
         '${profile == 'driving' ? '&annotations=maxspeed' : ''}'
         '${language != null ? '&language=$language' : ''}'
         '${mapboxBearingsParam(originHeadingDeg, 2 + (waypoints?.length ?? 0))}'
+        '${mapboxExcludeParam(avoid)}'
         '&access_token=${MapboxConfig.accessToken}',
       );
       debugPrint('[Route] Mapbox request URL: $url');
@@ -789,8 +798,52 @@ class DirectionsService {
         furniture: _parseMapboxFurniture(route),
         crossings: _parseMapboxCrossings(route),
         speedLimits: SpeedLimits.fromMapboxRoute(route),
+        incidents: NavIncidents.fromMapboxRoute(route),
       );
     } catch (_) {
+      return null;
+    }
+  }
+
+  /// Mapbox `exclude` for points the route must not pass ("point(lng lat)",
+  /// comma-separated, URL-encoded). Empty with none.
+  static String mapboxExcludeParam(List<LatLng> avoid) {
+    final pts = [
+      for (final p in avoid)
+        if (p.latitude.isFinite && p.longitude.isFinite)
+          'point(${p.longitude.toStringAsFixed(6)} ${p.latitude.toStringAsFixed(6)})',
+    ];
+    if (pts.isEmpty) return '';
+    return '&exclude=${Uri.encodeComponent(pts.join(','))}';
+  }
+
+  /// The way around an incident for the navigation's "Evitar" (owner
+  /// 2026-12-14): Mapbox `driving-traffic` alone with [avoid] excluded —
+  /// Google and OSRM cannot exclude a point, so they are never asked — and
+  /// leaving the way the car goes ([originHeadingDeg]). Never cached, never
+  /// throws: null on any failure or after [timeout].
+  Future<RouteResult?> getRouteAvoiding({
+    required LatLng origin,
+    required LatLng destination,
+    required List<LatLng> avoid,
+    List<LatLng>? waypoints,
+    String? language,
+    double? originHeadingDeg,
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    try {
+      final r = await _requestMapboxRoute(
+        origin: origin,
+        destination: destination,
+        language: language,
+        waypoints: waypoints,
+        originHeadingDeg: originHeadingDeg,
+        avoid: avoid,
+      ).timeout(timeout, onTimeout: () => null);
+      if (r == null || r.points.length < 2) return null;
+      return r;
+    } catch (e) {
+      debugPrint('[Route] avoid route failed: $e');
       return null;
     }
   }

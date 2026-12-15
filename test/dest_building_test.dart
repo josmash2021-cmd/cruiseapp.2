@@ -153,15 +153,20 @@ void main() {
     expect(created, greaterThan(-1));
     expect(created, lessThan(route), reason: 'the line and pins draw over it');
     expect(nav, contains("l.type == 'fill' && l.id.startsWith('building')"));
-    expect(nav, contains('DestBuilding.pick('));
+    // With its height, to raise it in 3D (owner 2026-12-14); the flat
+    // outline stays the fallback.
+    expect(nav, contains('DestBuilding.pickWithHeight('));
+    expect(nav, contains('final raised = await _bldg3d.show('));
     expect(nav, contains('unawaited(_findDestBuilding());'));
     expect(nav, contains('_bldgFillMgr = null;'),
         reason: 'a dead surface drops its handles (rule: stale handles)');
     // Every drawing of the line honours the cut; the route itself does not.
     expect(nav, contains('unawaited(_cutRouteTail());'));
-    expect(nav, contains(': DestBuilding.slice(pts, s, end)));'));
-    expect(nav, contains(
-        'end == null ? _routePts : DestBuilding.slice(_routePts, 0, end);'));
+    // Cut on the DRAWN line (corners rounded, owner 2026-12-14), in the
+    // raw route's metres; the raw slice is only the fallback.
+    expect(nav, contains('_replaceRouteGeometry(_drawnSlice(s, _drawEndS))'));
+    expect(nav, contains('final pts = _drawnSlice(0, _drawEndS);'));
+    expect(nav, contains('return DestBuilding.slice(_routePts, from, to);'));
     expect(nav, contains('identical(_tailCutFor, _routePts) ? _tailCutS : null;'),
         reason: 'a cut measured on an old line never trims a new one');
   });

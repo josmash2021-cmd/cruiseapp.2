@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 
 import '../../config/api_keys.dart';
@@ -14,12 +15,20 @@ import '../../config/map_theme.dart';
 import '../../config/mapbox_config.dart';
 import '../../l10n/app_localizations.dart';
 import '../../map/camera_action_gate.dart';
+import '../../map/dashed_route_line.dart';
 import '../../map/dest_building.dart';
+import '../../map/dest_building_3d.dart';
 import '../../map/driver_road_lock.dart';
 import '../../map/gradient_route_line.dart';
+import '../../l10n/nav_strings.dart';
 import '../../map/nav_dest_markers.dart';
+import '../../map/nav_evitar.dart';
+import '../../map/nav_incident_badge.dart';
+import '../../map/nav_incidents.dart';
 import '../../map/nav_off_route.dart';
+import '../../map/nav_sign_badges.dart';
 import '../../map/rider_arc.dart';
+import '../../map/route_fillet.dart';
 import '../../map/route_follower.dart';
 import '../../map/speed_limits.dart';
 import 'nav_speed_card.dart';
@@ -46,6 +55,7 @@ import '../../widgets/gold_location_dot.dart';
 import '../../widgets/map/circular_pin_renderer.dart';
 import '../../widgets/neu_style.dart';
 import '../../utils/fix_kinematics.dart';
+import 'nav_incident_faces.dart';
 import 'nav_trip_panel.dart';
 import 'zone_nav_panel.dart';
 
@@ -491,18 +501,19 @@ class DriverNavViewState extends State<DriverNavView>
   // The cover card's lift glides on this curve.
   static const Curve _camGlideCurve = Curves.easeInOutSine;
 
-  // Dynamic chase zoom: 16.8 at city pace, 16.3 past 20 m/s, 17.3 with a
+  // Dynamic chase zoom: 17.3 at city pace, 16.8 past 20 m/s, 17.8 with a
   // maneuver under 150 m — lerped at ≤0.5 zoom/sec, never a step. Owner
-  // request 2026-11-02 (screenshot: "como esta foto 2"): less tilt and a
-  // little further out, so more of the road ahead is on screen — replaces
-  // the 17.5 / 55 pose of 2026-10-28 (audit D6).
-  double _chaseZoom = 16.8;
-  static const _chaseZoomDefault = 16.8;
-  static const _chaseZoomFast = 16.3;
-  static const _chaseZoomManeuver = 17.3;
+  // 2026-12-14 (drawing https://claude.ai/artifact/UGbzFQrRvTbcPANofmB7e7):
+  // a little closer and more tilted, more of the street ahead and less of
+  // the sides — replaces the 16.8 / 45 pose of 2026-11-02 ("como esta foto
+  // 2"), the fast and maneuver zooms moved with it.
+  double _chaseZoom = 17.3;
+  static const _chaseZoomDefault = 17.3;
+  static const _chaseZoomFast = 16.8;
+  static const _chaseZoomManeuver = 17.8;
   static const _zoomLerpPerSec = 0.5;
-  // Chase tilt: 45° (same owner request as the zoom above).
-  static const _chasePitch = 45.0;
+  // Chase tilt: 52° (same owner drawing as the zoom above).
+  static const _chasePitch = 52.0;
 
   // Top-down at the point (owner design 2026-11-02, drawings 7 and 10):
   // ~200 m from the pickup or the stop, and while waiting there, the camera
@@ -516,6 +527,10 @@ class DriverNavViewState extends State<DriverNavView>
   DateTime? _pitchSince;
 
   bool get _pitchGliding => _pitchSince != null;
+
+  /// The live pitch, for the arrow overlay: it lies on the tilted street in
+  /// perspective (design D in 3D), so it redraws as the pitch glides.
+  final ValueNotifier<double> _arrowPitch = ValueNotifier<double>(_chasePitch);
 
   double get _pitchTarget {
     switch (_panelStage) {
@@ -546,6 +561,7 @@ class DriverNavViewState extends State<DriverNavView>
       _pitch = _pitchTo;
       _pitchSince = null;
     }
+    _arrowPitch.value = _pitch;
   }
 
   /// A stage or phase change may move the pitch target: wake the settle
@@ -560,9 +576,38 @@ class DriverNavViewState extends State<DriverNavView>
   // navigation map — overlay and native annotation alike.
   static const double _kNavArrowScale = 1.2;
 
-  /// How fast the arrow (and with it the map) may turn on the route —
-  /// a corner takes ~1.5-2 s, never a snap (owner 2026-12-12).
-  static const double _kAimMaxDegPerSec = 60;
+  /// How fast the drawn heading (and with it the map) may swing when its
+  /// source changes — the follower's curve, the road lock parked, the car
+  /// off the line: a glide, never a snap. Through a corner the curve itself
+  /// turns slower than this, so it adds no lag there.
+  static const double _kHeadingMaxDegPerSec = 120;
+
+  /// The arrow's heading as drawn, and the camera's (owner 2026-12-14,
+  /// drawing https://claude.ai/artifact/6dK7Fr3QhmqTdpcF6dg4Yg: "la flecha
+  /// apunta según la curva por donde va, no según una línea que mira 2
+  /// segundos adelante"). On the route, moving, it is the tangent of the
+  /// follower's rounded path under the arrow ([RouteFollower.bearing]); the
+  /// old chord to 2 s ahead pointed down the new street ~15 m before the
+  /// corner while the arrow still moved along the old one — it slid
+  /// sideways. Parked (under 2 m/s, back under 1.5), off the line, or
+  /// before the follower has a fix: the dot's own heading (the road lock,
+  /// the car's course) as before. Null until the first frame.
+  double? _headingShown;
+  DateTime? _headingAt;
+  bool _followerSteers = false;
+
+  double get _arrowBearing => _headingShown ?? _dot.bearing;
+
+  /// Where the drawn heading is heading: the follower's curve while it
+  /// steers, else the dot's own heading.
+  double get _headingTarget =>
+      _followerSteers && _follower.active ? _follower.bearing : _dot.bearing;
+
+  /// The drawn heading has reached its source (nothing left to glide).
+  bool get _headingSettled {
+    final shown = _headingShown;
+    return shown == null || _shortestArc(shown, _headingTarget).abs() < 0.1;
+  }
 
   // The map turns WITH the arrow, frame for frame (owner 2026-11-02: "que
   // gire junto con la cámara… no modo resorte… no que gire y se devuelva").
@@ -586,9 +631,11 @@ class DriverNavViewState extends State<DriverNavView>
   }
 
   bool get _camBearingSettled {
+    // A heading still gliding to its source needs frames even parked.
+    if (!_headingSettled) return false;
     final cur = _camBearing;
     if (cur == null) return true;
-    return _shortestArc(cur, _dot.bearing).abs() < 0.1 &&
+    return _shortestArc(cur, _arrowBearing).abs() < 0.1 &&
         _camBearingVel.abs() < 0.5;
   }
 
@@ -864,6 +911,53 @@ class DriverNavViewState extends State<DriverNavView>
   SpeedLimits _limits = SpeedLimits.empty;
   int? _speedLimitMph;
 
+  // ── Incidents on the route and "Evitar" (owner 2026-12-14, drawings
+  //    https://claude.ai/artifact/UGbzFQrRvTbcPANofmB7e7 — the panel turns
+  //    into the accident card —, 6WHpcmTZgxWTJwFsyTaLet / Qe7fUpYhWSFffaWy7ttQtQ
+  //    — the badge on the line — and the flow YMCx5PLTySpygTJKRV4LCJ: ask
+  //    first, switch fast, give the old route back if he keeps to it).
+  //    The incidents ride the same Mapbox answer as the route; the way
+  //    around is asked once per incident, off the frame path; any failure
+  //    is a debugPrint and the navigation goes on exactly as before. ──
+  List<NavIncident> _incidents = const [];
+  mapbox.PointAnnotationManager? _incidentMgr;
+  final Map<NavIncidentKind, Uint8List> _incidentBytes = {};
+  int _incidentDrawSeq = 0;
+  String _incidentDrawnSig = '';
+  DateTime _incidentDrawFailedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int? _incidentLayerState;
+  // Where the car is along the route, metres (the card's distance), and
+  // when that was last taken.
+  double _carS = 0;
+  DateTime _carSAt = DateTime.fromMillisecondsSinceEpoch(0);
+  // Bumped by every new plan: a way around asked for the plan before it
+  // is thrown away when it lands.
+  int _evitarPlan = 0;
+  // The incident the panel's card shows, its distance and the way around.
+  NavIncident? _cardIncident;
+  double _cardDistM = 0;
+  int? _cardAvoidMinutes;
+  final NavEvitar<_RouteBundle> _evitar = NavEvitar<_RouteBundle>();
+  AnimationController? _evitarDrain;
+  // The question is up: the camera shows the whole way around, and the
+  // incident's badge stays at any zoom.
+  bool _evitarPreview = false;
+  final DashedRouteLine _altLine = DashedRouteLine(
+    sourceId: 'nav-alt-src',
+    layerId: 'nav-alt-line',
+    above: 'nav-route-line',
+  );
+  // "Ruta cambiada" / "Sigues por la ruta anterior" for a moment.
+  ({bool changed, NavIncidentKind? kind, int minutes})? _routeNotice;
+  Timer? _routeNoticeTimer;
+  // The current route's crossings, kept to put the route back as it was.
+  List<LatLng> _routeCrossings = const [];
+  static const _evitarCamFlightMs = 400;
+  static const _evitarCamFlight = mapbox.EasingViewportTransition(
+    curve: Curves.easeInOutCubic,
+    duration: Duration(milliseconds: _evitarCamFlightMs),
+  );
+
   // The arrow ALONG the route (owner 2026-12-11, "quiero que sea smooth y
   // fluido no delay"): the dot's glide is straight lines between 1 Hz fixes
   // and its guess runs straight on — at a corner it overshot past the
@@ -875,7 +969,10 @@ class DriverNavViewState extends State<DriverNavView>
   // car turns, never backwards. The same follower now draws the driver's
   // arrow on the route, ticked every frame before the camera writes; off
   // the line (or before its first fix) the dot's glide still draws it.
-  final RouteFollower _follower = RouteFollower(sameClock: true);
+  // Corners rounded 12 m before to 12 m after (owner 2026-12-14), the
+  // same curve the line draws ([FilletedRoute]); the rider keeps 8 m.
+  final RouteFollower _follower =
+      RouteFollower(sameClock: true, cornerReachM: FilletedRoute.navReachM);
   List<LatLng>? _followerRoute;
   LatLng? _prevFixLL;
   double? _courseDeg;
@@ -959,6 +1056,12 @@ class DriverNavViewState extends State<DriverNavView>
   mapbox.PolylineAnnotationManager? _bldgLineMgr;
   LatLng? _bldgFor;
   bool _bldgDone = false;
+  // The same building raised in gold to its real height (owner 2026-12-14,
+  // drawing AUiBuRD95GJaiTYXTEsQtg) — only the current target; it rises
+  // once per destination ([_bldgRisenFor]). The flat outline above is the
+  // fallback when the style refuses the extrusion.
+  final DestBuilding3d _bldg3d = DestBuilding3d();
+  LatLng? _bldgRisenFor;
   bool _bldgBusy = false;
   DateTime _bldgLastTry = DateTime.fromMillisecondsSinceEpoch(0);
   List<String>? _buildingLayerIds;
@@ -1112,8 +1215,12 @@ class DriverNavViewState extends State<DriverNavView>
     _riderTicker?.dispose();
     _camSettleTicker?.dispose();
     _arrowScreenBearing.dispose();
+    _arrowPitch.dispose();
+    _bldg3d.forget();
     _dot.dispose();
     _roadLock.reset();
+    _routeNoticeTimer?.cancel();
+    _evitarDrain?.dispose();
     super.dispose();
   }
 
@@ -1184,6 +1291,7 @@ class DriverNavViewState extends State<DriverNavView>
         _bldgFillMgr = null;
         _bldgLineMgr = null;
         _bldgDone = false;
+        _bldg3d.forget();
         _polyMgr = null;
         _pointMgr = null;
         _signMgr = null;
@@ -1224,6 +1332,11 @@ class DriverNavViewState extends State<DriverNavView>
         if (_camState == _CamState.recentering) {
           _camState = _CamState.following;
         }
+        // The incidents' badges and the dashed way around died with it.
+        _incidentMgr = null;
+        _incidentLayerState = null;
+        _incidentDrawnSig = '';
+        _altLine.forget();
         setState(() => _mapMounted = false);
         await surfaceRemoved();
       },
@@ -1276,6 +1389,7 @@ class DriverNavViewState extends State<DriverNavView>
     _pointMgr = await ctrl.annotations.createPointAnnotationManager();
     // Under the car, over the line.
     _signMgr = await ctrl.annotations.createPointAnnotationManager();
+    _incidentMgr = await _newIncidentLayer(ctrl); // over the signs
     _carMgr = await ctrl.annotations.createPointAnnotationManager();
     _riderMgr = await ctrl.annotations.createPointAnnotationManager();
     try {
@@ -1326,6 +1440,29 @@ class DriverNavViewState extends State<DriverNavView>
       _snapToChasePose();
     }
     widget.onMapReady?.call();
+    // The incidents ahead, on a new surface too.
+    unawaited(_drawIncidents());
+  }
+
+  /// The incidents' own annotation layer (rule 17: a full redraw is
+  /// deleteAll + create), made between the signs and the car so the car is
+  /// above it. Null when the map refused it — then there are no badges.
+  Future<mapbox.PointAnnotationManager?> _newIncidentLayer(
+      mapbox.MapboxMap ctrl) async {
+    _incidentLayerState = null;
+    _incidentDrawnSig = '';
+    try {
+      final mgr = await ctrl.annotations.createPointAnnotationManager();
+      try {
+        await ctrl.style.setStyleLayerProperty(mgr.id, 'icon-allow-overlap', true);
+        await ctrl.style.setStyleLayerProperty(
+            mgr.id, 'icon-opacity-transition', {'duration': 400, 'delay': 0});
+      } catch (_) {}
+      return mgr;
+    } catch (e) {
+      debugPrint('[NavIncidents] badge layer failed: $e');
+      return null;
+    }
   }
 
   // ─────────────────────────────────────────────
@@ -1550,9 +1687,10 @@ class DriverNavViewState extends State<DriverNavView>
     // the line now. Everything that MEASURES keeps the raw fix: the
     // off-route check (which answers "did he take the exit or not" in real
     // time), the trim cursor and the arrival latch.
-    final snapped = _snapToNavRoute(fixLL);
     final speedNow = measuredSpeed ?? _speedMps;
     final course = _courseFrom(pos, fixLL, speedNow);
+    _checkEvitarRevert(pos, fixLL, course, speedNow); // before off-route
+    final snapped = _snapToNavRoute(fixLL);
     _updateDetach(pos, fixLL, snapped, course, speedNow);
     // Off the line the arrow is the real car, on its own course.
     final display = _offRouteDetached ? fixLL : snapped;
@@ -1598,6 +1736,7 @@ class DriverNavViewState extends State<DriverNavView>
     // extrapolated glide bled off.
     _setSpeed(measuredSpeed ?? _dot.speedMps);
     _updateManeuvers(fixLL);
+    _updateIncidents(fixLL);
     // Route-tangent heading at EVERY speed while on-route (see above).
     if (onRoute) {
       final h = _routeHeadingFor(fixLL);
@@ -1627,6 +1766,9 @@ class DriverNavViewState extends State<DriverNavView>
     if (limit != _speedLimitMph) setState(() => _speedLimitMph = limit);
     _checkArrival(pos);
     _checkOffRoute(fixLL);
+    // A parked car sends no dot frames: if this fix changed where the
+    // arrow should point, the settle ticker carries the glide.
+    _ensureCamSettle();
   }
 
   /// The arrow's DISPLAY position: ALWAYS the nearest point on the drawn
@@ -1674,57 +1816,51 @@ class DriverNavViewState extends State<DriverNavView>
     _renderPos = seed;
   }
 
-  /// Where the arrow points on the route while moving (owner 2026-11-02,
-  /// "que gire fluido… no que gire y se devuelva"): the chord to a point a
-  /// little ahead ALONG the line, through corners too. The road-lock
-  /// heading stops at a corner and jumped by the whole corner angle the
-  /// moment the car passed the vertex; this one turns continuously over the
-  /// last metres before it. Below 2 m/s it keeps the road-lock heading, so
-  /// a car waiting at a light before a turn never pre-rotates.
-  ///
-  /// Owner 2026-12-12, "no me gusta como hace los giros" (measured on the
-  /// real navigation: a 72° corner turned in 0.9 s at up to ~100°/s, and
-  /// the map swayed 5-20° each way over the polyline's little kinks). The
-  /// chord now runs from 0.8 s BEHIND the arrow to 2 s ahead of it (6-18 m
-  /// back, 18-55 m ahead): the kinks average out and a corner spreads over
-  /// ~1.8 s — it starts ~15 m before the vertex and ends ~6 m after. And it
-  /// never turns faster than [_kAimMaxDegPerSec]: a slew limit, not a
-  /// spring, so it never overshoots and never turns back.
+  /// Where the dot's own heading aims on the route. Moving, the tangent of
+  /// the follower's rounded path under the arrow — the curve the line draws
+  /// (owner 2026-12-14, drawing 6dK7Fr3QhmqTdpcF6dg4Yg): it turns WITH the
+  /// arrow's motion through a corner, never ahead of it. The chord to 2 s
+  /// ahead that it replaces (2026-12-12) pointed down the new street ~15 m
+  /// before the vertex while the arrow still moved along the old one, and
+  /// the arrow slid sideways. Below 2 m/s it keeps the road-lock heading,
+  /// so a car waiting at a light before a turn never pre-rotates. What is
+  /// DRAWN is [_arrowBearing] ([_stepArrowHeading]); this keeps the dot's
+  /// heading on the same curve, so handing back to it never jumps.
   double? _navAimBearing(LatLng onLine) {
     if (_routePts.length < 2 || _speedMps < 2.0) {
-      final held = _roadLockBearing;
-      // The slew picks up from what is on screen when the car moves again.
-      if (held != null) _aimOut = held;
-      return held;
-    }
-    final ahead = (_speedMps * 2.0).clamp(18.0, 55.0).toDouble();
-    final back = (_speedMps * 0.8).clamp(6.0, 18.0).toDouble();
-    final front = RouteSplice.pointAlong(_routePts, onLine, ahead);
-    final rear = RouteSplice.pointBehind(_routePts, onLine, back) ?? onLine;
-    if (front == null || RouteSplice.haversineM(rear, front.$1) < 3) {
       return _roadLockBearing;
     }
-    final b = Geolocator.bearingBetween(rear.latitude, rear.longitude,
-        front.$1.latitude, front.$1.longitude);
-    return _slewAim((b + 360) % 360);
+    if (!_offRouteDetached && _follower.active) return _follower.bearing;
+    return _roadLockBearing;
   }
 
-  /// The aim as last shown, and when — the slew limit's memory.
-  double? _aimOut;
-  DateTime? _aimAt;
-
-  /// Moves the shown aim toward [target] at most [_kAimMaxDegPerSec],
-  /// whatever the call rate (per fix and per frame both ask).
-  double _slewAim(double target) {
+  /// One step of the drawn heading ([_arrowBearing]), every frame before
+  /// the camera writes: toward the follower's curve while it steers, else
+  /// toward the dot's heading — at most [_kHeadingMaxDegPerSec], so a
+  /// change of source glides and never snaps.
+  void _stepArrowHeading() {
     final now = DateTime.now();
-    final prev = _aimOut;
-    final at = _aimAt;
-    _aimAt = now;
-    if (prev == null || at == null) return _aimOut = target;
-    final dt = (now.difference(at).inMicroseconds / 1e6).clamp(0.0, 0.5);
-    final diff = ((target - prev + 540) % 360) - 180;
-    final step = _kAimMaxDegPerSec * dt;
-    return _aimOut = (prev + diff.clamp(-step, step) + 360) % 360;
+    final onLine = !_offRouteDetached && _follower.active;
+    if (!onLine) {
+      _followerSteers = false;
+    } else if (_speedMps >= 2.0) {
+      _followerSteers = true;
+    } else if (_speedMps < 1.5) {
+      _followerSteers = false;
+    }
+    final target = _headingTarget;
+    final prev = _headingShown;
+    final at = _headingAt;
+    _headingAt = now;
+    if (!target.isFinite) return;
+    if (prev == null || at == null) {
+      _headingShown = target % 360;
+      return;
+    }
+    final dt = (now.difference(at).inMicroseconds / 1e6).clamp(0.0, 0.25);
+    final diff = _shortestArc(prev, target);
+    final step = _kHeadingMaxDegPerSec * dt;
+    _headingShown = (prev + diff.clamp(-step, step) + 360) % 360;
   }
 
   /// Where the opening camera centres: the arrow itself — the seeded dot,
@@ -1991,6 +2127,12 @@ class DriverNavViewState extends State<DriverNavView>
   /// Maneuver distance — imperial ALWAYS (user spec 2026-09-19, "en vez de
   /// metros sean millas asi tal cual"): feet under 0.1 mi, miles past it.
   String _fmtDist(double meters, S s) {
+    return _distLabel(meters);
+  }
+
+  /// [_fmtDist]'s words with no context (an incident's card measures on
+  /// every fix, outside build).
+  static String _distLabel(double meters) {
     final mi = meters / 1609.34;
     if (mi < 0.1) return '${(meters * 3.28084).round()} ft';
     return '${mi.toStringAsFixed(1)} mi';
@@ -2194,6 +2336,7 @@ class DriverNavViewState extends State<DriverNavView>
         break;
     }
     if (!mounted) return;
+    if (kind != _RouteFetchKind.backgroundFill) _evitarNewPlan();
     _reportNavRoute(etaSeconds: result.durationSeconds);
     _offlineKeepRoute = false;
     // A fresh line starts under the car: the arrow rides it again.
@@ -2228,6 +2371,11 @@ class DriverNavViewState extends State<DriverNavView>
     } else {
       _snapToChasePose();
     }
+    if (!mounted) return;
+    // This answer's incidents on the line drawn (owner 2026-12-14) — a new
+    // plan dropped any question and old route above.
+    _setRouteIncidents(result.incidents,
+        sameLine: identical(_routePts, result.points));
   }
 
   /// A dead network is two different problems: with a line on the map the
@@ -2308,6 +2456,9 @@ class DriverNavViewState extends State<DriverNavView>
     _trimS = 0; // leg flip: the erase cursor starts over with the new plan
     _routeLenM = 0;
     unawaited(_clearFurniture()); // and the signs of the old leg go with it
+    // …and its incidents, the question and the old route kept for it.
+    _evitarNewPlan();
+    _setRouteIncidents(const [], sameLine: true);
     unawaited(_clearRouteAnnotation());
     unawaited(_drawDestPin());
     _recomputeNavPhase();
@@ -2341,6 +2492,7 @@ class DriverNavViewState extends State<DriverNavView>
           seededSteps = true;
         }
         _setRouteFurniture(nr.furniture, crossings: nr.crossings);
+        _setRouteIncidents(nr.incidents, sameLine: true);
       }
     }
     _drawOnNext = true;
@@ -2397,25 +2549,24 @@ class DriverNavViewState extends State<DriverNavView>
     if (now.difference(_lastTrimAt).inMilliseconds < 250) return;
     final drawOn = _drawOnUntil;
     if (drawOn != null && now.isBefore(drawOn)) return;
-    final seg = RouteSplice.closestSegmentIndex(pts, pos);
-    final proj = RouteSplice.projectOnSegment(pos, pts[seg], pts[seg + 1]);
-    final s = _routeSOf(pts, seg, proj);
+    // On the DRAWN (rounded) line, in the raw route's metres.
+    final hit = _drawnRoute.project(pos);
+    if (hit == null) return; // a route too short to draw a curve
+    final s = hit.rawS;
+    final off = hit.distM;
     // Gates (user report 2026-09-25, "los semaforos solo salen cerca del
     // carro"): an off-line fix, or a self-crossing street where the car is
     // closest to a segment far ALONG the route, used to drag the cursor
     // hundreds of metres forward in one tick — every sign between the true
     // position and the leap point was permanently eaten, so top-down only
     // showed furniture right where the arrow was about to pass.
-    if (RouteSplice.haversineM(proj, pos) > 40) return; // fix off the line
+    if (off > 40) return; // fix off the line
     if (s - _trimS > 150) return; // self-crossing leap: never skip ahead
     if (s < _trimS - 2) return; // backward jitter: keep the longer line
     if (s - _trimS < 1.0) return; // sub-metre forward: not worth a write
     _trimS = s;
     _lastTrimAt = now;
-    final end = _drawEndS;
-    unawaited(_replaceRouteGeometry(end == null
-        ? [proj, ...pts.sublist(seg + 1)]
-        : DestBuilding.slice(pts, s, end)));
+    unawaited(_replaceRouteGeometry(_drawnSlice(s, _drawEndS)));
     // The signs are eaten with the line: what the driver already passed
     // disappears with the stretch of road behind him.
     final passed = _furniture.where((e) => e.s < _trimS - 5).toList();
@@ -2460,6 +2611,7 @@ class DriverNavViewState extends State<DriverNavView>
   /// the driver passes, exactly like the line behind him.
   void _setRouteFurniture(List<NavFurniture> furniture,
       {List<LatLng> crossings = const []}) {
+    _routeCrossings = crossings;
     unawaited(_clearFurniture());
     // Where the route crosses other roads, as arc-lengths on the drawn line.
     final cs = <double>[];
@@ -2619,103 +2771,58 @@ class DriverNavViewState extends State<DriverNavView>
           ? (_stopBytes ??= await _renderStopSignBytes())
           : (_signalBytes ??= await _renderTrafficLightBytes());
       if (!mounted || _signMgr != mgr) return;
+      if (bytes == null) continue; // the raster failed; the next draw retries
       try {
         sign.annot = await mgr.create(mapbox.PointAnnotationOptions(
           geometry: mapbox.Point(
               coordinates:
                   mapbox.Position(sign.f.at.longitude, sign.f.at.latitude)),
           image: bytes,
-          // 0.9 → 1.35 (user spec 2026-09-19): the iOS plugin reads image
-          // bytes at the device scale (×3), so 0.9 landed at ~11×18 pt —
-          // unreadably small at chase zoom.
-          iconSize: 1.35,
+          // Rasterised at the device's own pixel ratio (the plugin reads
+          // the bytes at device scale): at 1.0 the badge is its 38×42 pt,
+          // sharp (owner 2026-12-14).
+          iconSize: 1.0,
           // Standing ON its corner (owner 2026-11-02, "no aparecen en el
           // lugar exacto"): centred, the lower half of the upright icon
           // covered the road before the crossing and, in the tilted chase,
           // read as a light some metres short of it.
           iconAnchor: mapbox.IconAnchor.BOTTOM,
         ));
-      } catch (_) {
+      } catch (e) {
+        debugPrint('[Nav] sign create failed: $e');
         return; // surface died mid-draw — the next setup recreates
       }
     }
   }
 
-  /// Mini traffic light, reference-nav style: dark rounded head with the
-  /// three lamps and a white casing so it reads on the navy tiles.
-  Future<Uint8List> _renderTrafficLightBytes() async {
-    const double w = 36, h = 60;
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, w, h));
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-          const Rect.fromLTWH(2, 2, w - 4, h - 4), const Radius.circular(9)),
-      Paint()..color = Colors.white,
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-          const Rect.fromLTWH(4, 4, w - 8, h - 8), const Radius.circular(7)),
-      Paint()..color = const Color(0xFF1A1A1A),
-    );
-    const lamps = [Color(0xFFE5484D), Color(0xFFF5A524), Color(0xFF30A46C)];
-    for (var i = 0; i < 3; i++) {
-      canvas.drawCircle(
-          Offset(w / 2, 14.0 + i * 16), 6.5, Paint()..color = lamps[i]);
-    }
-    final img = await recorder.endRecording().toImage(w.toInt(), h.toInt());
-    final data = await img.toByteData(format: ui.ImageByteFormat.png);
-    return data!.buffer.asUint8List();
-  }
+  /// The device's pixel ratio for a sign raster (read once per raster,
+  /// outside build — maybeOf, regla #26).
+  double get _signPixelRatio =>
+      MediaQuery.maybeDevicePixelRatioOf(context) ?? 3.0;
 
-  /// Mini stop sign: red octagon, white border and inset ring.
-  Future<Uint8List> _renderStopSignBytes() async {
-    const double w = 56, h = 56;
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, w, h));
-    Path octagon(double inset) {
-      final c = const Offset(w / 2, h / 2);
-      final r = w / 2 - inset;
-      final path = Path();
-      for (var i = 0; i < 8; i++) {
-        final a = math.pi / 8 + i * math.pi / 4;
-        final p = c + Offset(math.cos(a), math.sin(a)) * r;
-        if (i == 0) {
-          path.moveTo(p.dx, p.dy);
-        } else {
-          path.lineTo(p.dx, p.dy);
-        }
-      }
-      return path..close();
-    }
+  /// The traffic light badge (owner 2026-12-14, "el logo del semáforo me
+  /// gustó"): navy disc, white ring, a dark body with three lens lamps,
+  /// standing on its white point. Null when the raster failed.
+  Future<Uint8List?> _renderTrafficLightBytes() =>
+      NavSignBadge.rasterize(stop: false, pixelRatio: _signPixelRatio);
 
-    canvas.drawPath(octagon(2), Paint()..color = Colors.white);
-    canvas.drawPath(octagon(5), Paint()..color = const Color(0xFFC81E1E));
-    canvas.drawPath(
-      octagon(9),
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6,
-    );
-    // The word, like the real sign (user reference 2026-09-25): at top-down
-    // zoom the bare octagon read as a red blob.
-    final tp = TextPainter(
-      text: const TextSpan(
-        text: 'STOP',
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: 13,
-          fontWeight: FontWeight.w900,
-          letterSpacing: 0.5,
-          height: 1.0,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, Offset((w - tp.width) / 2, (h - tp.height) / 2));
-    final img = await recorder.endRecording().toImage(w.toInt(), h.toInt());
-    final data = await img.toByteData(format: ui.ImageByteFormat.png);
-    return data!.buffer.asUint8List();
+  /// The stop badge: the same disc with the red octagon and STOP in
+  /// Inter 900. Null when the raster failed.
+  Future<Uint8List?> _renderStopSignBytes() async {
+    final ratio = _signPixelRatio;
+    TextStyle? face;
+    try {
+      face = GoogleFonts.inter(fontWeight: FontWeight.w900);
+      await GoogleFonts.pendingFonts([face])
+          .timeout(const Duration(seconds: 2));
+    } catch (e) {
+      // Offline first run: the platform's black weight reads the same.
+      debugPrint('[Nav] stop sign font not loaded: $e');
+      face = null;
+    }
+    if (!mounted) return null;
+    return NavSignBadge.rasterize(
+        stop: true, pixelRatio: ratio, stopTextStyle: face);
   }
 
   Future<void> _clearRouteAnnotation() async {
@@ -2748,12 +2855,32 @@ class DriverNavViewState extends State<DriverNavView>
       await _drawOnRoute(m);
       return;
     }
-    final end = _drawEndS;
-    final pts =
-        end == null ? _routePts : DestBuilding.slice(_routePts, 0, end);
+    final pts = _drawnSlice(0, _drawEndS);
     if (pts.length < 2) return;
     // False before the style has loaded: onStyleLoaded draws it again.
     await _routeLine.set(m, pts);
+  }
+
+  /// The route as drawn: its corners rounded on the very curve the arrow
+  /// rides (owner 2026-12-14, drawing 6dK7Fr3QhmqTdpcF6dg4Yg: "la línea
+  /// dorada dibuja esa misma curva") — the follower's own [FilletedRoute],
+  /// one computation, one geometry, so the arrow is always ON the line.
+  FilletedRoute get _drawnRoute {
+    _syncFollowerRoute();
+    return _follower.route;
+  }
+
+  /// The drawn line between raw-route arc lengths [from] and [to] (null =
+  /// to the end) — the units the trim, the tail cut and the signs use. A
+  /// route too short to round falls back to the raw line.
+  List<LatLng> _drawnSlice(double from, double? to) {
+    final r = _drawnRoute;
+    if (!r.isEmpty) {
+      final pts = r.sliceRaw(from, to);
+      if (pts.length >= 2) return pts;
+    }
+    if (from <= 0 && to == null) return _routePts;
+    return DestBuilding.slice(_routePts, from, to);
   }
 
   /// The first [meters] of [pts], the last point interpolated.
@@ -2780,10 +2907,7 @@ class DriverNavViewState extends State<DriverNavView>
   /// 1.4 s), then the full line is written once more so the last frame —
   /// the one most likely to be dropped — always lands.
   Future<void> _drawOnRoute(mapbox.MapboxMap m) async {
-    final end = _drawEndS;
-    final pts = end == null
-        ? List.of(_routePts)
-        : DestBuilding.slice(_routePts, 0, end);
+    final pts = List.of(_drawnSlice(0, _drawEndS));
     final total = _polylineLenM(pts);
     if (pts.length < 2 || total <= 0) return;
     if (!await _routeLine.set(m, _prefixOf(pts, math.min(2.0, total)))) {
@@ -2862,7 +2986,9 @@ class DriverNavViewState extends State<DriverNavView>
       if (!mounted || seq != _nextLegSeq) return;
     }
     final mgr = _polyMgr;
-    final geom = safeLineString(pts);
+    // Its corners rounded like the line it becomes at the flip.
+    final rounded = FilletedRoute.of(pts).points;
+    final geom = safeLineString(rounded.length >= 2 ? rounded : pts);
     if (mgr == null || geom == null) return;
     try {
       // Fades in over ~0.8 s.
@@ -2906,6 +3032,8 @@ class DriverNavViewState extends State<DriverNavView>
       _bldgDone = false;
       unawaited(fill.deleteAll().catchError((Object _) {}));
       unawaited(line.deleteAll().catchError((Object _) {}));
+      // The old leg's raised building goes with it.
+      if (_bldg3d.isShown) unawaited(_bldg3d.clear(map));
     }
     if (_bldgDone) return;
     final now = DateTime.now();
@@ -2940,12 +3068,32 @@ class DriverNavViewState extends State<DriverNavView>
       if (!mounted || _bldgFor != dest || !identical(fill, _bldgFillMgr)) {
         return;
       }
-      final rings = DestBuilding.pick(
+      final picked = DestBuilding.pickWithHeight(
           feats.map((f) => f?.queriedFeature.feature), dest);
-      if (rings == null) return; // its tiles may still be on the way
+      if (picked == null) return; // its tiles may still be on the way
+      final rings = picked.rings;
       // A retry after a failed create starts clean.
       await fill.deleteAll();
       await line.deleteAll();
+      // Raised in 3D under the route line, rising the first time; the flat
+      // outline only when the style refuses it.
+      final raised = await _bldg3d.show(
+        map,
+        rings,
+        height: picked.height,
+        minHeight: picked.minHeight,
+        rise: _bldgRisenFor != dest,
+        low: _overview,
+        below: [_routeLine.layerId, ...GradientRouteLine.aboveLayers],
+      );
+      if (!mounted || _bldgFor != dest || !identical(fill, _bldgFillMgr)) {
+        return;
+      }
+      if (raised) {
+        _bldgRisenFor = dest;
+        _bldgDone = true;
+        return;
+      }
       for (final ring in rings) {
         final pos = [
           for (final p in ring) mapbox.Position(p.longitude, p.latitude),
@@ -3031,15 +3179,24 @@ class DriverNavViewState extends State<DriverNavView>
         mapbox.RenderedQueryOptions(layerIds: layers, filter: null),
       );
       if (!mounted || !identical(pts, _routePts)) return;
-      _tailCutS = DestBuilding.tailCutS(
-          pts,
-          DestBuilding.footprints(
-              feats.map((f) => f?.queriedFeature.feature)),
-          tailM: _kTailCutM);
+      final footprints = DestBuilding.footprints(
+          feats.map((f) => f?.queriedFeature.feature));
+      // Measured on the line as DRAWN — a rounded corner cuts inside the
+      // bend and may near a corner building the raw line cleared — then
+      // brought back to the raw route's metres every cut is kept in.
+      final drawn = _drawnRoute;
+      if (drawn.isEmpty) {
+        _tailCutS =
+            DestBuilding.tailCutS(pts, footprints, tailM: _kTailCutM);
+      } else {
+        final cut = DestBuilding.tailCutS(drawn.points, footprints,
+            tailM: _kTailCutM);
+        _tailCutS = cut == null ? null : drawn.rawSAtLineM(cut);
+      }
       _tailCutFor = pts;
       final end = _tailCutS;
       if (end != null && _routeLine.isShown && _drawOnUntil == null) {
-        await _replaceRouteGeometry(DestBuilding.slice(pts, _trimS, end));
+        await _replaceRouteGeometry(_drawnSlice(_trimS, end));
       }
       // The stop ring moves to where the line now ends.
       if (end != null) unawaited(_drawDestPin());
@@ -3058,9 +3215,11 @@ class DriverNavViewState extends State<DriverNavView>
   LatLng get _stopPoint {
     if (_routePts.length < 2) return _dest;
     final end = _drawEndS;
-    return end == null
-        ? _routePts.last
-        : DestBuilding.pointAt(_routePts, end) ?? _routePts.last;
+    if (end == null) return _routePts.last;
+    // Where the DRAWN line ends (its corners rounded).
+    return _drawnRoute.pointAtRaw(end) ??
+        DestBuilding.pointAt(_routePts, end) ??
+        _routePts.last;
   }
 
   Future<void> _drawDestPin() async {
@@ -3299,13 +3458,15 @@ class DriverNavViewState extends State<DriverNavView>
   /// / overview the chase writes nothing at all.
   void _onDotFrame() {
     final dt = _dot.lastFrameDtSec;
-    // The follower steps first, so this frame's camera already has it.
+    // The follower steps first, so this frame's camera already has it —
+    // its place AND its heading (the curve's tangent under the arrow).
     _syncFollowerRoute();
     if (!_offRouteDetached && _follower.active) {
       _follower.tick(dt);
       final p = _follower.position;
       if (p != null) _renderPos = p;
     }
+    _stepArrowHeading();
     _chaseFrame(dt);
     _syncRiderArc();
   }
@@ -3320,6 +3481,7 @@ class DriverNavViewState extends State<DriverNavView>
     final lng = _renderPos?.longitude ?? _dot.lng;
     if (lat == null || lng == null) return;
     _stepPitch();
+    _stepArrowHeading();
     // Zoom lerps toward its target at ≤0.5/sec — a speed or maneuver change
     // is felt as a glide, never as a cut. dt is the dot ticker's own vsync
     // delta (already capped at 50 ms), never a wall clock read mid-frame.
@@ -3338,9 +3500,9 @@ class DriverNavViewState extends State<DriverNavView>
     _writeCamera(mapbox.CameraOptions(
       center: mapbox.Point(coordinates: mapbox.Position(lng, lat)),
       zoom: _chaseZoom,
-      // The map follows the arrow's bearing on a damped spring (2026-10-30,
-      // "como Google"); the overlay arrow shows the difference.
-      bearing: _followCamBearing(_dot.bearing),
+      // The map turns WITH the arrow, frame for frame: on screen the arrow
+      // always points up and the map turns under it.
+      bearing: _followCamBearing(_arrowBearing),
       pitch: _pitch,
       padding: mapbox.MbxEdgeInsets(
           top: topPad, left: 0, right: 0, bottom: _camLift.value),
@@ -3361,11 +3523,11 @@ class DriverNavViewState extends State<DriverNavView>
     final lng = _renderPos?.longitude ?? _dot.lng;
     if (lat == null || lng == null) return;
     final topPad = (MediaQuery.maybeOf(context)?.padding.top ?? 0) + 240;
-    _snapCamBearing(_dot.bearing);
+    _snapCamBearing(_arrowBearing);
     _writeCamera(mapbox.CameraOptions(
       center: mapbox.Point(coordinates: mapbox.Position(lng, lat)),
       zoom: _chaseZoom,
-      bearing: _dot.bearing,
+      bearing: _arrowBearing,
       pitch: _pitch,
       padding: mapbox.MbxEdgeInsets(
           top: topPad, left: 0, right: 0, bottom: _camLift.value),
@@ -3388,7 +3550,7 @@ class DriverNavViewState extends State<DriverNavView>
         lng: lng,
         lat: lat,
         zoom: _chaseZoom,
-        bearing: _dot.bearing,
+        bearing: _arrowBearing,
         pitch: _pitch,
         durationMs: durationMs,
       );
@@ -3472,7 +3634,7 @@ class DriverNavViewState extends State<DriverNavView>
     if (!isValidLatLng(lat, lng)) return;
     final img = _dot.currentBytesHiRes ?? _dot.currentBytes;
     if (img == null) return;
-    final bearing = _dot.bearing;
+    final bearing = _arrowBearing;
     // Sub-threshold gate: a parked car must not pay a native write per tick
     // (~0.1 m / 0.5°). The arrow keeps its last reliable bearing instead of
     // trembling with GPS noise — SmoothMotion already refuses GPS headings
@@ -3968,7 +4130,7 @@ class DriverNavViewState extends State<DriverNavView>
         lng: lng,
         lat: lat,
         zoom: _chaseZoom,
-        bearing: _dot.bearing,
+        bearing: _arrowBearing,
         pitch: _pitch,
         durationMs: _camFlightMs,
       );
@@ -4005,7 +4167,7 @@ class DriverNavViewState extends State<DriverNavView>
         center: mapbox.Point(
             coordinates: mapbox.Position(aim.longitude, aim.latitude)),
         zoom: _chaseZoom,
-        bearing: _dot.bearing,
+        bearing: _arrowBearing,
         pitch: _pitch,
         padding: EdgeInsets.only(top: topPad, bottom: _camBottomPad),
       ),
@@ -4021,7 +4183,7 @@ class DriverNavViewState extends State<DriverNavView>
     final v = _dot.speedMps;
     if (!v.isFinite || v < 1.5) return here;
     final lead = math.min(v, 40.0) * _camFlightMs / 1000;
-    final b = _dot.bearing * math.pi / 180;
+    final b = _arrowBearing * math.pi / 180;
     final cosLat = math.cos(here.latitude * math.pi / 180);
     if (cosLat.abs() < 1e-6) return here;
     final ahead = LatLng(
@@ -4045,7 +4207,13 @@ class DriverNavViewState extends State<DriverNavView>
   /// Lights and stops fade out for the route overview and back in for the
   /// drive (owner 2026-11-02: "como se ve en Lyft") — 0.4 s, on the layer.
   Future<void> _syncSignsShown() async {
+    // The incidents' badges follow the same rule (and stay up in the
+    // "Evitar" preview, which is the point of it).
+    unawaited(_syncIncidentShown());
     final map = _map;
+    // The raised building drops to a low block for the overview, so it
+    // never hides the route (owner drawing AUiBuRD95GJaiTYXTEsQtg).
+    if (!kIsWeb && map != null) unawaited(_bldg3d.setLow(map, _overview));
     final mgr = _signMgr;
     if (kIsWeb || map == null || mgr == null) return;
     final show = !_overview;
@@ -4067,7 +4235,7 @@ class DriverNavViewState extends State<DriverNavView>
     }
     // The blend landed on the arrow's bearing: the spring starts from there
     // and the overlay arrow points straight up (review 2026-10-30).
-    if (to == _CamState.following) _snapCamBearing(_dot.bearing);
+    if (to == _CamState.following) _snapCamBearing(_arrowBearing);
     _syncArrowOwner();
   }
 
@@ -4087,6 +4255,701 @@ class DriverNavViewState extends State<DriverNavView>
     if (_camState == _CamState.freeLook) return;
     setState(() => _camState = _CamState.freeLook);
     _syncArrowOwner();
+  }
+
+  // ─────────────────────────────────────────────
+  //  Incidents on the route + "Evitar" (owner 2026-12-14)
+  // ─────────────────────────────────────────────
+  //
+  // Nothing here may break, freeze or error a live trip: every call is
+  // guarded, the way around is fetched off the frame path, and on any
+  // failure the navigation simply has no badge, no card or no button.
+
+  /// [list] (one answer's incidents) on the line drawn now: as they come
+  /// when [sameLine], else each re-placed on [_routePts] (within 30 m, or
+  /// it belongs to another path and is left out). Redraws badges and card.
+  void _setRouteIncidents(List<NavIncident> list,
+      {required bool sameLine, LatLng? car}) {
+    try {
+      final pts = _routePts;
+      final out = <NavIncident>[];
+      if (pts.length >= 2) {
+        for (final i in list) {
+          if (sameLine) {
+            out.add(i);
+            continue;
+          }
+          final seg = RouteSplice.closestSegmentIndex(pts, i.at);
+          final proj =
+              RouteSplice.projectOnSegment(i.at, pts[seg], pts[seg + 1]);
+          if (RouteSplice.haversineM(proj, i.at) > 30) continue;
+          out.add(i.placedAt(proj, _routeSOf(pts, seg, proj)));
+        }
+      }
+      _incidents = out;
+      _carS = pts.length >= 2
+          ? NavEvitar.sAlong(pts, car ?? _driverLatLng())
+          : 0;
+      _carSAt = DateTime.now();
+      final shown = out.where((i) => i.shown).length;
+      if (shown > 0) {
+        debugPrint('[NavIncidents] $shown to mark of ${out.length} on the route');
+      }
+    } catch (e) {
+      debugPrint('[NavIncidents] placing failed: $e');
+      _incidents = const [];
+    }
+    _incidentDrawnSig = '\u0000'; // whatever is drawn is stale
+    unawaited(_drawIncidents());
+    _refreshIncidentCard();
+  }
+
+  /// Every fix: where the car is along the route, the incidents it passed
+  /// (gone from the map and the card, never asked again) and the card.
+  void _updateIncidents(LatLng fix) {
+    if (_zone) return;
+    // The question's 10 s ran out — the drain says so first; this is the
+    // net under a muted ticker.
+    if (_evitar.askExpired()) _evitarKeep();
+    if (_incidents.isEmpty) {
+      if (_cardIncident != null) _refreshIncidentCard(fix: fix);
+      return;
+    }
+    final pts = _routePts;
+    if (pts.length < 2) return;
+    try {
+      final seg = RouteSplice.closestSegmentIndex(pts, fix);
+      final proj = RouteSplice.projectOnSegment(fix, pts[seg], pts[seg + 1]);
+      if (RouteSplice.haversineM(proj, fix) <= 40) {
+        final s = _routeSOf(pts, seg, proj);
+        final now = DateTime.now();
+        // A self-crossing street can project far ahead for a fix: no leap
+        // faster than a car could have made it is taken.
+        final dt = now.difference(_carSAt).inMilliseconds / 1000.0;
+        if (s - _carS <= math.max(300.0, 70.0 * dt)) {
+          _carS = s;
+          _carSAt = now;
+        }
+      }
+      for (final i in _incidents) {
+        if (!i.shown || _evitar.isDone(i.id)) continue;
+        if (!NavIncidents.passed(i, _carS)) continue;
+        final wasAsked = _evitar.askingId == i.id;
+        _evitar.dismiss(i.id);
+        if (wasAsked) {
+          _evitarDrain?.stop();
+          _endEvitarPreview();
+        }
+      }
+      if (_aheadSig() != _incidentDrawnSig) unawaited(_drawIncidents());
+    } catch (e) {
+      debugPrint('[NavIncidents] update failed: $e');
+    }
+    _refreshIncidentCard(fix: fix);
+  }
+
+  String _aheadSig() =>
+      NavIncidents.ahead(_incidents, _carS).map((i) => i.id).join('|');
+
+  /// The panel's card: the nearest incident ahead within 2 km while
+  /// driving (none at the pickup, a stop or the end), its distance along
+  /// the route and — when the way around is stored and still starts under
+  /// the car — the minutes "Evitar" saves. Rebuilds only on a change.
+  void _refreshIncidentCard({LatLng? fix}) {
+    if (!mounted) return;
+    try {
+      final driving = !_zone &&
+          _panelStage == NavPanelStage.driving &&
+          !_endRouteVisible;
+      final askingId = _evitar.askingId;
+      if (!driving && askingId != null) {
+        // The leg moved on under the question: the route stays.
+        _evitarDrain?.stop();
+        _evitar.keep();
+        _endEvitarPreview();
+      }
+      NavIncident? card;
+      if (driving) {
+        final asked = _evitar.askingId;
+        if (asked != null) {
+          for (final i in _incidents) {
+            if (i.id == asked) card = i;
+          }
+          card ??= _cardIncident?.id == asked ? _cardIncident : null;
+        } else {
+          card = NavIncidents.nearestAhead(_incidents, _carS,
+              skip: _evitar.doneIds);
+        }
+      }
+      // Asked from a fix only: [_updateManeuvers] has just measured this
+      // route's minutes — right after a new line they are the old one's.
+      if (fix != null && card != null && _evitar.shouldRequest(card.id)) {
+        unawaited(_requestAvoid(card));
+      }
+      int? avoid;
+      if (card != null) {
+        final alt = _evitar.offerFor(card.id);
+        final saving = _evitar.savingSecs(card.id);
+        final here = fix ?? _renderPos ?? _driverLatLng();
+        if (alt != null &&
+            saving != null &&
+            RouteSplice.distanceToPolylineM(alt.points, here) <=
+                NavEvitar.onAltM) {
+          avoid = NavEvitar.savingMinutes(saving);
+        }
+      }
+      final dist = card == null ? 0.0 : math.max(0.0, card.s - _carS);
+      final same = card?.id == _cardIncident?.id &&
+          avoid == _cardAvoidMinutes &&
+          _distLabel(dist) == _distLabel(_cardDistM);
+      _cardDistM = dist;
+      if (same) return;
+      setState(() {
+        _cardIncident = card;
+        _cardAvoidMinutes = avoid;
+      });
+    } catch (e) {
+      debugPrint('[NavIncidents] card failed: $e');
+    }
+  }
+
+  /// The way around [inc], asked ONCE (owner: "pide la ruta una vez y la
+  /// guarda") — Mapbox with the incident's point excluded, leaving the way
+  /// the car goes. Kept only when it beats the current route by a minute.
+  Future<void> _requestAvoid(NavIncident inc) async {
+    if (kIsWeb || _zone) return;
+    final eta = _remainSecs;
+    // Nothing to compare with yet (no minutes): asked on a later fix.
+    if (eta <= 0 || _routePts.length < 2) return;
+    _evitar.markRequested(inc.id);
+    final plan = _evitarPlan;
+    final dest = _dest;
+    final stop = _routeStop;
+    final origin = _renderPos ?? _driverLatLng();
+    final heading = _speedMps >= NavOffRoute.minSpeedMps
+        ? (_courseDeg ?? _arrowBearing)
+        : _arrowBearing;
+    final lang = Localizations.maybeLocaleOf(context)?.languageCode;
+    try {
+      final alt = await DirectionsService(ApiKeys.webServices).getRouteAvoiding(
+        origin: origin,
+        destination: dest,
+        avoid: [inc.at],
+        waypoints: stop == null ? null : [stop],
+        language: lang,
+        originHeadingDeg: heading,
+      );
+      if (!mounted || plan != _evitarPlan) return;
+      final kept = _evitar.offerIfFaster(inc.id, alt, currentEtaSecs: eta);
+      debugPrint('[NavIncidents] way around ${inc.type} ${inc.id}: ${kept ? 'saves ${_evitar.savingSecs(inc.id)} s' : alt == null ? 'none' : 'not faster (${alt.durationSeconds} s vs $eta s)'}');
+      if (kept) _refreshIncidentCard();
+    } catch (e) {
+      debugPrint('[NavIncidents] way around failed: $e');
+    }
+  }
+
+  /// The badges of the incidents still ahead, on their own manager: all of
+  /// them cleared, then the set drawn (rule 17 — a delete that fails
+  /// silently never leaves a second badge behind).
+  Future<void> _drawIncidents() async {
+    if (kIsWeb) return;
+    final mgr = _incidentMgr;
+    if (mgr == null || !mounted) return;
+    // A surface that refuses the draw is not asked again on every fix.
+    if (DateTime.now().difference(_incidentDrawFailedAt) <
+        const Duration(seconds: 3)) {
+      return;
+    }
+    final seq = ++_incidentDrawSeq;
+    final ahead = NavIncidents.ahead(_incidents, _carS);
+    _incidentDrawnSig = ahead.map((i) => i.id).join('|');
+    try {
+      await mgr.deleteAll().timeout(_annotIpcTimeout);
+      if (!mounted || seq != _incidentDrawSeq || !identical(mgr, _incidentMgr)) {
+        return;
+      }
+      if (ahead.isEmpty) return;
+      final ratio = _signPixelRatio;
+      final opts = <mapbox.PointAnnotationOptions>[];
+      for (final i in ahead) {
+        final kind = i.kind;
+        if (kind == null) continue;
+        var bytes = _incidentBytes[kind];
+        if (bytes == null) {
+          bytes = await NavIncidentBadge.rasterize(kind: kind, pixelRatio: ratio);
+          if (!mounted) return;
+          if (bytes == null) continue; // the next draw tries again
+          _incidentBytes[kind] = bytes;
+        }
+        final pt = safePoint(i.at.longitude, i.at.latitude);
+        if (pt == null) continue;
+        opts.add(mapbox.PointAnnotationOptions(
+          geometry: pt,
+          image: bytes,
+          // Rasterised at the device's ratio: 1.0 = its 58×110 pt, sharp.
+          iconSize: 1.0,
+          // The box is twice the tip's height: its centre IS the tip.
+          iconAnchor: mapbox.IconAnchor.CENTER,
+        ));
+      }
+      // Checked right before the create: a newer draw already sent its
+      // deleteAll after this point, so nothing is left doubled.
+      if (opts.isEmpty ||
+          !mounted ||
+          seq != _incidentDrawSeq ||
+          !identical(mgr, _incidentMgr)) {
+        return;
+      }
+      await mgr.createMulti(opts).timeout(_annotIpcTimeout);
+    } catch (e) {
+      debugPrint('[NavIncidents] badge draw failed: $e');
+      _incidentDrawnSig = ''; // a later fix draws again
+      _incidentDrawFailedAt = DateTime.now();
+    }
+  }
+
+  /// Badges like the signs: gone in the route overview and under street
+  /// zoom — except in the "Evitar" preview, which shows what is avoided.
+  Future<void> _syncIncidentShown() async {
+    final map = _map;
+    final mgr = _incidentMgr;
+    if (kIsWeb || map == null || mgr == null) return;
+    final anyZoom = _evitarPreview;
+    final show = !_overview || _evitarPreview;
+    final state = (show ? 1 : 0) | (anyZoom ? 2 : 0);
+    if (_incidentLayerState == state) return;
+    _incidentLayerState = state;
+    try {
+      await map.style.setStyleLayerProperty(
+          mgr.id, 'minzoom', anyZoom ? 0.0 : _kSignsMinZoom);
+      await map.style
+          .setStyleLayerProperty(mgr.id, 'icon-opacity', show ? 1.0 : 0.0);
+    } catch (_) {
+      _incidentLayerState = null;
+    }
+  }
+
+  /// "Evitar": the question goes up at once (the way around is already
+  /// here — no request), its 10 s start draining, and the camera opens on
+  /// the whole new route, dashed, in 0.4 s. Nothing changes yet.
+  void _onEvitarTap() {
+    final inc = _cardIncident;
+    if (inc == null || !_evitar.ask(inc.id)) return;
+    HapticService.lightImpact();
+    final drain = _evitarDrain ??=
+        AnimationController(vsync: this, duration: NavEvitar.askFor)
+          ..addStatusListener((st) {
+            if (st == AnimationStatus.dismissed && mounted && _evitar.asking) {
+              _evitarKeep();
+            }
+          });
+    drain.reverse(from: 1.0);
+    setState(() {});
+    unawaited(_showEvitarPreview(inc));
+  }
+
+  Future<void> _showEvitarPreview(NavIncident inc) async {
+    final alt = _evitar.offerFor(inc.id);
+    final map = _map;
+    if (kIsWeb || alt == null || map == null || !_mapMounted) return;
+    try {
+      final here = _renderPos ?? _driverLatLng();
+      final from = NavEvitar.sAlong(alt.points, here);
+      final rest = DestBuilding.slice(alt.points, from, null);
+      final line = rest.length >= 2 ? rest : alt.points;
+      _flyToEvitarPreview([...line, here]);
+      final rounded = FilletedRoute.of(line).points;
+      await _altLine.set(map, rounded.length >= 2 ? rounded : line);
+      // Answered (or gone) while it was drawing: it comes off again.
+      if (mounted && !_evitar.asking && identical(map, _map)) {
+        unawaited(_altLine.hide(map));
+      }
+    } catch (e) {
+      debugPrint('[NavIncidents] preview failed: $e');
+    }
+  }
+
+  /// The camera opens on [pts] — the way around to the destination pin and
+  /// the car — keeping the driver's direction up, flat, in 0.4 s (one
+  /// native flight, like the overview). The chase stands aside meanwhile.
+  void _flyToEvitarPreview(List<LatLng> pts) {
+    final media = MediaQuery.maybeOf(context);
+    if (media == null || pts.isEmpty) return;
+    final inset = _overviewInsets(media);
+    final bearing = _camBearing ?? _arrowBearing;
+    final fit = NavEvitar.fitRotated(
+      points: pts,
+      viewportWidth: media.size.width,
+      viewportHeight: media.size.height,
+      bearing: bearing,
+      top: inset.top,
+      left: 48,
+      right: 48,
+      // The question's face is ~66 pt taller than the card it replaces.
+      bottom: math.max(inset.bottom, _panelRestH + 24 + 66),
+      maxZoom: 17,
+    );
+    if (fit == null) return;
+    _camFlightTimer?.cancel();
+    _cameraActionGate.begin();
+    setState(() {
+      _overview = true;
+      _camState = _CamState.freeLook;
+      _evitarPreview = true;
+    });
+    unawaited(_syncSignsShown());
+    _syncArrowOwner();
+    // A chase write still queued would land after take-off and cancel it.
+    _pendingCamWrite = null;
+    _flyViewportQuick(mapbox.CameraViewportState(
+      center: mapbox.Point(
+          coordinates:
+              mapbox.Position(fit.center.longitude, fit.center.latitude)),
+      zoom: fit.zoom,
+      bearing: bearing,
+      pitch: 0,
+      padding: EdgeInsets.zero,
+    ));
+  }
+
+  /// [_flyViewport] in 0.4 s — the "Evitar" preview's flights (owner: "que
+  /// sea rápido"). The same landing: idle viewport, the chase owns it.
+  void _flyViewportQuick(mapbox.ViewportState to, {VoidCallback? onLanded}) {
+    if (!mounted) return;
+    setStateWithViewportAnimation(
+      () => _viewport = to,
+      transition: _evitarCamFlight,
+      completion: (landed) {
+        if (!mounted) return;
+        if (identical(_viewport, to)) {
+          setState(() => _viewport = const mapbox.IdleViewportState());
+        }
+        if (landed) onLanded?.call();
+      },
+    );
+  }
+
+  /// Back to the chase in 0.4 s after the preview — [_recenter]'s one
+  /// native flight, quicker and without its haptic (the button that
+  /// answered gave one), met where the car will be when it lands.
+  void _recenterQuick() {
+    final seq = _cameraActionGate.begin();
+    _camFlightTimer?.cancel();
+    final lat = _renderPos?.latitude ?? _dot.lat;
+    final lng = _renderPos?.longitude ?? _dot.lng;
+    if (kIsWeb || _map == null || lat == null || lng == null) {
+      _settleFollowing();
+      return;
+    }
+    setState(() {
+      _overview = false;
+      _camState = _CamState.recentering;
+    });
+    unawaited(_syncSignsShown());
+    _syncArrowOwner();
+    _pendingCamWrite = null;
+    var aim = LatLng(lat, lng);
+    final v = _dot.speedMps;
+    if (v.isFinite && v >= 1.5 && _routePts.length >= 2 && !_offRouteDetached) {
+      final step = RouteSplice.pointAlong(
+          _routePts, aim, math.min(v, 40.0) * _evitarCamFlightMs / 1000);
+      if (step != null) aim = step.$1;
+    }
+    final topPad = (MediaQuery.maybeOf(context)?.padding.top ?? 0) + 240;
+    void land() {
+      if (!mounted ||
+          !_cameraActionGate.isCurrent(seq) ||
+          _camState != _CamState.recentering) {
+        return;
+      }
+      _endRecenterBlend(_CamState.following);
+      _snapToChasePose();
+    }
+
+    _flyViewportQuick(
+      mapbox.CameraViewportState(
+        center:
+            mapbox.Point(coordinates: mapbox.Position(aim.longitude, aim.latitude)),
+        zoom: _chaseZoom,
+        bearing: _arrowBearing,
+        pitch: _pitch,
+        padding: EdgeInsets.only(top: topPad, bottom: _camBottomPad),
+      ),
+      onLanded: land,
+    );
+    _camFlightTimer =
+        Timer(const Duration(milliseconds: _evitarCamFlightMs + 300), land);
+  }
+
+  /// The dashed proposal off the map, and the camera back to the chase in
+  /// 0.4 s.
+  void _endEvitarPreview() {
+    final map = _map;
+    if (map != null && !kIsWeb) unawaited(_altLine.hide(map));
+    if (!_evitarPreview) return;
+    _evitarPreview = false;
+    unawaited(_syncIncidentShown());
+    if (mounted && (_overview || _camState != _CamState.following)) {
+      _recenterQuick();
+    }
+  }
+
+  /// "Seguir igual" — or the 10 s ran out: the route stays, and this
+  /// incident is never offered again.
+  void _evitarKeep() {
+    if (!_evitar.asking) return;
+    _evitarDrain?.stop();
+    _evitar.keep();
+    _endEvitarPreview();
+    if (mounted) setState(() {});
+    _refreshIncidentCard();
+  }
+
+  /// "Cambiar ruta": the stored way around becomes the route right now —
+  /// no request —, the old one is kept to give back, the camera goes back
+  /// to the chase and the panel says "Ruta cambiada" for a moment.
+  void _evitarChange() {
+    final id = _evitar.askingId;
+    final kind = _cardIncident?.kind;
+    final alt = _evitar.change();
+    _evitarDrain?.stop();
+    if (id == null || alt == null || alt.points.length < 2) {
+      _endEvitarPreview();
+      if (mounted) setState(() {});
+      return;
+    }
+    HapticService.lightImpact();
+    var minutes = ((alt.durationSeconds ?? 0) / 60).ceil();
+    try {
+      final car = _renderPos ?? _driverLatLng();
+      _evitar.rememberPrevious(_snapshotRoute(), incidentId: id);
+      _applyRouteBundle(_RouteBundle.fromResult(alt), car);
+      if (_remainSecs > 0) minutes = (_remainSecs / 60).ceil();
+      debugPrint('[NavIncidents] route changed around $id');
+    } catch (e) {
+      debugPrint('[NavIncidents] change failed: $e');
+    }
+    _endEvitarPreview();
+    _showRouteNotice(
+      changed: true,
+      kind: kind,
+      minutes: minutes,
+      hold: const Duration(milliseconds: 800),
+    );
+  }
+
+  /// After "Cambiar ruta" (owner 2026-12-14, video 2): the car left the new
+  /// line while riding the old one, its way — the old route comes back at
+  /// once, no request, "Sigues por la ruta anterior". On neither line the
+  /// normal off-route rules reroute as always.
+  void _checkEvitarRevert(
+      Position pos, LatLng fix, double? course, double speedMps) {
+    if (_zone || _navArrived || !_evitar.hasPrevious) return;
+    final prev = _evitar.previous;
+    final newPts = _routePts;
+    if (prev == null || newPts.length < 2 || prev.points.length < 2) return;
+    try {
+      final distOld = RouteSplice.distanceToPolylineM(prev.points, fix);
+      if (distOld > 300) {
+        // Plainly committed to another road: the old route is no use now.
+        _evitar.forgetPrevious();
+        return;
+      }
+      final distNew = RouteSplice.distanceToPolylineM(newPts, fix);
+      if (distNew < NavOffRoute.detachM) return;
+      LatLng onLine(List<LatLng> pts) {
+        final seg = RouteSplice.closestSegmentIndex(pts, fix);
+        return RouteSplice.projectOnSegment(fix, pts[seg], pts[seg + 1]);
+      }
+
+      if (!NavEvitar.backToOld(
+        distNewM: distNew,
+        course: course,
+        wayNew: NavOffRoute.routeWayAt(newPts, onLine(newPts)),
+        speedMps: speedMps,
+        accuracyM: pos.accuracy,
+        distOldM: distOld,
+        wayOld: NavOffRoute.routeWayAt(prev.points, onLine(prev.points)),
+      )) {
+        return;
+      }
+      final back = _evitar.takePrevious();
+      if (back == null) return;
+      _applyRouteBundle(back, fix);
+      debugPrint('[NavIncidents] kept to the old road: its route is back');
+      _showRouteNotice(
+        changed: false,
+        minutes:
+            ((_remainSecs > 0 ? _remainSecs : (back.etaSecs ?? 60)) / 60).ceil(),
+        hold: const Duration(milliseconds: 1500),
+      );
+    } catch (e) {
+      debugPrint('[NavIncidents] revert check failed: $e');
+    }
+  }
+
+  /// The route as it is now, to put back as it was.
+  _RouteBundle _snapshotRoute() => _RouteBundle(
+        points: _routePts,
+        routeLenM: _routeLenM,
+        steps: _navProgress?.steps ?? const [],
+        limits: _limits,
+        furniture: [for (final e in _furniture) e.f],
+        crossings: _routeCrossings,
+        incidents: _incidents,
+        etaSecs: _remainSecs > 0 ? _remainSecs : null,
+      );
+
+  /// Makes [b] the route under the car at [car] at once — no request: the
+  /// line from the car on, its turns from the next one, its limits, signs
+  /// and incidents. Goes to the trip panel's map like any new line.
+  void _applyRouteBundle(_RouteBundle b, LatLng car) {
+    // A reroute still on the wire answers for the plan this replaces.
+    if (_routeFetching) {
+      _rerouteSeq++;
+      _routeFetching = false;
+      _rerouting = false;
+    }
+    _offRouteDetached = false;
+    _offRouteSince = null;
+    _routePts = b.points;
+    _routeLenM = b.routeLenM > 0 ? b.routeLenM : _polylineLenM(b.points);
+    final carS = NavEvitar.sAlong(b.points, car);
+    // The erase cursor starts at the car: the trim never leaps 150 m.
+    _trimS = math.max(0.0, carS - 2);
+    _limits = b.limits;
+    _speedLimitMph = _limits.at(car);
+    _navProgress = b.steps.length < 2
+        ? null
+        : NavProgress(NavEvitar.stepsFrom(b.steps, b.points, carS));
+    // Its lights and stops, without the ones already behind the car.
+    final signs = <NavFurniture>[];
+    for (final f in b.furniture) {
+      final snapped = _snapFurniture(f);
+      if (snapped != null && snapped.s >= _trimS - 5) signs.add(f);
+    }
+    _setRouteFurniture(signs, crossings: b.crossings);
+    if (!kIsWeb && _routeLine.isShown) {
+      unawaited(_replaceRouteGeometry(_drawnSlice(_trimS, _drawEndS)));
+    } else {
+      unawaited(_drawRoute());
+    }
+    unawaited(_drawDestPin());
+    _placeArrowOnRoute();
+    _updateManeuvers(car);
+    _setRouteIncidents(b.incidents, sameLine: true, car: car);
+    _reportNavRoute(etaSeconds: _remainSecs > 0 ? _remainSecs : b.etaSecs);
+    _recomputeNavPhase();
+    if (mounted) setState(() {});
+  }
+
+  /// "Ruta cambiada" / "Sigues por la ruta anterior" in the panel for
+  /// [hold] after it has faded in, then the normal face.
+  void _showRouteNotice({
+    required bool changed,
+    NavIncidentKind? kind,
+    required int minutes,
+    required Duration hold,
+  }) {
+    _routeNoticeTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _routeNotice =
+        (changed: changed, kind: kind, minutes: math.max(1, minutes)));
+    _routeNoticeTimer = Timer(hold + const Duration(milliseconds: 320), () {
+      if (mounted) setState(() => _routeNotice = null);
+    });
+  }
+
+  /// A new plan (reroute, new leg): no question up, no old route to give
+  /// back, ways around measured again.
+  void _evitarNewPlan() {
+    _evitarPlan++;
+    _evitarDrain?.stop();
+    _evitar.resetFlow();
+    _endEvitarPreview();
+  }
+
+  /// A swipe down on the card: put away, never offered again. On the
+  /// question it is "Seguir igual"; on "Ruta cambiada" it just goes.
+  void _dismissIncidentCard() {
+    if (_routeNotice != null) {
+      _routeNoticeTimer?.cancel();
+      setState(() => _routeNotice = null);
+      return;
+    }
+    if (_evitar.asking) {
+      _evitarKeep();
+      return;
+    }
+    final inc = _cardIncident;
+    if (inc == null) return;
+    _evitar.dismiss(inc.id);
+    _refreshIncidentCard();
+  }
+
+  /// What the closed panel shows instead of its row, or null.
+  Widget? _incidentNotice(S s) {
+    if (_zone) return null;
+    final rn = _routeNotice;
+    if (rn != null) {
+      final kind = rn.kind;
+      return NavRouteNoticeFace(
+        key: ValueKey('nav-route-notice-${rn.changed}'),
+        changed: rn.changed,
+        title: rn.changed ? s.navRouteChanged : s.navStayedOnRoute,
+        sub: rn.changed
+            ? (kind == null
+                ? s.navNewRouteMinutes(rn.minutes)
+                : s.navAvoidingMinutes(kind, rn.minutes))
+            : s.navBackToRouteMinutes(rn.minutes),
+      );
+    }
+    final inc = _cardIncident;
+    final kind = inc?.kind;
+    if (inc == null || kind == null) return null;
+    final drain = _evitarDrain;
+    final saving = _evitar.savingSecs(inc.id);
+    if (_evitar.askingId == inc.id && drain != null && saving != null) {
+      final newSecs = _remainSecs - saving;
+      final newMin = newSecs > 0
+          ? (newSecs / 60).ceil()
+          : ((_evitar.offerFor(inc.id)?.durationSeconds ?? 60) / 60).ceil();
+      return NavEvitarAskFace(
+        key: ValueKey('nav-evitar-ask-${inc.id}'),
+        title: s.navNewRouteMinutes(math.max(1, newMin)),
+        sub: s.navSavesMinutes(NavEvitar.savingMinutes(saving), kind),
+        keepLabel: s.navKeepRoute,
+        changeLabel: s.navChangeRoute,
+        remaining: drain,
+        onKeep: _evitarKeep,
+        onChange: _evitarChange,
+      );
+    }
+    return NavIncidentFace(
+      key: ValueKey('nav-incident-${inc.id}'),
+      kind: kind,
+      title: s.navIncidentAhead(kind, _distLabel(_cardDistM)),
+      detail: _incidentDetail(s, inc),
+      avoidLabel: s.navAvoid,
+      avoidSemantics: s.navAvoidSemantics,
+      avoidMinutes: _cardAvoidMinutes,
+      onAvoid: _cardAvoidMinutes == null ? null : _onEvitarTap,
+    );
+  }
+
+  /// The card's second line — only what Mapbox said: lanes closed, the
+  /// road closed, how long it runs; else the road's name.
+  String _incidentDetail(S s, NavIncident i) {
+    final parts = <String>[
+      if (i.lanesBlocked != null && i.lanesBlocked! > 0)
+        s.navLanesClosed(i.lanesBlocked!),
+      if (i.closed && i.kind != NavIncidentKind.roadClosure)
+        s.navRoadClosedShort,
+      if (i.lengthM != null && i.lengthM! >= 160)
+        s.navIncidentFor(_distLabel(i.lengthM!)),
+    ];
+    if (parts.isEmpty && i.roadName.isNotEmpty) parts.add(i.roadName);
+    return parts.join(' · ');
   }
 
   // ─────────────────────────────────────────────
@@ -4153,6 +5016,12 @@ class DriverNavViewState extends State<DriverNavView>
                         if (m != null) await MapTheme.applyNavyGold(m);
                         if (m != null && mounted && _map == m) {
                           await _applyNavRoadFurniture(m);
+                          // A reloaded style dropped the raised building:
+                          // the next look-up draws it again (at full height).
+                          if (_bldg3d.isShown) {
+                            _bldg3d.forget();
+                            _bldgDone = false;
+                          }
                           // The route is a style layer: a draw that ran
                           // before the style loaded did not take.
                           if (!_routeLine.isShown) await _drawRoute();
@@ -4218,24 +5087,21 @@ class DriverNavViewState extends State<DriverNavView>
                           Positioned(
                             left: c.maxWidth / 2 - sz / 2,
                             top: focusY - sz / 2,
-                            child: Transform(
-                              alignment: Alignment.center,
-                              // Laid on the ground like the native arrow
-                              // (icon-pitch-alignment 'map'): foreshortened by
-                              // the chase tilt, with a touch of perspective.
-                              transform: Matrix4.identity()
-                                ..setEntry(3, 2, 0.0015)
-                                ..rotateX(_pitch * math.pi / 180),
-                              // Heading-up chase: the camera carries the arrow's
-                              // bearing, so on screen the arrow always points up.
-                              // Heading-up chase with a damped map: the arrow
-                              // shows what the camera has not turned yet.
-                              child: ValueListenableBuilder<double>(
-                                valueListenable: _arrowScreenBearing,
-                                builder: (_, rel, __) => GoldLocationDotOverlay(
-                                  bearing: rel,
-                                  size: sz,
-                                ),
+                            // Lying ON the tilted street (design D in 3D,
+                            // owner 2026-12-14, drawing 6dK7Fr3QhmqTdpcF6dg4Yg):
+                            // the badge paints its own perspective from the
+                            // live pitch — the disc an ellipse on the ground
+                            // with its gold band, the arrow standing on it —
+                            // instead of a flat sticker tipped back.
+                            // Heading-up chase: the camera carries the
+                            // arrow's bearing, so on screen it points up.
+                            child: AnimatedBuilder(
+                              animation: Listenable.merge(
+                                  [_arrowScreenBearing, _arrowPitch]),
+                              builder: (_, __) => GoldLocationDotOverlay(
+                                bearing: _arrowScreenBearing.value,
+                                pitch: _arrowPitch.value,
+                                size: sz,
                               ),
                             ),
                           ),
@@ -4248,9 +5114,11 @@ class DriverNavViewState extends State<DriverNavView>
             ),
           ),
 
-        // ── Maneuver bar + status pills (rerouting / offline) ──
+        // ── Maneuver bar + status pills (rerouting / offline) ── 7 pt
+        //    higher than before, close under the status bar (owner
+        //    2026-12-14, drawing UGbzFQrRvTbcPANofmB7e7).
         Positioned(
-          top: media.padding.top + 10,
+          top: media.padding.top + 3,
           left: 14,
           right: 14,
           child: Column(
@@ -4417,6 +5285,10 @@ class DriverNavViewState extends State<DriverNavView>
               onToggleLastTrip: widget.onToggleLastTrip,
               onWaybill: widget.onWaybill,
               onNoShow: widget.onNoShow,
+              // An incident ahead turns the face into its card, the
+              // "Evitar" question or "Ruta cambiada" (owner 2026-12-14).
+              notice: _incidentNotice(s),
+              onNoticeDismissed: _dismissIncidentCard,
               // Every frame of a moving panel: only the arrow overlay
               // listens (_camLift), not the whole navigation (owner
               // 2026-11-05: "al deslizarse hacia arriba a veces cuesta").
@@ -5275,4 +6147,39 @@ class _NavSign {
   final double s;
   final NavFurniture f;
   mapbox.PointAnnotation? annot;
+}
+
+/// Everything a route needs to be put on the map again with no request —
+/// the way around ("Cambiar ruta") or the old route given back (owner
+/// 2026-12-14, "Evitar").
+class _RouteBundle {
+  const _RouteBundle({
+    required this.points,
+    required this.routeLenM,
+    required this.steps,
+    required this.limits,
+    required this.furniture,
+    required this.crossings,
+    required this.incidents,
+    this.etaSecs,
+  });
+
+  _RouteBundle.fromResult(RouteResult r)
+      : points = r.points,
+        routeLenM = 0,
+        steps = r.steps,
+        limits = r.speedLimits,
+        furniture = r.furniture,
+        crossings = r.crossings,
+        incidents = r.incidents,
+        etaSecs = r.durationSeconds;
+
+  final List<LatLng> points;
+  final double routeLenM; // 0 = measured when applied
+  final List<NavStep> steps;
+  final SpeedLimits limits;
+  final List<NavFurniture> furniture;
+  final List<LatLng> crossings;
+  final List<NavIncident> incidents;
+  final int? etaSecs;
 }

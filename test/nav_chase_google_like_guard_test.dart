@@ -22,7 +22,7 @@ void main() {
   // que gire y se devuelva"): the 2026-10-30 spring kept the map ~1 s behind
   // the arrow, so at every turn the arrow swung on screen and swung back.
   test('the map turns WITH the arrow, frame for frame — no spring', () {
-    expect(nav, contains('bearing: _followCamBearing(_dot.bearing),'));
+    expect(nav, contains('bearing: _followCamBearing(_arrowBearing),'));
     expect(nav, isNot(contains('_camBearingOmega')));
     final follow = nav.substring(nav.indexOf('double _followCamBearing(double bearing) {'));
     expect(follow.substring(0, 200), contains('_snapCamBearing(bearing);'),
@@ -31,25 +31,27 @@ void main() {
 
   test('the arrow heading is continuous through corners, frozen when slow', () {
     final aim = nav.substring(nav.indexOf('double? _navAimBearing(LatLng onLine) {'));
-    final body = aim.substring(0, 1400);
+    final body = aim.substring(0, 400);
     expect(body, contains('_speedMps < 2.0) {'),
         reason: 'no pre-rotation waiting at a light before a turn');
-    expect(body, contains('return held;'));
-    expect(body, contains('RouteSplice.pointAlong(_routePts, onLine, ahead)'),
-        reason: 'a chord to a point ahead along the line turns over the '
-            'metres before a corner instead of jumping at the vertex');
-    // Owner 2026-12-12 ("no me gusta como hace los giros"): the chord starts
-    // BEHIND the arrow and reaches 2 s ahead, so the polyline's little kinks
-    // average out (the map swayed 5-20 degrees each way), and the shown aim
-    // turns at most 60 degrees a second — a corner took 0.9 s at ~100/s.
-    expect(body, contains('RouteSplice.pointBehind(_routePts, onLine, back)'));
-    expect(body, contains('(_speedMps * 2.0).clamp(18.0, 55.0)'));
-    expect(body, contains('(_speedMps * 0.8).clamp(6.0, 18.0)'));
-    expect(body, contains('return _slewAim((b + 360) % 360);'));
-    expect(nav, contains('static const double _kAimMaxDegPerSec = 60;'));
-    final slew = nav.substring(nav.indexOf('double _slewAim(double target) {'));
-    expect(slew.substring(0, 700), contains('diff.clamp(-step, step)'),
+    expect(body, contains('return _roadLockBearing;'));
+    // Owner 2026-12-14 (drawing 6dK7Fr3QhmqTdpcF6dg4Yg, "la flecha apunta
+    // según la curva por donde va"): the 2026-12-12 chord to 2 s ahead
+    // pointed down the new street ~15 m before the corner while the arrow
+    // still moved along the old one — it slid sideways. The heading is now
+    // the tangent of the follower's rounded path under the arrow.
+    expect(body, contains('return _follower.bearing;'));
+    expect(body, isNot(contains('pointAlong')));
+    expect(nav, isNot(contains('_kAimMaxDegPerSec')));
+    expect(nav, isNot(contains('double _slewAim(')));
+    // A change of source (curve / road lock / car off the line) glides at
+    // a capped rate: a slew limit, not a spring — never overshoots.
+    expect(nav, contains('static const double _kHeadingMaxDegPerSec = 120;'));
+    final step = nav.substring(nav.indexOf('void _stepArrowHeading() {'));
+    expect(step.substring(0, 1200), contains('diff.clamp(-step, step)'),
         reason: 'a slew limit, not a spring: it never overshoots or turns back');
+    expect(step.substring(0, 1200), contains('_speedMps < 1.5'),
+        reason: 'parked hands back to the road lock, with a hysteresis');
     expect(nav.replaceAll('\r\n', '\n'), contains('bearing: onRoute\n            ? _navAimBearing(display)\n            : (_offRouteDetached ? course : measuredCourseDeg(pos)),'),
         reason: 'the 1 Hz fix and the per-frame tick feed the SAME heading — '
             'two sources tugging is a swing-and-back of its own');
@@ -63,7 +65,7 @@ void main() {
 
   test('opening the nav snaps the chase pose, arrow straight up', () {
     final snap = nav.substring(nav.indexOf('  void _snapToChasePose() {'));
-    expect(snap.substring(0, 900), contains('_snapCamBearing(_dot.bearing);'));
+    expect(snap.substring(0, 900), contains('_snapCamBearing(_arrowBearing);'));
     expect(nav, contains('_CamState _camState = _CamState.following;'));
     expect(nav, contains('bool _overview = false;'));
   });
@@ -75,7 +77,7 @@ void main() {
 
   // Review 2026-10-30.
   test('recenter ends with the camera on the arrow; tunnel keys on usable fixes', () {
-    expect(nav, contains('if (to == _CamState.following) _snapCamBearing(_dot.bearing);'));
+    expect(nav, contains('if (to == _CamState.following) _snapCamBearing(_arrowBearing);'));
     expect(nav, contains('final last = _lastUsableFixAt ?? _lastGpsFixAt;'));
     final gate = nav.indexOf('if (pos.accuracy > 30) {');
     expect(gate, isNonNegative);

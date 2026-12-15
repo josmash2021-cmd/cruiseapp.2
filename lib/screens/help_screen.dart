@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:math';
+import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import '../services/ai_support_service.dart';
@@ -13,11 +13,15 @@ import '../config/page_transitions.dart';
 import '../widgets/neu_style.dart';
 import '../widgets/steering_wheel_icon.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/support_chat_strings.dart';
 import '../services/api_service.dart';
 import '../services/support_bubble_controller.dart';
 import '../services/support_chat_cache.dart';
+import '../services/support_chat_model.dart';
 import '../services/user_session.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/name_helper.dart';
+import '../widgets/support_voice_bubble.dart';
+import 'support_conversations_screen.dart';
 
 /// Fully functional Help & Support screen with topic detail pages,
 /// search, FAQs, and contact options.
@@ -801,10 +805,12 @@ class _HelpScreenState extends State<HelpScreen> {
     if (await canLaunchUrl(uri)) await launchUrl(uri);
   }
 
+  /// "Tus conversaciones" first (2026-12-14): a new conversation, or any
+  /// earlier one — open to keep talking, closed to read.
   void _openLiveChat(BuildContext context, AppColors c) {
     Navigator.of(
       context,
-    ).push(slideFromRightRoute(const CruiseSupportChatScreen()));
+    ).push(slideFromRightRoute(const SupportConversationsScreen()));
   }
 }
 
@@ -1051,13 +1057,52 @@ class CruiseSupportChatScreen extends StatefulWidget {
     this.inTrip = false,
     this.sessionKey,
     this.chatId,
+    this.summary,
+    this.newConversation = false,
+    this.fromConversations = false,
+    this.preview,
   });
 
-  /// The chat a push notification named (`data.chat_id`). The first frame
-  /// paints that chat's cached transcript, so the tapped message is on
-  /// screen before the network answers. Null for the menu / Help entries,
-  /// which open whatever chat was last on screen.
+  /// Paint these rows and states with no network (widget tests, design
+  /// renders). Null in the app.
+  @visibleForTesting
+  final SupportChatPreview? preview;
+
+  /// The chat a push notification named (`data.chat_id`), or the row tapped
+  /// in "Tus conversaciones". The screen opens THAT chat with its history —
+  /// open or closed (2026-12-14: a closed one is read-only, only the panel
+  /// reopens it) — never the get-or-create, which hands back whichever chat
+  /// is open or a brand-new one. The first frame paints its cached
+  /// transcript. Null for the menu / Help entries, which open the open chat.
   final int? chatId;
+
+  /// The "Tus conversaciones" row [chatId] came from: title, status and
+  /// close date paint on the first frame.
+  final SupportChatSummary? summary;
+
+  /// "Nueva conversación": start from the welcome instead of the last chat
+  /// on screen (an open chat, if there is one, still resumes — the server
+  /// keeps one open chat per person).
+  final bool newConversation;
+
+  /// Opened from "Tus conversaciones": the header's "Tus conversaciones"
+  /// goes back instead of stacking the list again.
+  final bool fromConversations;
+
+  /// Which chat each open support screen shows — a push for a chat already
+  /// on screen refreshes it instead of stacking a second copy.
+  static final Map<Object, int?> _onScreen = {};
+
+  /// A support chat screen is showing [chatId] right now.
+  static bool isShowing(int chatId) => _onScreen.values.contains(chatId);
+
+  /// Some support chat screen is open (any chat).
+  static bool get anyOpen => _onScreen.isNotEmpty;
+
+  /// An open support screen shows [chatId], or has no chat yet (it joins
+  /// the one support opened — _onBubbleChat).
+  static bool canShow(int chatId) =>
+      _onScreen.values.any((v) => v == null || v == chatId);
 
   /// Which conversation this is. When it differs from the last one opened,
   /// the previous chat is closed server-side and a clean one starts.
@@ -1158,6 +1203,46 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
   // Track how many messages were shown before queue started
   int _preQueueMsgCount = 0;
 
+  // ── 2026-12-14 redesign (drawing WScY7v9wH9VSBf8uEviVkE) ──
+
+  /// The chat asked for by id (push / "Tus conversaciones"); cleared when
+  /// the person starts a new conversation from a closed one.
+  int? _targetChatId;
+
+  /// What the chat is about ("Objeto olvidado") — the header of a closed
+  /// chat. From GET /support/chats.
+  String? _chatTitle;
+
+  /// When the chat closed (header "Cerrada · 8 dic", the closed bar).
+  DateTime? _closedAt;
+
+  /// The trip the chat is about (card under the header).
+  SupportTripInfo? _trip;
+  Map<String, dynamic>? _summaryTrip;
+  bool _tripLoaded = false;
+
+  /// The chat's status from the server (GET /support/chats), every 10 s
+  /// while the screen is up — open → closed makes it read-only, closed →
+  /// open (the panel reopened it) brings the input back.
+  Timer? _statusTimer;
+  bool _statusBusy = false;
+
+  /// Typing heartbeat: `typing: true` every 3 s while the field has focus
+  /// and the text changed in the last 3 s — the robot waits for the person
+  /// to finish (the old code sent `true` on the first keystroke only).
+  Timer? _typingHeartbeat;
+  DateTime? _lastEditAt;
+
+  /// [CruiseSupportChatScreen.initialMessage] already went out.
+  bool _openerSent = false;
+
+  /// Where each message sits in its group, filled by _buildBody for
+  /// _buildBubble (name above the first, tail + avatar + time on the last).
+  final Map<String, SupportGroupPos> _groupPos = {};
+
+  /// First messages of the support groups that carry the name above them.
+  final Set<String> _namedGroups = {};
+
   bool get _isSpanish {
     try {
       return Localizations.localeOf(context).languageCode.startsWith('es');
@@ -1177,7 +1262,17 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
     // swallows while this screen is open — join that chat from here.
     _bubbleChatSeen = SupportBubbleController.instance.chatId;
     SupportBubbleController.instance.addListener(_onBubbleChat);
+    // A support push in the foreground (a reply, the panel reopening a
+    // closed chat): re-read status and messages at once.
+    SupportChatPushSignal.tick.addListener(_onSupportPush);
+    _focusNode.addListener(_onFocusChange);
     _queueDuration = AiSupportService.randomQueueWait();
+    _targetChatId = widget.chatId;
+    final preview = widget.preview;
+    if (preview != null) {
+      _applyPreview(preview);
+      return;
+    }
     // Cache first (synchronous, before the first build); the network only
     // ever updates in place from the post-frame callback below.
     _hydrateFromCache();
@@ -1191,13 +1286,20 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
   void dispose() {
     SupportBubbleController.instance.removeListener(_onBubbleChat);
     SupportBubbleController.instance.supportChatClosed();
+    SupportChatPushSignal.tick.removeListener(_onSupportPush);
+    _focusNode.removeListener(_onFocusChange);
+    CruiseSupportChatScreen._onScreen.remove(this);
     _pollTimer?.cancel();
+    _statusTimer?.cancel();
     _typingDebounce?.cancel();
+    _typingHeartbeat?.cancel();
     _queueSafetyTimer?.cancel();
     _typingBackstop?.cancel();
     _readingDelayTimer?.cancel();
+    // Leaving the chat = not typing any more.
     if (_isUserTyping && _chatId != null) {
-      ApiService.setSupportTypingStatus(_chatId!, false);
+      _isUserTyping = false;
+      unawaited(ApiService.setSupportTypingStatus(_chatId!, false));
     }
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
@@ -1254,6 +1356,10 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
   /// and whatever it answers replaces this — but the user is already
   /// reading. Scoped to the logged-in account: the cache outlives a logout.
   void _hydrateFromCache() {
+    final summary = widget.summary;
+    if (summary != null) _applySummaryFields(summary);
+    // "Nueva conversación" starts from the welcome, not the last chat.
+    if (widget.newConversation) return;
     final last = SupportChatCache.lastChat();
     final lastId = (last?['id'] as num?)?.toInt();
     final id = widget.chatId ?? lastId;
@@ -1264,8 +1370,12 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
     if (uid == null || last == null) return;
     if ((last['user_id']?.toString() ?? '') != uid) return;
     if (lastId == id) {
-      if ((last['status'] as String?) == 'closed') return; // init restarts
-      _agentName = last['agent_name'] as String?;
+      // A closed chat paints only when it was asked for by id (push, "Tus
+      // conversaciones"); the menu entry looks for the open one instead.
+      if ((last['status'] as String?) == 'closed' && widget.chatId == null) {
+        return;
+      }
+      _agentName = last['agent_name'] as String? ?? _agentName;
       _agentAvatar = last['agent_avatar'] as String?;
       final role = last['role'] as String?;
       if (role != null && role.isNotEmpty) {
@@ -1292,15 +1402,57 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
     }
   }
 
+  /// [CruiseSupportChatScreen.preview]: everything from the given rows, no
+  /// network, no timers.
+  void _applyPreview(SupportChatPreview p) {
+    _userRole = p.role;
+    _roleResolved = true;
+    _chatId = p.chatId;
+    _agentName = p.agentName;
+    _agentAvatar = p.role;
+    _syncing = false;
+    _firstSyncDone = true;
+    _tripLoaded = true;
+    final summary = p.summary;
+    if (summary != null) _applySummaryFields(summary);
+    _messages
+      ..addAll(p.messages.map(_msgFromJson))
+      ..sort((a, b) => a.time.compareTo(b.time));
+    if (_messages.any(_isMine)) _showQuickActions = false;
+    _trip = SupportTripInfo.fromJson(p.trip);
+    _isUserTyping = p.userTyping;
+    _isAgentTyping = p.agentTyping;
+    final text = p.text;
+    if (text != null) _msgCtrl.text = text;
+  }
+
+  /// A "Tus conversaciones" / GET /support/chats row → the header fields.
+  /// No setState and no inherited widgets: it also runs inside initState.
+  void _applySummaryFields(SupportChatSummary s) {
+    _chatTitle = s.title ?? _chatTitle;
+    _chatClosed = !s.isOpen;
+    _closedAt = s.closedAt ?? (_chatClosed ? (_closedAt ?? s.updatedAt) : null);
+    final agent = s.agentName;
+    if (agent != null && agent.isNotEmpty) _agentName ??= agent;
+    _applyBotPhase(s.botPhase);
+    if (s.trip != null) _summaryTrip = s.trip;
+  }
+
   _ChatMsg _msgFromJson(Map<String, dynamic> m) {
+    final text = (m['message'] ?? '').toString();
+    final role = (m['sender_role'] ?? '').toString();
     return _ChatMsg(
       id: (m['id'] as num?)?.toInt(),
-      text: (m['message'] ?? '').toString(),
-      role: (m['sender_role'] ?? '').toString(),
-      time: DateTime.tryParse((m['created_at'] ?? '').toString()) ??
+      text: text,
+      role: role,
+      // The server sends UTC; every clock on screen is the phone's.
+      time: DateTime.tryParse((m['created_at'] ?? '').toString())?.toLocal() ??
           DateTime.now(),
       senderName: (m['sender_name'] ?? '').toString(),
       isRead: m['is_read'] == true,
+      voice: parseSupportVoice(m),
+      quickReplies: parseSupportQuickReplies(m),
+      event: supportSystemEvent(role: role, text: text, event: m['event']),
     );
   }
 
@@ -1334,21 +1486,44 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       // (2026-10-20, user report: ~10 s to load the chat the first time).
       unawaited(ApiService.probeAndSetBestUrl(timeout: const Duration(seconds: 4)));
 
-      // Lazy creation (2026-10-29): with nothing cached and no chat named by
-      // a push, ask whether an open conversation exists before resuming. A
-      // first-time visitor keeps the welcome header and the chat row is only
-      // created when they actually send something (_ensureChat on send).
-      if (_chatId == null && widget.chatId == null) {
-        final chats = await ApiService.getSupportChats();
+      // A chat asked for by id (a push, "Tus conversaciones"): THAT chat
+      // with its whole history, open or closed (2026-12-14). Never the
+      // get-or-create below — it hands back whichever chat is open, or a
+      // brand-new one, so a "Soporte reabrió tu conversación" push used to
+      // land in some other chat.
+      final target = _targetChatId;
+      if (target != null) {
+        final opened = await _openChatById(target);
         if (!mounted) return;
-        final hasOpen =
-            chats.any((c) => (c['status'] ?? 'open').toString() == 'open');
-        if (!hasOpen) {
+        if (opened) {
           _initAttemptCount = 0;
-          // Persona subtitle before any server word: it follows the role.
-          _setState(() => _agentAvatar ??= _userRole);
+          unawaited(_loadTripContext());
+          await _sendOpenerIfAny();
           return;
         }
+        debugPrint('[SupportChat] chat $target is not in the list — '
+            'opening the open chat instead');
+        _targetChatId = null;
+      }
+
+      // Lazy creation (2026-10-29): ask whether an open conversation exists
+      // before resuming. Without one the welcome header stays and the chat
+      // row is only created when they actually send something (_ensureChat
+      // on send). Asked even with a cached chat on screen: that one may
+      // have closed since (a closed chat is never the one to keep talking).
+      final chats = await ApiService.getSupportChats();
+      if (!mounted) return;
+      final hasOpen =
+          chats.any((c) => (c['status'] ?? 'open').toString() == 'open');
+      if (!hasOpen) {
+        _initAttemptCount = 0;
+        if (_chatId != null) _resetToWelcome();
+        // Persona subtitle before any server word: it follows the role.
+        _setState(() => _agentAvatar ??= _userRole);
+        unawaited(_loadTripContext());
+        // The opener creates the chat (lazily, like any first message).
+        await _sendOpenerIfAny();
+        return;
       }
 
       final ok = await _ensureChat();
@@ -1357,40 +1532,19 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       await _loadMessages();
       if (!mounted) return;
 
-      // If the loaded chat was already ended, auto-restart with a fresh one
-      if (_chatClosed) {
-        final old = _chatId!;
-        ApiService.closeSupportChat(old).catchError((_) => <String, dynamic>{});
-        SupportChatCache.forget(old);
-        _pollTimer?.cancel();
-        _pollTimer = null;
-        _chatId = null;
-        _chatClosed = false;
-        _firstSyncDone = false;
-        _messages.clear();
-        _agentName = null;
-        _phase = _ChatPhase.bot;
-        _showQuickActions = true;
-        await Future.delayed(const Duration(milliseconds: 600));
-        if (mounted) await _initChat();
-        return;
-      }
-
       _initAttemptCount = 0; // successful init
+      unawaited(_loadTripContext());
 
       // Opening line the caller already knows. Sent through the normal send
       // path so it is stored, echoed and answered exactly like anything the
       // user types — the agent must not be able to tell the difference.
-      final opener = widget.initialMessage?.trim();
-      if (opener != null && opener.isNotEmpty && _chatId != null && mounted) {
-        _setState(() => _syncing = false);
-        await _sendMessage(opener);
-        return;
-      }
+      await _sendOpenerIfAny();
     } catch (e) {
       debugPrint('[SupportChat] init error: $e');
       // _withRetry already tried 3 times — re-probe with longer timeout and try once more
-      if (_chatId == null) {
+      // (not for a chat asked for by id: the get-or-create would open
+      // another chat than the one tapped).
+      if (_chatId == null && _targetChatId == null) {
         try {
           await ApiService.probeAndSetBestUrl(timeout: const Duration(seconds: 8));
           if (!mounted) return;
@@ -1449,28 +1603,199 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
     final swapped = _chatId != null && _chatId != id;
     _setState(() {
       if (swapped) {
-        // The server moved us on (6h idle, or the chat a push named is
-        // closed): the transcript on screen belongs to the old one.
-        SupportChatCache.forget(_chatId!);
+        // The server moved us on (6h idle, or the chat on screen closed):
+        // the transcript on screen belongs to the old one. Its cached copy
+        // stays — closed chats are read in "Tus conversaciones".
         _messages.clear();
         _bufferedMessages.clear();
         _phase = _ChatPhase.bot;
         _showQuickActions = true;
         _chatClosed = false;
         _firstSyncDone = false;
+        _chatTitle = null;
+        _closedAt = null;
+        _newFromId = null;
       }
       _chatId = id;
       _agentName = chat['agent_name'] as String?;
       _agentAvatar = chat['agent_avatar'] as String?;
       _chatClosed = (chat['status'] as String? ?? 'open') == 'closed';
       _applyBotPhase(chat['bot_phase'] as String?);
+      final trip = chat['trip'];
+      if (trip is Map) _summaryTrip = Map<String, dynamic>.from(trip);
     });
     SupportChatCache.saveChat(chat, role: _userRole);
-    _pollTimer ??= Timer.periodic(
-      const Duration(seconds: 3),
-      (_) => _loadMessages(),
-    );
+    _startPolling();
     return true;
+  }
+
+  /// Open the chat [id] as the server lists it (GET /support/chats): its
+  /// status, title and close date, then its messages. False when the list
+  /// does not have it (not this account's, or the list failed empty).
+  Future<bool> _openChatById(int id) async {
+    final rows = await ApiService.getSupportChats();
+    if (!mounted) return false;
+    SupportChatSummary? row;
+    for (final r in SupportChatSummary.listFrom(rows)) {
+      if (r.id == id) {
+        row = r;
+        break;
+      }
+    }
+    final found = row;
+    if (found == null) return false;
+    final swapped = _chatId != null && _chatId != id;
+    _setState(() {
+      if (swapped) {
+        _messages.clear();
+        _bufferedMessages.clear();
+        _firstSyncDone = false;
+        _newFromId = null;
+      }
+      _chatId = id;
+      _applySummaryFields(found);
+    });
+    if (_chatClosed) SupportChatCache.markStatus(id, 'closed');
+    _startPolling();
+    await _loadMessages();
+    return true;
+  }
+
+  /// The 3 s message poll while the chat is open (a closed chat does not
+  /// change), and the 10 s status look always — that is how a chat closing
+  /// on screen turns read-only, and how a reopen brings the input back.
+  void _startPolling() {
+    if (_chatId == null || !mounted) return;
+    if (_chatClosed) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    } else {
+      _pollTimer ??= Timer.periodic(
+        const Duration(seconds: 3),
+        (_) => _loadMessages(),
+      );
+    }
+    _statusTimer ??= Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => _refreshChatStatus(),
+    );
+  }
+
+  /// The chat's status from the server. Replaces the old closure check,
+  /// which matched a goodbye text ("cerraré este chat") the server never
+  /// writes (it writes "cerrare"), so a closed chat stayed writable.
+  Future<void> _refreshChatStatus() async {
+    final id = _chatId;
+    if (id == null || _statusBusy) return;
+    _statusBusy = true;
+    try {
+      final rows = await ApiService.getSupportChats();
+      if (!mounted || _chatId != id) return;
+      for (final r in SupportChatSummary.listFrom(rows)) {
+        if (r.id == id) {
+          _applyServerStatus(r);
+          break;
+        }
+      }
+    } catch (e) {
+      debugPrint('[SupportChat] status check failed: $e');
+    } finally {
+      _statusBusy = false;
+    }
+  }
+
+  void _applyServerStatus(SupportChatSummary row) {
+    final wasClosed = _chatClosed;
+    _setState(() => _applySummaryFields(row));
+    final id = _chatId;
+    if (id == null) return;
+    if (!wasClosed && _chatClosed) {
+      debugPrint('[SupportChat] chat $id closed on the server — read-only');
+      _stopTyping();
+      _focusNode.unfocus();
+      SupportChatCache.markStatus(id, 'closed');
+      _startPolling(); // stops the 3 s poll
+      unawaited(_loadMessages()); // the last words before the close
+    } else if (wasClosed && !_chatClosed) {
+      debugPrint('[SupportChat] chat $id reopened by support');
+      SupportChatCache.markStatus(id, 'open');
+      _startPolling();
+      unawaited(_loadMessages());
+      unawaited(_loadTripContext());
+    }
+  }
+
+  /// A cached chat on screen turned out closed and there is no open one:
+  /// back to the welcome, the next message starts a new chat.
+  void _resetToWelcome() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _statusTimer?.cancel();
+    _statusTimer = null;
+    _setState(() {
+      _chatId = null;
+      _messages.clear();
+      _bufferedMessages.clear();
+      _chatClosed = false;
+      _firstSyncDone = false;
+      _chatTitle = null;
+      _closedAt = null;
+      _newFromId = null;
+      _agentName = null;
+      _phase = _ChatPhase.bot;
+      _showQuickActions = true;
+    });
+  }
+
+  /// [CruiseSupportChatScreen.initialMessage], once, through the normal
+  /// send path (lazy chat creation included). Never into a closed chat.
+  Future<void> _sendOpenerIfAny() async {
+    if (_openerSent || _chatClosed || !mounted) return;
+    final opener = widget.initialMessage?.trim();
+    if (opener == null || opener.isEmpty) return;
+    _openerSent = true;
+    _setState(() => _syncing = false);
+    await _sendMessage(opener);
+  }
+
+  /// The trip the chat is about, for the card under the header: what the
+  /// server attached to the chat, else the trip the screen was opened from
+  /// (`trip:<id>`), else the person's active trip. Nothing on a failure.
+  Future<void> _loadTripContext() async {
+    if (_tripLoaded || _chatClosed) return;
+    _tripLoaded = true;
+    try {
+      Map<String, dynamic>? raw = _summaryTrip;
+      if (raw == null) {
+        final key = widget.sessionKey;
+        final id = key != null && key.startsWith('trip:')
+            ? int.tryParse(key.substring(5))
+            : null;
+        raw = id != null
+            ? await ApiService.getTrip(id)
+            : await ApiService.getActiveTrip();
+      }
+      if (!mounted) return;
+      final info = SupportTripInfo.fromJson(raw);
+      if (info != null) _setState(() => _trip = info);
+    } catch (e) {
+      debugPrint('[SupportChat] trip card failed: $e');
+    }
+  }
+
+  /// A foreground support push: the chat on screen (or one it names)
+  /// re-reads its status and messages now — a reopen shows at once.
+  void _onSupportPush() {
+    final id = _chatId;
+    if (!mounted || id == null) return;
+    final pushed = SupportChatPushSignal.lastChatId;
+    if (pushed != null && pushed != id) return;
+    unawaited(_refreshChatStatus());
+    unawaited(_loadMessages());
+  }
+
+  void _onFocusChange() {
+    if (!_focusNode.hasFocus) _stopTyping();
   }
 
   // ── Message loading & polling ───────────────────────────────────────
@@ -1544,14 +1869,9 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
         }
       }
 
-      // Check for chat closure
-      final lastBot = newMessages.where((m) => m.role == 'bot').lastOrNull;
-      if (lastBot != null &&
-          (lastBot.text.contains('cerraré este chat') ||
-              lastBot.text.contains('closing this session'))) {
-        _chatClosed = true;
-        _pollTimer?.cancel();
-      }
+      // Closure comes from the chat's status (_refreshChatStatus), not from
+      // matching the robot's goodbye text — that text never matched what
+      // the server writes, so closed chats stayed writable.
 
       if (_phase == _ChatPhase.queue) {
         // Buffer messages during queue — they'll be revealed after queue completes
@@ -1578,6 +1898,19 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
           _onQueueComplete();
         }
         return;
+      }
+
+      // A handover already in the history (an old chat opened from "Tus
+      // conversaciones" or a push) is the past: no queue card replays it,
+      // and a closed chat never shows one.
+      if (_phase == _ChatPhase.bot && (firstSync || _chatClosed)) {
+        final handedOver = newMessages.any((m) =>
+            (m.role == 'bot' || m.role == 'system') &&
+            AiSupportService.isConnectingMessage(m.text));
+        if (handedOver) {
+          _phase = _ChatPhase.agent;
+          _showQuickActions = false;
+        }
       }
 
       // Check if any new message triggers transition to queue
@@ -1820,20 +2153,52 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
 
   // ── Typing detection ─────────────────────────────────────────────────
 
+  /// Typing heartbeat (2026-12-14): the robot waits while the person types
+  /// and answers everything at once when they stop. `typing: true` goes out
+  /// on the first keystroke and then every 3 s while the field has focus
+  /// and the text changed in the last 3 s; `false` after 3 s idle, on send,
+  /// on losing focus and on leaving. Fire-and-forget: typing never waits.
   void _onTypingChanged(String value) {
     if (mounted) setState(() {});
-    if (_chatId == null) return;
-    if (!_isUserTyping && value.isNotEmpty) {
-      _isUserTyping = true;
-      ApiService.setSupportTypingStatus(_chatId!, true);
+    _lastEditAt = DateTime.now();
+    final id = _chatId;
+    if (id == null || _chatClosed) return;
+    if (value.trim().isEmpty) {
+      _stopTyping();
+      return;
     }
+    if (!_isUserTyping) {
+      _setState(() => _isUserTyping = true);
+      unawaited(ApiService.setSupportTypingStatus(id, true));
+    }
+    _typingHeartbeat ??=
+        Timer.periodic(const Duration(seconds: 3), (_) => _typingBeat());
     _typingDebounce?.cancel();
-    _typingDebounce = Timer(const Duration(seconds: 3), () {
-      if (_isUserTyping) {
-        _isUserTyping = false;
-        ApiService.setSupportTypingStatus(_chatId!, false);
-      }
-    });
+    _typingDebounce = Timer(const Duration(seconds: 3), _stopTyping);
+  }
+
+  void _typingBeat() {
+    final id = _chatId;
+    final last = _lastEditAt;
+    final fresh = last != null &&
+        DateTime.now().difference(last) <= const Duration(seconds: 3);
+    if (!mounted || id == null || !_isUserTyping || !_focusNode.hasFocus ||
+        !fresh) {
+      _stopTyping();
+      return;
+    }
+    unawaited(ApiService.setSupportTypingStatus(id, true));
+  }
+
+  void _stopTyping() {
+    _typingDebounce?.cancel();
+    _typingDebounce = null;
+    _typingHeartbeat?.cancel();
+    _typingHeartbeat = null;
+    if (!_isUserTyping) return;
+    final id = _chatId;
+    _setState(() => _isUserTyping = false);
+    if (id != null) unawaited(ApiService.setSupportTypingStatus(id, false));
   }
 
   // ── Send message ────────────────────────────────────────────────────
@@ -1850,11 +2215,7 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
 
     if (prefilledText == null) _msgCtrl.clear();
     // Clear typing status on send
-    _typingDebounce?.cancel();
-    if (_isUserTyping && _chatId != null) {
-      _isUserTyping = false;
-      ApiService.setSupportTypingStatus(_chatId!, false);
-    }
+    _stopTyping();
 
     // Hide quick actions after first message
     if (_showQuickActions) {
@@ -1934,6 +2295,9 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
 
     try {
       await ApiService.sendSupportMessage(_chatId!, text);
+      // Free the send button now: the person often writes in bursts
+      // ("Hola" / "mi conductor no llegó" / …) and the robot waits for all.
+      _setState(() => _sending = false);
       // Reading pause BEFORE the typing bubble (user spec 2026-10-04): a
       // person reads first and types after — the bubble must not appear
       // the instant the send lands. Length-paced, like a real reader.
@@ -1965,6 +2329,30 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       await _loadMessages();
     } catch (e) {
       debugPrint('[SupportChat] send error: $e');
+      // The chat closed between two status polls (inactivity, or support
+      // closed it): the server answers 409 chat_closed. Show it closed —
+      // read-only with "Nueva conversación" — and keep what they wrote in
+      // the field, never a "could not send" error (2026-12-14).
+      if (mounted &&
+          e is ApiException &&
+          e.statusCode == 409 &&
+          e.message.contains('chat_closed')) {
+        final id = _chatId;
+        if (id != null) SupportChatCache.markStatus(id, 'closed');
+        _stopTyping();
+        setState(() {
+          if (_messages.isNotEmpty && _messages.last.role == _userRole) {
+            _messages.removeLast();
+          }
+          _msgCtrl.text = text;
+          _chatClosed = true;
+          _closedAt ??= DateTime.now();
+          _subtitle = S.of(context).chatClosed;
+          _sending = false;
+        });
+        _startPolling();
+        return;
+      }
       if (mounted) {
         final failedText = text;
         setState(() {
@@ -1972,7 +2360,7 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
             _messages.removeLast();
           }
         });
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           SnackBar(
             content: Text(_isSpanish
                 ? 'No se pudo enviar el mensaje. Intenta de nuevo.'
@@ -2181,7 +2569,7 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
 
   void _attachError() {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
       content: Text(_isSpanish
           ? 'No se pudo enviar el archivo. Intenta de nuevo.'
           : 'Could not send the file. Please try again.'),
@@ -2232,7 +2620,10 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       // replacing a cached one that expired): swap it without a re-entrance.
       final i = indexOf[m.key];
       if (i != null &&
-          (_messages[i].text != m.text || _messages[i].isRead != m.isRead)) {
+          (_messages[i].text != m.text ||
+              _messages[i].isRead != m.isRead ||
+              _messages[i].voice?.url != m.voice?.url ||
+              _messages[i].quickReplies.length != m.quickReplies.length)) {
         _messages[i] = m;
       }
     }
@@ -2279,7 +2670,7 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       final phone = await ApiService.getSupportPhoneNumber();
       if (phone == null || phone.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
             SnackBar(
               content: Text(S.of(context).supportLineUnavailable),
               backgroundColor: Colors.red,
@@ -2290,7 +2681,9 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       }
       final uri = Uri(scheme: 'tel', path: phone);
       if (await canLaunchUrl(uri)) await launchUrl(uri);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[SupportChat] support call failed: $e');
+    }
   }
 
   // ── End / new chat ──────────────────────────────────────────────────
@@ -2322,28 +2715,47 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
         ],
       ),
     );
-    if (confirm != true) return;
+    if (confirm != true || !mounted) return;
+    final id = _chatId;
+    if (id == null) return;
     try {
-      await ApiService.closeSupportChat(_chatId!);
-      SupportChatCache.forget(_chatId!);
-      _pollTimer?.cancel();
+      await ApiService.closeSupportChat(id);
+      // The transcript stays (read in "Tus conversaciones"); the menu entry
+      // just must not offer this one to keep talking in.
+      SupportChatCache.markStatus(id, 'closed');
+      _stopTyping();
       if (mounted) {
         setState(() {
           _chatClosed = true;
+          _closedAt = DateTime.now();
           _subtitle = S.of(context).chatClosed;
         });
       }
-    } catch (_) {}
+      _startPolling(); // stops the 3 s poll, keeps the status look
+    } catch (e) {
+      debugPrint('[SupportChat] end chat failed: $e');
+    }
   }
 
+  /// "Nueva conversación" under a closed chat. No reopen here — only the
+  /// panel reopens (2026-12-14). Same path as the menu entry: the open
+  /// chat if there is one (one open chat per person), else the welcome and
+  /// a new chat on the first message.
   void _startNewChat() {
     _pollTimer?.cancel();
     _pollTimer = null;
+    _statusTimer?.cancel();
+    _statusTimer = null;
+    _stopTyping();
     setState(() {
       _chatId = null;
+      _targetChatId = null;
       _messages.clear();
       _bufferedMessages.clear();
       _chatClosed = false;
+      _chatTitle = null;
+      _closedAt = null;
+      _newFromId = null;
       _syncing = true;
       _firstSyncDone = false;
       _agentName = null;
@@ -2354,6 +2766,7 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       _isAgentTyping = false;
       _queueDuration = AiSupportService.randomQueueWait();
       _initAttemptCount = 0;
+      _tripLoaded = false;
     });
     _initChat();
   }
@@ -2362,6 +2775,8 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Which chat this screen shows, for a push that names one.
+    CruiseSupportChatScreen._onScreen[this] = _chatId;
     return Scaffold(
       backgroundColor: neuBase,
       resizeToAvoidBottomInset: true,
@@ -2381,87 +2796,119 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
   // ── App Bar ──────────────────────────────────────────────────────────
 
   PreferredSizeWidget _buildAppBar() {
-    final String chatTitle = _phase == _ChatPhase.agent && _agentName != null
-        ? _agentName!
-        : (_isSpanish ? 'Soporte Cruise' : 'Cruise Support');
+    final s = S.of(context);
+    final brand = _userRole == 'driver' ? s.supportDriverBrand : s.supportBrand;
+    final agent = _agentName;
+    // Open: whoever answers ("Sofía", or the name the panel writes as,
+    // CLAUDE.md #91). Closed: what the chat was about ("Objeto olvidado").
+    final String chatTitle = _chatClosed
+        ? (_chatTitle ?? agent ?? brand)
+        : (agent ?? brand);
 
+    // The person is typing → the robot waits: "Leyendo…" (drawing
+    // WScY7v9wH9VSBf8uEviVkE). Support writing → "Escribiendo…". A human
+    // in the panel typing wins over both.
+    const grey = Color(0xFF9A9AA6);
     final String statusLabel;
     final Color statusColor;
+    final closedAt = _closedAt;
     if (_chatClosed) {
-      statusLabel = S.of(context).chatClosed;
-      statusColor = Colors.white.withValues(alpha: 0.3);
-    } else if (_isAgentTyping || _isDispatchTyping || _sending) {
-      statusLabel = _isSpanish ? 'Escribiendo...' : 'Typing...';
-      statusColor = Colors.amber;
+      statusLabel = closedAt == null
+          ? s.supportClosedShort
+          : s.supportClosedOn(s.supportShortDate(closedAt));
+      statusColor = grey;
+    } else if (_isDispatchTyping ||
+        ((_isAgentTyping || _sending) && !_isUserTyping)) {
+      statusLabel = s.supportTyping;
+      statusColor = _gold;
+    } else if (_isUserTyping && _chatId != null) {
+      statusLabel = s.supportReading;
+      statusColor = _gold;
     } else if (_phase == _ChatPhase.queue) {
-      statusLabel = _isSpanish ? 'Buscando agente...' : 'Finding an agent...';
-      statusColor = Colors.orange;
-    } else if (_phase == _ChatPhase.agent) {
-      statusLabel = _isSpanish ? 'En línea' : 'Online';
-      statusColor = const Color(0xFF4CAF50);
-    } else if (_agentAvatar == 'driver') {
-      // Two assistants (2026-10-02): the subtitle says which one this is.
-      statusLabel = _isSpanish ? 'Asistente para drivers' : 'Driver assistant';
-      statusColor = const Color(0xFF4CAF50);
-    } else if (_agentAvatar == 'rider') {
-      statusLabel = _isSpanish ? 'Asistente para riders' : 'Rider assistant';
-      statusColor = const Color(0xFF4CAF50);
+      statusLabel = s.supportFindingAgent;
+      statusColor = _gold;
     } else {
-      statusLabel = _isSpanish ? 'Sistema automatizado' : 'Automated system';
-      statusColor = const Color(0xFF4CAF50);
+      statusLabel = chatTitle == brand
+          ? s.supportOnline
+          : '$brand · ${s.supportOnline}';
+      statusColor = grey;
     }
 
+    final initialSource = _chatClosed ? (agent ?? _chatTitle) : agent;
+    final initial = (initialSource != null && initialSource.isNotEmpty)
+        ? initialSource.characters.first.toUpperCase()
+        : null;
+
     return AppBar(
-      backgroundColor: neuBase,
+      backgroundColor: neuSurface,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
       elevation: 0,
+      toolbarHeight: 66,
+      titleSpacing: 0,
       leading: IconButton(
-        tooltip: S.of(context).back,
-        icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 18),
-        onPressed: () => Navigator.of(context).pop(),
+        tooltip: s.back,
+        icon: const Icon(Icons.arrow_back_ios_new_rounded,
+            color: Colors.white, size: 20),
+        onPressed: () => Navigator.maybeOf(context)?.maybePop(),
       ),
       title: Row(
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFFE8C547), Color(0xFFB8921A)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFFE8C547).withValues(alpha: 0.22),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
+          SizedBox(
+            width: 44,
+            height: 44,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [Color(0xFFF2D061), Color(0xFFC9A22A)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: initial != null
+                      ? Text(
+                          initial,
+                          style: const TextStyle(
+                            color: Color(0xFF1A1405),
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        )
+                      // Before anyone has a name: the assistant's glyph —
+                      // wheel for the driver one, support for the rider.
+                      : _userRole == 'driver'
+                          ? const SteeringWheelIcon(
+                              size: 22, color: Color(0xFF1A1405))
+                          : const Icon(Icons.support_agent_rounded,
+                              color: Color(0xFF1A1405), size: 22),
                 ),
+                // Online dot only while the chat is open.
+                if (!_chatClosed)
+                  Positioned(
+                    right: -1,
+                    bottom: -1,
+                    child: Container(
+                      key: const ValueKey('support-online-dot'),
+                      width: 13,
+                      height: 13,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF34C759),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: neuSurface, width: 2.5),
+                      ),
+                    ),
+                  ),
               ],
             ),
-            child: Center(
-              child: _phase == _ChatPhase.agent && _agentName != null
-                  ? Text(
-                      _agentName![0].toUpperCase(),
-                      style: const TextStyle(
-                        color: Color(0xFF0A0800),
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    )
-                  // The persona's glyph before a human takes over: person
-                  // for the rider assistant, wheel for the driver one.
-                  : _agentAvatar == 'driver'
-                      ? const SteeringWheelIcon(
-                          size: 22, color: Color(0xFF0A0800))
-                      : _agentAvatar == 'rider'
-                          ? const Icon(Icons.person_rounded,
-                              color: Color(0xFF0A0800), size: 22)
-                          : const Icon(Icons.support_agent_rounded,
-                              color: Color(0xFF0A0800), size: 22),
-            ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2470,36 +2917,25 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
                 Text(
                   chatTitle,
                   style: const TextStyle(
-                    fontSize: 15,
+                    fontSize: 17,
                     fontWeight: FontWeight.w700,
                     color: Colors.white,
                     letterSpacing: -0.2,
                   ),
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                Row(
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: statusColor,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        statusLabel,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: statusColor,
-                          fontWeight: FontWeight.w500,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 1),
+                Text(
+                  statusLabel,
+                  key: const ValueKey('support-status-line'),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: statusColor,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
@@ -2507,16 +2943,41 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
         ],
       ),
       actions: [
-        if (!_chatClosed && _chatId != null)
-          IconButton(
-            icon: Icon(Icons.close_rounded, color: Colors.white.withValues(alpha: 0.3), size: 20),
-            tooltip: _isSpanish ? 'Cerrar chat' : 'End chat',
-            onPressed: _endChat,
+        Padding(
+          padding: const EdgeInsets.only(right: 12),
+          child: PopupMenuButton<String>(
+            tooltip: s.supportMoreOptions,
+            color: neuSurface,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14)),
+            offset: const Offset(0, 48),
+            onSelected: _onMenu,
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'conversations',
+                child: _menuRow(Icons.forum_outlined, s.supportMenuConversations),
+              ),
+              PopupMenuItem(
+                value: 'call',
+                child: _menuRow(Icons.phone_rounded, s.supportMenuCall),
+              ),
+              if (!_chatClosed && _chatId != null)
+                PopupMenuItem(
+                  value: 'end',
+                  child: _menuRow(Icons.close_rounded, s.supportMenuEnd),
+                ),
+            ],
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(
+                color: Color(0xFF26262F),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.more_horiz_rounded,
+                  color: Colors.white, size: 22),
+            ),
           ),
-        IconButton(
-          icon: const Icon(Icons.phone_rounded, color: _gold, size: 22),
-          tooltip: _isSpanish ? 'Llamar a soporte' : 'Call support',
-          onPressed: _startVoiceCall,
         ),
       ],
       bottom: PreferredSize(
@@ -2527,6 +2988,34 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
         ),
       ),
     );
+  }
+
+  Widget _menuRow(IconData icon, String label) => Row(
+        children: [
+          Icon(icon, color: _gold, size: 19),
+          const SizedBox(width: 12),
+          Text(label,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w500)),
+        ],
+      );
+
+  void _onMenu(String value) {
+    switch (value) {
+      case 'conversations':
+        if (widget.fromConversations) {
+          Navigator.maybeOf(context)?.maybePop();
+        } else {
+          Navigator.maybeOf(context)?.push(
+              slideFromRightRoute(const SupportConversationsScreen()));
+        }
+      case 'call':
+        unawaited(_startVoiceCall());
+      case 'end':
+        unawaited(_endChat());
+    }
   }
 
   // ── Loading state ─────────────────────────────────────────────────
@@ -2561,12 +3050,56 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
 
   // ── Chat body ───────────────────────────────────────────────────────
 
+  bool _isMine(_ChatMsg m) =>
+      m.role == 'rider' || m.role == 'driver' || m.role == 'user';
+
+  bool _isStandalone(_ChatMsg m) =>
+      m.role == 'system' || m.event != SupportSystemEvent.none;
+
   Widget _buildBody() {
+    final s = S.of(context);
     final items = <Widget>[];
 
+    // The trip the chat is about, under the header (scrolls with the
+    // conversation, as drawn). Only while the chat is open.
+    final trip = _trip;
+    if (trip != null && !_chatClosed) items.add(_buildTripCard(trip));
+
     // Welcome greeting — fallback when backend hasn't loaded messages yet
-    if (_phase == _ChatPhase.bot && _messages.isEmpty) {
+    if (_phase == _ChatPhase.bot && _messages.isEmpty && !_chatClosed) {
       items.add(_buildWelcomeHeader());
+    }
+
+    // Groups (drawing WScY7v9wH9VSBf8uEviVkE): consecutive messages from
+    // one side stick together — the name above the first, the tail, the
+    // avatar and the time on the last; a day chip where the day changes.
+    final positions = supportGroupPositions([
+      for (final m in _messages)
+        SupportGroupInput(
+          side: _isMine(m) ? 'me' : 'support',
+          sender: _displayName(m) ?? '',
+          time: m.time,
+          standalone: _isStandalone(m),
+        ),
+    ]);
+    _groupPos.clear();
+    _namedGroups.clear();
+    // The name goes above a support group when someone new starts talking
+    // (drawing: Sofía's second group, after the person's, has none).
+    String? lastSupportSender;
+    for (var i = 0; i < _messages.length; i++) {
+      final m = _messages[i];
+      if (_isStandalone(m)) {
+        lastSupportSender = null;
+        continue;
+      }
+      if (_isMine(m)) continue;
+      final sender = _displayName(m) ?? '';
+      if (positions[i].first &&
+          (positions[i].dayBreak || sender != lastSupportSender)) {
+        _namedGroups.add(m.key);
+      }
+      lastSupportSender = sender;
     }
 
     // Message bubbles
@@ -2576,15 +3109,48 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
     // without a key Flutter reuses the widget for whatever text occupies that
     // slot next, and every bubble would replay its entrance each time one
     // arrived above it.
-    for (final msg in _messages) {
+    for (var i = 0; i < _messages.length; i++) {
+      final msg = _messages[i];
+      final pos = positions[i];
+      _groupPos[msg.key] = pos;
+      if (pos.dayBreak) items.add(_buildDayChip(msg.time));
       if (_newFromId != null && msg.id == _newFromId) {
         items.add(_buildNewMessagesMark());
       }
       items.add(_ArrivingMessage(key: ValueKey(msg.key), child: _buildBubble(msg)));
     }
 
-    // Quick action chips — only when chat is active
-    if (_showQuickActions && !_chatClosed) {
+    // A closed chat ends on the lock divider (unless the server already
+    // wrote its own close mark last).
+    if (_chatClosed && _messages.isNotEmpty) {
+      final last = _messages.last;
+      if (last.event != SupportSystemEvent.closed) {
+        final at = _closedAt;
+        items.add(_buildEventDivider(
+          Icons.lock_outline_rounded,
+          at == null
+              ? s.supportChatClosedDividerBare
+              : s.supportChatClosedDivider(s.supportWhen(at)),
+          key: const ValueKey('support-closed-divider'),
+        ));
+      }
+    }
+
+    // The robot's own answer buttons — only what the server sent, under
+    // its last message, until the person says something.
+    if (!_chatClosed && _messages.isNotEmpty) {
+      final last = _messages.last;
+      if (!_isMine(last) && last.quickReplies.isNotEmpty) {
+        items.add(_buildQuickReplies(last.quickReplies));
+      }
+    }
+
+    // Quick action chips — a new chat only (nothing said yet), and not
+    // while the person is already writing their own words (drawing).
+    if (_showQuickActions &&
+        !_chatClosed &&
+        !_isUserTyping &&
+        !_messages.any(_isMine)) {
       items.add(_buildQuickActions());
     }
 
@@ -2641,8 +3207,16 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       ),
     ));
 
-    // Typing indicator
-    if (_isAgentTyping || _isDispatchTyping) {
+    // While the person types the robot waits for them: no dots from it,
+    // a quiet "Sofía espera a que termines de escribir" instead.
+    final userTyping = _isUserTyping && _chatId != null && !_chatClosed;
+    if (userTyping && !_isDispatchTyping) {
+      items.add(_buildWaitingChip());
+    }
+
+    // Typing indicator (the robot's only once the person stopped; a person
+    // in the panel always).
+    if ((_isAgentTyping && !userTyping) || _isDispatchTyping) {
       items.add(Padding(
         padding: const EdgeInsets.only(top: 4, bottom: 8),
         child: TypingBubble(agentName: _agentName),
@@ -2653,8 +3227,304 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
 
     return ListView(
       controller: _scrollCtrl,
-      padding: const EdgeInsets.fromLTRB(14, 16, 14, 0),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
       children: items,
+    );
+  }
+
+  /// The name a support message is signed with ("Sofía", "Laura"), or
+  /// null for the bare brand.
+  static const _brandNames = {
+    '',
+    'Unknown',
+    'Sistema',
+    'System',
+    'Asistente Cruise',
+    'Cruise Assistant',
+    'Soporte Cruise',
+    'Cruise Support',
+  };
+
+  String? _displayName(_ChatMsg m) {
+    if (_isMine(m)) return null;
+    final n = m.senderName.trim();
+    return _brandNames.contains(n) ? null : n;
+  }
+
+  /// Card under the header (drawing): the rider's trip ("Tu viaje de hoy ·
+  /// 3:05 PM / Hallandale Beach → Aventura · $18.40") or the driver's
+  /// current one ("Viaje en curso · Recoger a María G.").
+  Widget _buildTripCard(SupportTripInfo t) {
+    final s = S.of(context);
+    final isDriver = _userRole == 'driver';
+    final String title;
+    var sub = '';
+    // "Hallandale Beach → Aventura": the arrow is an icon, not a glyph the
+    // font may not have.
+    var from = '';
+    var to = '';
+    final IconData icon;
+    if (isDriver && (t.driverPickupPhase || t.inTrip)) {
+      icon = Icons.navigation_rounded;
+      final rider = t.riderName;
+      final who = rider == null ? null : shortName(rider);
+      if (t.inTrip) {
+        title = who != null ? s.supportTripDropoff(who) : s.supportTripDropoffRider;
+        sub = supportShortPlace(t.dropoff);
+      } else {
+        title = who != null ? s.supportTripPickup(who) : s.supportTripPickupRider;
+        sub = supportShortPlace(t.pickup);
+        final arrived = t.arrivedAt;
+        if (arrived != null) {
+          final a = s.supportArrivedAt(s.supportClock(arrived));
+          sub = sub.isEmpty ? a : '$sub · $a';
+        }
+      }
+    } else {
+      icon = Icons.directions_car_filled_rounded;
+      final when = t.when;
+      if (when == null) {
+        title = s.supportTripPlain;
+      } else {
+        final now = DateTime.now();
+        final today = when.year == now.year &&
+            when.month == now.month &&
+            when.day == now.day;
+        title = today
+            ? s.supportTripToday(s.supportClock(when))
+            : s.supportTripOn(s.supportShortDate(when, now: now), s.supportClock(when));
+      }
+      from = supportShortPlace(t.pickup);
+      to = supportShortPlace(t.dropoff);
+      final fare = t.fare;
+      if (!isDriver && fare != null && fare > 0) {
+        sub = '\$${fare.toStringAsFixed(2)}';
+      }
+    }
+    // Opened from inside the trip: the card takes the person back to it.
+    final canGoBack = widget.inTrip;
+    return GestureDetector(
+      key: const ValueKey('support-trip-card'),
+      onTap: canGoBack ? () => Navigator.maybeOf(context)?.maybePop() : null,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1A1A21),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: const Color(0xFF0E0E12),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(icon, color: _gold, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (sub.isNotEmpty || from.isNotEmpty || to.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text.rich(
+                      TextSpan(children: [
+                        TextSpan(text: from),
+                        if (from.isNotEmpty && to.isNotEmpty)
+                          const WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 4),
+                              child: Icon(Icons.arrow_forward_rounded,
+                                  size: 13, color: Color(0xFF9A9AA6)),
+                            ),
+                          ),
+                        TextSpan(text: to),
+                        if (sub.isNotEmpty)
+                          TextSpan(
+                              text: (from.isEmpty && to.isEmpty)
+                                  ? sub
+                                  : ' · $sub'),
+                      ]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFF9A9AA6),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (canGoBack)
+              const Icon(Icons.chevron_right_rounded,
+                  color: Color(0xFF8A8A96), size: 22),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDayChip(DateTime t) {
+    final s = S.of(context);
+    final d = DateTime(t.year, t.month, t.day);
+    return Padding(
+      key: ValueKey('support-day-${d.millisecondsSinceEpoch}'),
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+          decoration: BoxDecoration(
+            color: const Color(0xFF26262F),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Text(
+            s.supportDayChip(t),
+            style: const TextStyle(
+              color: Color(0xFFA0A0AA),
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Gold hairline + icon + label: "Chat cerrado · 8 dic", "Soporte reabrió
+  /// tu conversación · hoy 10:14 AM".
+  Widget _buildEventDivider(IconData icon, String label, {Key? key}) {
+    Widget line() => Expanded(
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 16),
+            height: 1,
+            color: _gold.withValues(alpha: 0.28),
+          ),
+        );
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Row(
+        children: [
+          line(),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: _gold, size: 15),
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  // One line when it fits: the hairlines give way first
+                  // (at least 16 px each side), then the label wraps.
+                  constraints: BoxConstraints(
+                    maxWidth: math.max(
+                        80.0, MediaQuery.sizeOf(context).width - 28 - 2 * 16 - 20 - 21),
+                  ),
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: _gold,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          line(),
+        ],
+      ),
+    );
+  }
+
+  /// "Sofía espera a que termines de escribir".
+  Widget _buildWaitingChip() {
+    final s = S.of(context);
+    final brand = _userRole == 'driver' ? s.supportDriverBrand : s.supportBrand;
+    final name = _agentName ?? brand;
+    return Padding(
+      key: const ValueKey('support-waiting-chip'),
+      padding: const EdgeInsets.only(left: 36, top: 4, bottom: 10),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.hearing_rounded, color: _gold, size: 16),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  s.supportWaitsForYou(name),
+                  style: const TextStyle(
+                    color: Color(0xFFB5B5C0),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The robot's answer buttons ("Sí, otro conductor" · "No, gracias").
+  Widget _buildQuickReplies(List<SupportQuickReply> replies) {
+    return Padding(
+      key: const ValueKey('support-quick-replies'),
+      padding: const EdgeInsets.only(left: 36, top: 2, bottom: 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final r in replies)
+            GestureDetector(
+              onTap: _sending ? null : () => _sendMessage(r.send),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: _gold.withValues(alpha: 0.85), width: 1.4),
+                ),
+                child: Text(
+                  r.label,
+                  style: const TextStyle(
+                    color: _gold,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -2825,7 +3695,8 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
   // ── Message bubble ──────────────────────────────────────────────────
 
   /// An attachment bubble: the image itself, or a tappable chip for a PDF.
-  Widget _buildAttachmentBubble(_ChatMsg msg, bool isMe) {
+  Widget _buildAttachmentBubble(
+      _ChatMsg msg, bool isMe, BorderRadius radius) {
     final url = _attachUrl(msg.text);
     final unavailable = url.isEmpty;
     final isPdf = !unavailable && _isPdfUrl(url);
@@ -2880,19 +3751,19 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       );
     }
 
-    return Align(
-      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onTap: unavailable
-            ? null
-            : () => launchUrl(Uri.parse(url),
-                mode: LaunchMode.externalApplication),
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: EdgeInsets.all(isPdf || unavailable ? 14 : 6),
-          decoration: neuBox(radius: 16),
-          child: body,
+    // Placed by _buildBubble like any message (side, group, time).
+    return GestureDetector(
+      onTap: unavailable
+          ? null
+          : () => launchUrl(Uri.parse(url),
+              mode: LaunchMode.externalApplication),
+      child: Container(
+        padding: EdgeInsets.all(isPdf || unavailable ? 14 : 6),
+        decoration: BoxDecoration(
+          color: isMe ? const Color(0xFF2E2A1C) : const Color(0xFF26262F),
+          borderRadius: radius,
         ),
+        child: body,
       ),
     );
   }
@@ -2927,11 +3798,16 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
   }
 
   Widget _buildBubble(_ChatMsg msg) {
-    if (_isAttachment(msg.text)) {
-      return _buildAttachmentBubble(
-        msg,
-        msg.role == 'rider' || msg.role == 'driver' || msg.role == 'user',
-      );
+    final s = S.of(context);
+    // Close / reopen marks are gold dividers (drawing); any other system
+    // row stays the small grey pill ("Un supervisor se ha conectado").
+    if (msg.event == SupportSystemEvent.closed) {
+      return _buildEventDivider(Icons.lock_outline_rounded,
+          s.supportChatClosedDivider(s.supportWhen(msg.time)));
+    }
+    if (msg.event == SupportSystemEvent.reopened) {
+      return _buildEventDivider(Icons.refresh_rounded,
+          s.supportReopenedDivider(s.supportWhen(msg.time)));
     }
     if (msg.role == 'system') {
       return Padding(
@@ -2958,161 +3834,178 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       );
     }
 
-    final isUser = msg.role == 'rider' || msg.role == 'driver';
+    final isUser = _isMine(msg);
     final isDispatch = msg.role == 'dispatch';
+    final pos = _groupPos[msg.key] ??
+        const SupportGroupPos(first: true, last: true, dayBreak: false);
+    final maxW = MediaQuery.sizeOf(context).width * 0.72;
+
+    // Grouped bubbles (drawing): round on the outside, tight where two
+    // messages of one group touch, the tail on the last one only.
+    const r = Radius.circular(20);
+    const join = Radius.circular(6);
+    const tail = Radius.circular(4);
+    final radius = isUser
+        ? BorderRadius.only(
+            topLeft: r,
+            bottomLeft: r,
+            topRight: pos.first ? r : join,
+            bottomRight: pos.last ? tail : join,
+          )
+        : BorderRadius.only(
+            topRight: r,
+            bottomRight: r,
+            topLeft: pos.first ? r : join,
+            bottomLeft: pos.last ? tail : join,
+          );
+
+    final voice = msg.voice;
+    final Widget content;
+    if (voice != null) {
+      content = SupportVoiceBubble(
+        voice: voice,
+        isMe: isUser,
+        borderRadius: radius,
+        maxWidth: maxW,
+      );
+    } else if (_isAttachment(msg.text)) {
+      content = _buildAttachmentBubble(msg, isUser, radius);
+    } else {
+      content = Container(
+        constraints: BoxConstraints(maxWidth: maxW),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          // The person: gold with dark text. Support — robot or a person
+          // from the panel — the same dark #26262F; the name above the
+          // group says who.
+          gradient: isUser
+              ? const LinearGradient(
+                  colors: [Color(0xFFF2D061), Color(0xFFE5BC3A)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                )
+              : null,
+          color: isUser ? null : const Color(0xFF26262F),
+          borderRadius: radius,
+        ),
+        child: Text(
+          msg.text,
+          style: TextStyle(
+            color: isUser ? const Color(0xFF1A1405) : const Color(0xFFECECF1),
+            fontSize: 15.5,
+            height: 1.35,
+          ),
+        ),
+      );
+    }
+
+    final brand = _userRole == 'driver' ? s.supportDriverBrand : s.supportBrand;
+    final name = _displayName(msg);
+    // Avatar = the initial of who wrote ("S" for Sofía, "L" for Laura); a
+    // panel message under a bare label takes the chat's agent name; the
+    // support glyph when there is no name at all.
+    final String? initial = name != null
+        ? name.characters.first.toUpperCase()
+        : (isDispatch && _agentName != null && _agentName!.isNotEmpty
+            ? _agentName![0].toUpperCase()
+            : null);
+    const avatarSize = 28.0;
+    final avatar = Container(
+      key: const ValueKey('support-avatar'),
+      width: avatarSize,
+      height: avatarSize,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFFF2D061), Color(0xFFC9A22A)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: initial != null
+          ? Text(
+              initial,
+              style: const TextStyle(
+                color: Color(0xFF1A1405),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+              ),
+            )
+          : const Icon(Icons.support_agent_rounded,
+              color: Color(0xFF1A1405), size: 16),
+    );
+
+    // Time under the group's last message; on the person's own, the double
+    // check — gold once support saw it ("visto"), a single grey tick while
+    // it is only on this phone.
+    Widget? meta;
+    if (pos.last) {
+      final timeText = voice != null
+          ? '${s.supportClock(msg.time)} · ${s.supportVoiceTag}'
+          : s.supportClock(msg.time);
+      meta = Padding(
+        key: const ValueKey('support-meta'),
+        padding: EdgeInsets.only(
+          top: 5,
+          left: isUser ? 0 : avatarSize + 8,
+          right: isUser ? 2 : 0,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              timeText,
+              style: const TextStyle(
+                fontSize: 12,
+                color: Color(0xFF8A8A96),
+              ),
+            ),
+            if (isUser) ...[
+              const SizedBox(width: 4),
+              Icon(
+                msg.id == null ? Icons.check_rounded : Icons.done_all_rounded,
+                key: ValueKey(msg.isRead ? 'support-seen' : 'support-sent'),
+                size: 15,
+                color: msg.isRead ? _gold : const Color(0xFF8A8A96),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        mainAxisAlignment: isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.end,
+      padding: EdgeInsets.only(bottom: pos.last ? 14 : 4),
+      child: Column(
+        crossAxisAlignment:
+            isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
-          if (!isUser) ...[
-            Container(
-              width: 28,
-              height: 28,
-              margin: const EdgeInsets.only(right: 6, bottom: 2),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0xFFE8C547), Color(0xFFB8921A)],
+          if (!isUser && _namedGroups.contains(msg.key))
+            Padding(
+              padding: const EdgeInsets.only(left: avatarSize + 8, bottom: 5),
+              child: Text(
+                name == null ? brand : '$name · $brand',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF8A8A96),
                 ),
-                shape: BoxShape.circle,
-              ),
-              child: Center(
-                // The bot signs with the support glyph, never a letter; the
-                // human signs with the chat's agent-name initial ("Diego" →
-                // D) — never the "Agente especializado" label's A.
-                child: isDispatch
-                    ? Text(
-                        (_agentName != null
-                            ? _agentName![0].toUpperCase()
-                            : (msg.senderName.isNotEmpty && msg.senderName != 'Unknown'
-                                ? msg.senderName[0].toUpperCase()
-                                : 'S')),
-                        style: const TextStyle(
-                          color: Color(0xFF0A0800),
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      )
-                    : const Icon(Icons.support_agent_rounded,
-                        color: Color(0xFF0A0800), size: 15),
               ),
             ),
-          ],
-          Flexible(
-            child: Container(
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.width * 0.72,
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-              decoration: BoxDecoration(
-                gradient: isUser
-                    ? const LinearGradient(
-                        colors: [Color(0xFFE8C547), Color(0xFFD4A012)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      )
-                    : null,
-                color: isUser
-                    ? null
-                    : isDispatch
-                        ? const Color(0xFF2A2210)
-                        : neuSurface,
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(16),
-                  topRight: const Radius.circular(16),
-                  bottomLeft: Radius.circular(isUser ? 16 : 3),
-                  bottomRight: Radius.circular(isUser ? 3 : 16),
-                ),
-                border: isDispatch
-                    ? Border.all(color: const Color(0xFFE8C547).withValues(alpha: 0.35))
-                    : null,
-                boxShadow: [
-                  BoxShadow(
-                    color: isUser
-                        ? const Color(0xFFE8C547).withValues(alpha: 0.12)
-                        : isDispatch
-                            ? const Color(0xFFE8C547).withValues(alpha: 0.1)
-                            : Colors.black.withValues(alpha: 0.18),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                children: [
-                  if (!isUser && (msg.senderName.isNotEmpty || _agentName != null))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      // The brand signs the message, not the agent.
-                      //
-                      // The name still belongs in what she says — "I'm Sofia
-                      // from Cruise" reads as a person introducing herself.
-                      // Above the bubble it read as the sender, and the
-                      // rider does not know a Sofia; they wrote to Cruise.
-                      // Dispatch keeps its own name, because by then a
-                      // specific human really has taken the conversation.
-                      child: Text(
-                        isDispatch &&
-                                msg.senderName.isNotEmpty &&
-                                msg.senderName != 'Unknown'
-                            ? msg.senderName
-                            : (_isSpanish ? 'Soporte Cruise' : 'Cruise Support'),
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: isDispatch
-                              ? const Color(0xFFE8C547)
-                              : const Color(0xFFE8C547).withValues(alpha: 0.8),
-                        ),
-                      ),
-                    ),
-                  Text(
-                    msg.text,
-                    style: TextStyle(
-                      color: isUser
-                          ? const Color(0xFF0A0800)
-                          : Colors.white.withValues(alpha: 0.9),
-                      fontSize: 14.5,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Text(
-                        '${msg.time.hour.toString().padLeft(2, '0')}:${msg.time.minute.toString().padLeft(2, '0')}',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: isUser
-                              ? const Color(0xFF0A0800).withValues(alpha: 0.45)
-                              : Colors.white.withValues(alpha: 0.28),
-                        ),
-                      ),
-                      // Read receipt on the sender's own bubble (user spec
-                      // 2026-10-15): ✓✓ grey = reached the server, blue =
-                      // the other side read it (their poll flips is_read).
-                      if (isUser) ...[
-                        const SizedBox(width: 3),
-                        Icon(
-                          Icons.done_all_rounded,
-                          size: 13,
-                          color: msg.isRead
-                              ? const Color(0xFF0B6ECE)
-                              : const Color(0xFF0A0800).withValues(alpha: 0.45),
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ),
+          Row(
+            mainAxisAlignment:
+                isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (!isUser) ...[
+                pos.last ? avatar : const SizedBox(width: avatarSize),
+                const SizedBox(width: 8),
+              ],
+              Flexible(child: content),
+            ],
           ),
-          if (isUser) const SizedBox(width: 2),
+          if (meta != null) meta,
         ],
       ),
     );
@@ -3121,45 +4014,70 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
   // ── Input bar ───────────────────────────────────────────────────────
 
   Widget _buildInputBar() {
+    final s = S.of(context);
+    final bottom = MediaQuery.paddingOf(context).bottom;
     if (_chatClosed) {
+      // Read-only (2026-12-14): only the panel reopens a chat. The person
+      // reads the whole transcript and can start a new conversation.
       return Container(
-        padding: EdgeInsets.only(
-          left: 20,
-          right: 20,
-          top: 14,
-          bottom: MediaQuery.of(context).padding.bottom + 14,
-        ),
+        key: const ValueKey('support-closed-bar'),
+        padding: EdgeInsets.fromLTRB(16, 16, 16, bottom + 14),
         decoration: BoxDecoration(
-          color: neuBase,
-          border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
+          color: neuSurface,
+          border: Border(
+              top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.lock_outline_rounded,
+                    color: Color(0xFFA0A0AA), size: 17),
+                const SizedBox(width: 7),
+                Flexible(
+                  child: Text(
+                    s.supportClosedBarTitle(_closedAt),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFFA0A0AA),
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
             Text(
-              S.of(context).thisChatClosed,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.3),
-                fontSize: 12.5,
+              s.supportClosedBarHint,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF7E7E8A),
+                fontSize: 13,
+                height: 1.35,
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
-              height: 48,
+              height: 52,
               child: ElevatedButton(
+                key: const ValueKey('support-closed-new-conversation'),
                 onPressed: _startNewChat,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _gold,
-                  foregroundColor: const Color(0xFF0A0800),
+                  foregroundColor: const Color(0xFF1A1405),
                   elevation: 0,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(24),
+                    borderRadius: BorderRadius.circular(16),
                   ),
                 ),
                 child: Text(
-                  S.of(context).startNewChat,
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  s.supportNewConversation,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 16.5),
                 ),
               ),
             ),
@@ -3168,120 +4086,214 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       );
     }
 
+    final hasText = _msgCtrl.text.trim().isNotEmpty;
+    final canSend = hasText && !_sending;
     return Container(
-      padding: EdgeInsets.only(
-        left: 12,
-        right: 8,
-        top: 10,
-        bottom: MediaQuery.of(context).padding.bottom + 10,
-      ),
+      padding: EdgeInsets.fromLTRB(12, 10, 12, bottom + 10),
       decoration: BoxDecoration(
-        color: neuBase,
-        border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
+        color: neuSurface,
+        border:
+            Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
       ),
       child: Row(
+        // The buttons stay at the bottom while the field grows.
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           // Attach. Left of the field, not hidden behind a menu: a photo of
           // the problem is usually faster than describing it, and half of
           // what support asks for next is "can you send a picture".
-          GestureDetector(
-            onTap: _uploading ? null : _showAttachSheet,
-            child: Container(
-              width: 42,
-              height: 42,
-              margin: const EdgeInsets.only(right: 8),
-              decoration: neuBox(radius: 21, pressed: true),
-              child: _uploading
-                  ? const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation(_gold),
-                      ),
-                    )
-                  : Icon(Icons.add_rounded,
-                      color: Colors.white.withValues(alpha: 0.75), size: 22),
+          Semantics(
+            button: true,
+            label: s.supportAttach,
+            child: GestureDetector(
+              onTap: _uploading ? null : _showAttachSheet,
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: const BoxDecoration(
+                  color: Color(0xFF26262F),
+                  shape: BoxShape.circle,
+                ),
+                child: _uploading
+                    ? const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation(_gold),
+                        ),
+                      )
+                    : Icon(Icons.add_rounded,
+                        color: Colors.white.withValues(alpha: 0.85), size: 24),
+              ),
             ),
           ),
+          const SizedBox(width: 10),
+          // Grows with the message up to 6 lines, then scrolls inside
+          // (drawing "rider_long"): the whole message stays in view.
           Expanded(
             child: TextField(
+              key: const ValueKey('support-input'),
               controller: _msgCtrl,
               focusNode: _focusNode,
-              style: const TextStyle(color: Colors.white, fontSize: 15),
-              maxLines: 4,
+              style: const TextStyle(
+                  color: Colors.white, fontSize: 15.5, height: 1.3),
+              maxLines: 6,
               minLines: 1,
+              textCapitalization: TextCapitalization.sentences,
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => _sendMessage(),
               onChanged: _onTypingChanged,
+              cursorColor: _gold,
               decoration: InputDecoration(
-                hintText: S.of(context).describeYourProblem,
-                hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.28)),
+                hintText: s.supportTypeMessage,
+                hintMaxLines: 1,
+                hintStyle: const TextStyle(color: Color(0xFF7E7E8A)),
                 filled: true,
-                fillColor: neuPressed,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                fillColor: const Color(0xFF26262F),
+                isDense: true,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(24),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                  borderRadius: BorderRadius.circular(22),
+                  borderSide: BorderSide.none,
                 ),
                 enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(24),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                  borderRadius: BorderRadius.circular(22),
+                  borderSide: BorderSide.none,
                 ),
                 focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(24),
-                  borderSide: const BorderSide(color: _gold, width: 1.5),
+                  borderRadius: BorderRadius.circular(22),
+                  borderSide:
+                      BorderSide(color: _gold.withValues(alpha: 0.7), width: 1.4),
                 ),
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: (_sending || _msgCtrl.text.trim().isEmpty) ? null : () => _sendMessage(),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                gradient: (_sending || _msgCtrl.text.trim().isEmpty)
-                    ? null
-                    : const LinearGradient(
-                        colors: [Color(0xFFE8C547), Color(0xFFD4A012)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                color: (_sending || _msgCtrl.text.trim().isEmpty) ? neuSurface : null,
-                shape: BoxShape.circle,
-                boxShadow: (_sending || _msgCtrl.text.trim().isEmpty)
-                    ? []
-                    : [
-                        BoxShadow(
-                          color: const Color(0xFFE8C547).withValues(alpha: 0.3),
-                          blurRadius: 10,
-                          offset: const Offset(0, 2),
+          const SizedBox(width: 10),
+          // Send (gold) with text; otherwise the mic — voice notes need the
+          // next store version, the sheet says so.
+          Semantics(
+            button: true,
+            label: hasText ? s.supportSend : s.supportVoiceNote,
+            child: GestureDetector(
+              key: ValueKey(hasText ? 'support-send' : 'support-mic'),
+              onTap: hasText
+                  ? (canSend ? () => _sendMessage() : null)
+                  : _showVoiceSoon,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: hasText ? _gold : const Color(0xFF26262F),
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: _sending && hasText
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Color(0xFF1A1405),
+                          ),
+                        )
+                      : Icon(
+                          hasText
+                              ? Icons.arrow_upward_rounded
+                              : Icons.mic_none_rounded,
+                          color: hasText
+                              ? const Color(0xFF1A1405)
+                              : Colors.white.withValues(alpha: 0.85),
+                          size: 22,
                         ),
-                      ],
-              ),
-              child: Center(
-                child: _sending
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white.withValues(alpha: 0.5),
-                        ),
-                      )
-                    : Icon(
-                        Icons.arrow_upward_rounded,
-                        color: _msgCtrl.text.trim().isEmpty
-                            ? Colors.white.withValues(alpha: 0.2)
-                            : const Color(0xFF0A0800),
-                        size: 20,
-                      ),
+                ),
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// The mic: recording needs a native plugin a patch cannot add, so the
+  /// sheet says voice notes come with the next store version.
+  void _showVoiceSoon() {
+    HapticService.lightImpact();
+    final s = S.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        key: const ValueKey('support-voice-soon'),
+        decoration: const BoxDecoration(
+          color: neuSurface,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+            24, 12, 24, MediaQuery.paddingOf(ctx).bottom + 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 22),
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: _gold.withValues(alpha: 0.14),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.mic_rounded, color: _gold, size: 28),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              s.supportVoiceSoonTitle,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              s.supportVoiceSoonBody,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFFA0A0AA),
+                fontSize: 14.5,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 22),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton(
+                onPressed: () => Navigator.maybeOf(ctx)?.pop(),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _gold,
+                  foregroundColor: const Color(0xFF1A1405),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16)),
+                ),
+                child: Text(
+                  s.supportGotIt,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 16),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -3299,8 +4311,18 @@ class _ChatMsg {
   final DateTime time;
   final String senderName;
   // Read receipts (user spec 2026-10-15, WhatsApp-style): the sender's own
-  // bubble shows ✓✓ — grey until the other side polls it, blue once read.
+  // bubble shows ✓✓ — grey until the other side polls it, gold once read
+  // ("visto", 2026-12-14).
   final bool isRead;
+
+  /// A voice note (audio, length, transcript), when the row is one.
+  final SupportVoice? voice;
+
+  /// The robot's answer buttons on this message (server-sent only).
+  final List<SupportQuickReply> quickReplies;
+
+  /// A system row that marks the chat closing or being reopened.
+  final SupportSystemEvent event;
   const _ChatMsg({
     this.id,
     required this.text,
@@ -3308,6 +4330,9 @@ class _ChatMsg {
     required this.time,
     this.senderName = '',
     this.isRead = false,
+    this.voice,
+    this.quickReplies = const [],
+    this.event = SupportSystemEvent.none,
   });
 
   /// Identity for merging. Falls back to content for messages this device

@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../services/haptic_service.dart';
 import '../../services/api_service.dart';
-import '../../services/user_session.dart';
 import '../../l10n/app_localizations.dart';
 import '../../widgets/neu_style.dart';
+import '../../config/page_transitions.dart';
+import 'driver_trip_detail_screen.dart';
 
 /// Trip history screen with filterable past rides list.
 class DriverTripHistoryScreen extends StatefulWidget {
@@ -304,8 +305,6 @@ class _DriverTripHistoryScreenState extends State<DriverTripHistoryScreen> {
         (trip['dropoff_address'] ?? trip['dropoff'] ?? '') as String;
     final fare = (trip['fare'] as num?)?.toDouble() ?? 0.0;
     final tip = (trip['tip'] as num?)?.toDouble() ?? 0.0;
-    final riderName =
-        (trip['rider'] ?? trip['rider_name'] ?? dropoff) as String;
     final date = (trip['date'] ?? trip['created_at'] ?? '') as String;
     // Prefer computed fields from backend; fallback to raw distance/duration
     final distance = (trip['distance_miles'] as num?)?.toDouble() ??
@@ -610,205 +609,12 @@ class _DriverTripHistoryScreenState extends State<DriverTripHistoryScreen> {
     );
   }
 
+  /// The trip's own page (owner 2026-12-14, drawing UYudYaqArtSnUrpsRJ3FRt;
+  /// it was a small sheet): map, hours, the trip's Waybill and what he
+  /// earned — only that, no commission line.
   void _showTripDetails(Map<String, dynamic> trip) {
-    final completed = trip['status'] == 'completed';
-    final pickup = (trip['pickup_address'] ?? trip['pickup'] ?? '') as String;
-    final dropoff =
-        (trip['dropoff_address'] ?? trip['dropoff'] ?? '') as String;
-    final fare = (trip['fare'] as num?)?.toDouble() ?? 0.0;
-    final tip = (trip['tip'] as num?)?.toDouble() ?? 0.0;
-    final distance = (trip['distance_miles'] as num?)?.toDouble() ??
-        (trip['distance'] as num?)?.toDouble() ?? 0.0;
-    final duration = (trip['duration_minutes'] as num?)?.toInt() ??
-        (trip['duration'] as num?)?.toInt() ?? 0;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) {
-        return Container(
-          padding: const EdgeInsets.all(24),
-          decoration: const BoxDecoration(
-            color: _card,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white12,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(height: 24),
-              Text(
-                completed
-                    ? S.of(context).tripDetails
-                    : S.of(context).cancelledTrip,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-              const SizedBox(height: 20),
-
-              // Route
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.04),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  children: [
-                    _detailRoute(
-                      Icons.circle,
-                      8,
-                      const Color(0xFFE8C547),
-                      S.of(context).pickupUpperLabel,
-                      pickup,
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 3.5),
-                      child: Container(
-                        width: 1,
-                        height: 20,
-                        color: Colors.white12,
-                      ),
-                    ),
-                    _detailRoute(
-                      Icons.location_on_rounded,
-                      14,
-                      Colors.white.withValues(alpha: 0.5),
-                      S.of(context).dropoffUpperLabel,
-                      dropoff,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-
-              if (completed) ...[
-                Row(
-                  children: [
-                    _detailStat(
-                      S.of(context).fareLabel,
-                      '\$${fare.toStringAsFixed(2)}',
-                    ),
-                    _detailStat(
-                      S.of(context).distanceLabel,
-                      distance > 0 ? '${distance.toStringAsFixed(1)} mi' : '-',
-                    ),
-                    _detailStat(
-                      S.of(context).durationLabel,
-                      _formatDuration(duration),
-                    ),
-                    if (tip > 0)
-                      _detailStat(
-                        S.of(context).tipLabel,
-                        '\$${tip.toStringAsFixed(2)}',
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-              ],
-
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _gold,
-                    foregroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  child: Text(
-                    S.of(context).close,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _detailRoute(
-    IconData icon,
-    double size,
-    Color color,
-    String label,
-    String text,
-  ) {
-    return Row(
-      children: [
-        SizedBox(
-          width: 8,
-          child: Icon(icon, size: size, color: color),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.3),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.2,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                text,
-                style: const TextStyle(color: Colors.white, fontSize: 14),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _detailStat(String label, String value) {
-    return Expanded(
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.35),
-              fontSize: 12,
-            ),
-          ),
-        ],
-      ),
+    Navigator.maybeOf(context)?.push(
+      slideFromRightRoute<void>(DriverTripDetailScreen(trip: trip)),
     );
   }
 }

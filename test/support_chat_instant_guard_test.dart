@@ -206,8 +206,11 @@ void main() {
 
   group('4. support push deep link', () {
     test('main.dart passes the chat id from the payload to the screen', () {
-      expect(mainDart, contains('_navigateToSupportChat(\n'
-          "      chatId: int.tryParse(message.data['chat_id']?.toString() ?? ''),"));
+      // 2026-12-14: one routing function for every support push type
+      // (support_reopened included) — unit-tested in
+      // support_chat_redesign_test.dart.
+      expect(mainDart, contains('final supportRoute = supportPushRoute(message.data);'));
+      expect(mainDart, contains('_navigateToSupportChat(chatId: supportRoute.chatId);'));
       expect(mainDart, contains('CruiseSupportChatScreen(chatId: chatId)'));
       expect(help, contains('final int? chatId;'));
       expect(help, contains('final id = widget.chatId ?? lastId;'));

@@ -360,13 +360,13 @@ void main() {
           reason: 'the per-frame chase must be gated on the camera state');
     });
 
-    test('dynamic chase zoom 16.8 / 16.3 / 17.3, lerped never stepped '
-        '(owner request 2026-11-02: less tilt, a little further out)',
+    test('dynamic chase zoom 17.3 / 16.8 / 17.8, lerped never stepped '
+        '(owner drawing 2026-12-14: a little closer, more tilted)',
         () {
-      expect(nav.contains('_chaseZoomDefault = 16.8'), isTrue,
-          reason: 'owner request 2026-11-02 ("como esta foto 2")');
-      expect(nav.contains('_chaseZoomFast = 16.3'), isTrue);
-      expect(nav.contains('_chaseZoomManeuver = 17.3'), isTrue);
+      expect(nav.contains('_chaseZoomDefault = 17.3'), isTrue,
+          reason: 'owner drawing UGbzFQrRvTbcPANofmB7e7');
+      expect(nav.contains('_chaseZoomFast = 16.8'), isTrue);
+      expect(nav.contains('_chaseZoomManeuver = 17.8'), isTrue);
       expect(nav.contains('_zoomLerpPerSec = 0.5'), isTrue);
       final frame = bodyOf(nav, 'void _chaseFrame(double dt) {', maxLen: 2400);
       expect(frame.contains('+ 240'), isTrue,
@@ -806,9 +806,11 @@ void main() {
       expect(draw.contains('iconAnchor: mapbox.IconAnchor.BOTTOM'), isTrue,
           reason: 'owner 2026-11-02: the upright icon stands ON its corner — '
               'centred, its lower half read as a light short of the crossing');
-      expect(draw.contains('iconSize: 1.35'), isTrue,
-          reason: 'user spec 2026-09-19: semaforos un poquito mas grandes — '
-              '0.9 read tiny at chase zoom');
+      // Owner 2026-12-14 (drawings 6WHpcmTZgxWTJwFsyTaLet /
+      // Qe7fUpYhWSFffaWy7ttQtQ): code-drawn round badges rasterised at the
+      // device's pixel ratio — 1.0 is their full 38x42 pt, sharp.
+      expect(draw.contains('iconSize: 1.0'), isTrue);
+      expect(nav.contains('NavSignBadge.rasterize('), isTrue);
     });
 
     test('furniture rides every route fill path', () {
@@ -950,16 +952,20 @@ void main() {
       expect(nav.contains('double? _routeHeadingFor(LatLng pos)'), isTrue);
       expect(nav.contains('_speedMps < 1.0'), isTrue);
       expect(nav.contains('_dot.setBearing(h)'), isTrue);
-      expect(nav.contains('RouteSplice.closestSegmentIndex(pts, pos)'), isTrue);
+      // The position on the route is measured on the DRAWN line, its
+      // corners rounded like the arrow's path (owner 2026-12-14).
+      expect(nav.contains('_drawnRoute.project(pos)'), isTrue);
     });
   });
 
   group('user spec 2026-09-17: tilted chase, gold call disc, true speed',
       () {
-    test('the chase tilt is 45° (owner request 2026-11-02), never back at '
-        '55 or 25', () {
-      expect(nav.contains('_chasePitch = 45.0'), isTrue,
-          reason: 'owner request 2026-11-02: "no me gusta la inclinación"');
+    test('the chase tilt is 52° (owner drawing 2026-12-14), never back at '
+        '45, 55 or 25', () {
+      expect(nav.contains('_chasePitch = 52.0'), isTrue,
+          reason: 'owner drawing UGbzFQrRvTbcPANofmB7e7: more of the street '
+              'ahead, less of the sides');
+      expect(nav, isNot(contains('_chasePitch = 45.0')));
       expect(nav, isNot(contains('_chasePitch = 25.0')));
       expect(nav, isNot(contains('_chasePitch = 55.0')));
     });

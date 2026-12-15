@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../../data/cruise_ports.dart' show isCruisePortLabel;
 import '../smart_map_pin.dart';
 
 /// Unified golden teardrop map pin renderer with consistent styling across all screens.
@@ -16,12 +17,17 @@ enum CircularPinIcon {
   home,       // House icon (home address)
   store,      // Store/shop icon (commercial location)
   airplane,   // Airplane icon (airport)
+  anchor,     // Anchor icon (cruise port terminal, 2026-12-14)
 }
 
 /// Detects the appropriate icon from an address label
 CircularPinIcon detectCircularPinIcon(String label) {
   final l = label.toLowerCase();
-  
+
+  // A cruise port ("PortMiami · Terminal E — …") before the airport words:
+  // its "Terminal" is a ship's, not a plane's.
+  if (isCruisePortLabel(label)) return CircularPinIcon.anchor;
+
   // Airport detection
   if (l.contains('airport') ||
       l.contains('terminal') ||
@@ -73,6 +79,7 @@ IconData _iconDataFor(CircularPinIcon icon) {
     case CircularPinIcon.home:     return Icons.home;
     case CircularPinIcon.store:    return Icons.storefront;
     case CircularPinIcon.airplane: return Icons.flight_takeoff;
+    case CircularPinIcon.anchor:   return Icons.anchor;
   }
 }
 

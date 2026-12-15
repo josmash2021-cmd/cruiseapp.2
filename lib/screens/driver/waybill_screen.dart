@@ -18,12 +18,27 @@ import '../../widgets/neu_style.dart';
 /// rules count an altered waybill as a violation.
 ///
 /// Opened from the navigation panel (driving: ⋮ → Waybill; parked: the
-/// whole trip → Waybill) and from the menu. Florida only for now.
+/// whole trip → Waybill) and from the menu — Florida only for now. With a
+/// [tripId] it is THAT trip's waybill (owner 2026-12-14: every trip has
+/// one, for drivers and riders): opened from a trip's receipt or details.
 class WaybillScreen extends StatefulWidget {
-  const WaybillScreen({super.key, this.initial});
+  const WaybillScreen({
+    super.key,
+    this.initial,
+    this.tripId,
+    this.showLicense = true,
+  });
 
   /// What the opener already fetched, painted at once.
   final Map<String, dynamic>? initial;
+
+  /// One trip's waybill (GET /trips/{id}/waybill) instead of the driver's
+  /// current one (GET /driver-waybill/me).
+  final int? tripId;
+
+  /// The rider's copy has no "Drivers License" row at all (the server
+  /// never sends the number to a rider either).
+  final bool showLicense;
 
   @override
   State<WaybillScreen> createState() => _WaybillScreenState();
@@ -54,7 +69,12 @@ class _WaybillScreenState extends State<WaybillScreen> {
     _load();
     _tick = Timer.periodic(const Duration(seconds: 1), (_) => _setState(() => _now = DateTime.now()));
     // The trip moves on while the officer reads (picked up, dropped off).
-    _refresh = Timer.periodic(const Duration(seconds: 30), (_) => _load());
+    // A finished trip's own waybill does not change: no need to ask again.
+    _refresh = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (widget.tripId == null || _tripStatus == 'in_progress' || _tripStatus == 'upcoming') {
+        _load();
+      }
+    });
   }
 
   @override
@@ -67,7 +87,8 @@ class _WaybillScreenState extends State<WaybillScreen> {
   Future<void> _load() async {
     if (_loading) return;
     _loading = true;
-    final data = await ApiService.getDriverWaybill();
+    final id = widget.tripId;
+    final data = id == null ? await ApiService.getDriverWaybill() : await ApiService.getTripWaybill(id);
     _loading = false;
     if (!mounted) return;
     _setState(() {
@@ -77,6 +98,30 @@ class _WaybillScreenState extends State<WaybillScreen> {
   }
 
   String _s(String key) => (_data?[key] ?? '').toString().trim();
+
+  String get _tripStatus =>
+      (_data?['trip'] is Map ? (_data!['trip'] as Map)['status'] : null)?.toString() ?? '';
+
+  /// "FL M253-118-79-402-0": the driver's own waybill sends it as one
+  /// string, a trip's waybill as {number, state}.
+  String get _license {
+    final raw = _data?['license'];
+    if (raw is Map) {
+      return [raw['state'], raw['number']]
+          .map((p) => (p ?? '').toString().trim())
+          .where((p) => p.isNotEmpty)
+          .join(' ');
+    }
+    return (raw ?? '').toString().trim();
+  }
+
+  /// "CM" when there is no photo.
+  String get _initials => _s('driver_name')
+      .split(RegExp(r'\s+'))
+      .where((p) => p.isNotEmpty && RegExp(r'[A-Za-zÀ-ÿ]').hasMatch(p[0]))
+      .take(2)
+      .map((p) => p[0].toUpperCase())
+      .join();
 
   @override
   Widget build(BuildContext context) {
@@ -136,9 +181,18 @@ class _WaybillScreenState extends State<WaybillScreen> {
                   width: 36,
                   height: 36,
                   child: photo.isEmpty
-                      ? const ColoredBox(
-                          color: Color(0xFF2A3550),
-                          child: Icon(Icons.person_rounded, color: Color(0xFFB9C3D9), size: 24),
+                      ? ColoredBox(
+                          color: const Color(0xFF2A3550),
+                          // The rider's copy names the driver by initials
+                          // (drawing UYudYaqArtSnUrpsRJ3FRt); the driver's
+                          // own keeps the plain silhouette.
+                          child: _initials.isEmpty || widget.showLicense
+                              ? const Icon(Icons.person_rounded, color: Color(0xFFB9C3D9), size: 24)
+                              : Center(
+                                  child: Text(_initials,
+                                      style: const TextStyle(
+                                          color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
+                                ),
                         )
                       : Image(
                           image: CachedNetworkImageProvider(photo),
@@ -172,7 +226,7 @@ class _WaybillScreenState extends State<WaybillScreen> {
     }
     final trip = _data!['trip'] is Map ? Map<String, dynamic>.from(_data!['trip'] as Map) : null;
     String t(String k) => (trip?[k] ?? '').toString().trim();
-    final done = t('status') == 'completed';
+    final status = t('status');
     return RefreshIndicator(
       color: _brand,
       onRefresh: _load,
@@ -202,7 +256,8 @@ class _WaybillScreenState extends State<WaybillScreen> {
           const SizedBox(height: 18),
           _field(WaybillLabels.driverName, _s('driver_name')),
           _field(WaybillLabels.plate, _s('plate')),
-          _field(WaybillLabels.license, _s('license').isEmpty ? WaybillLabels.notOnFile : _s('license')),
+          if (widget.showLicense)
+            _field(WaybillLabels.license, _license.isEmpty ? WaybillLabels.notOnFile : _license),
           _field(WaybillLabels.vehicle, _s('vehicle')),
           _field(WaybillLabels.requestedVia, _s('requested_via')),
           if (trip == null)
@@ -214,9 +269,13 @@ class _WaybillScreenState extends State<WaybillScreen> {
             _field(WaybillLabels.requestedAt, t('requested_at')),
             _field(
               WaybillLabels.status,
-              done
-                  ? [WaybillLabels.completed, t('completed_at')].where((p) => p.isNotEmpty).join(' · ')
-                  : WaybillLabels.inProgress,
+              switch (status) {
+                'completed' =>
+                  [WaybillLabels.completed, t('completed_at')].where((p) => p.isNotEmpty).join(' · '),
+                'cancelled' => WaybillLabels.cancelled,
+                'upcoming' => WaybillLabels.upcoming,
+                _ => WaybillLabels.inProgress,
+              },
             ),
           ],
         ],
@@ -259,4 +318,12 @@ Future<void> openWaybill(BuildContext context, {Map<String, dynamic>? initial}) 
   final nav = Navigator.maybeOf(context);
   if (nav == null) return;
   await nav.push(slideFromRightRoute<void>(WaybillScreen(initial: initial)));
+}
+
+/// Opens ONE trip's waybill — from the rider's receipt (`showLicense:
+/// false`) or the driver's trip details. `maybeOf` (rule #26).
+Future<void> openTripWaybill(BuildContext context, {required int tripId, bool showLicense = true}) async {
+  final nav = Navigator.maybeOf(context);
+  if (nav == null) return;
+  await nav.push(slideFromRightRoute<void>(WaybillScreen(tripId: tripId, showLicense: showLicense)));
 }

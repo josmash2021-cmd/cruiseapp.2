@@ -5,8 +5,10 @@ import '../l10n/app_localizations.dart';
 import '../models/airport_models.dart';
 import '../services/places_service.dart';
 import 'airline_select_screen.dart';
+import 'cruise_line_select_screen.dart';
 import 'ride_request_screen.dart';
 import '../data/airport_airlines.dart';
+import '../data/cruise_ports.dart';
 
 /// The post-addresses tail of the schedule flow (2026-08-22).
 ///
@@ -16,6 +18,10 @@ import '../data/airport_airlines.dart';
 ///
 /// When the dropoff is a known airport, the airline page is pushed first and
 /// the pick (or Skip) travels in the [AirportSelection] the booking reads.
+/// A cruise port does the same with the cruise line page (2026-12-14): the
+/// pick becomes the drop-off itself — "PortMiami · Terminal E — Carnival
+/// Cruise Line" at that terminal's curb (or the port's main entrance) —
+/// before the quote, so the price is simply this destination's.
 Future<void> continueScheduleToBooking(
   BuildContext context, {
   required DateTime scheduledAt,
@@ -39,8 +45,9 @@ Future<void> continueScheduleToBooking(
               lng: fallbackPickupLng,
             )
           : null);
-  final effectiveDropoffLabel =
+  var effectiveDropoffLabel =
       dropoffLabel.isNotEmpty ? dropoffLabel : dropoffDetails.address;
+  var effectiveDropoff = dropoffDetails;
 
   // Airport dropoff → airline select before the booking page. Skip returns
   // null and the ride books without an airline line.
@@ -60,14 +67,38 @@ Future<void> continueScheduleToBooking(
   }
   if (!context.mounted) return;
 
+  // Cruise port dropoff → cruise line page. Skip keeps the address as is.
+  CruisePortSelection? cruiseSelection;
+  final port = airport == null
+      ? detectCruisePort(
+          '$effectiveDropoffLabel ${dropoffDetails.address}',
+          lat: dropoffDetails.lat,
+          lng: dropoffDetails.lng,
+        )
+      : null;
+  if (port != null) {
+    cruiseSelection = await showCruiseLineSelect(context, port);
+    if (!context.mounted) return;
+    if (cruiseSelection != null) {
+      final point = cruiseSelection.point;
+      effectiveDropoffLabel = cruiseSelection.label;
+      effectiveDropoff = PlaceDetails(
+        address: cruiseSelection.label,
+        lat: point.lat,
+        lng: point.lng,
+      );
+    }
+  }
+
   Navigator.of(context).push(
     slideUpFadeRoute(
       RideRequestScreen(
         scheduledAt: scheduledAt,
         isAirportTrip: airportSelection != null,
         airportSelection: airportSelection,
+        cruisePortSelection: cruiseSelection,
         initialPickupDetails: effectivePickup,
-        initialDropoffDetails: dropoffDetails,
+        initialDropoffDetails: effectiveDropoff,
         initialPickupLabel: pickupLabel,
         initialDropoffLabel: effectiveDropoffLabel,
         initialDropoffAddress: effectiveDropoffLabel,

@@ -17,6 +17,7 @@ import 'package:flutter_stripe/flutter_stripe.dart' as stripe;
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 import '../map/dest_building.dart';
+import '../data/cruise_ports.dart';
 import '../map/map_features.dart';
 import '../map/place_door.dart';
 import '../map/route_label_shield.dart';
@@ -97,7 +98,7 @@ part 'ride_request_widgets.dart';
 ///  3. Ride options bottom sheet
 ///  4. "Confirm Fusion" → searching animation
 ///  5. Driver matched → tracking screen
-enum _PinIcon { none, person, house, store, airplane }
+enum _PinIcon { none, person, house, store, airplane, anchor }
 
 /// Convert old _PinIcon enum to new CircularPinIcon
 CircularPinIcon _pinIconToCircular(_PinIcon icon) {
@@ -110,6 +111,8 @@ CircularPinIcon _pinIconToCircular(_PinIcon icon) {
       return CircularPinIcon.store;
     case _PinIcon.airplane:
       return CircularPinIcon.airplane;
+    case _PinIcon.anchor:
+      return CircularPinIcon.anchor;
     case _PinIcon.none:
       return CircularPinIcon.dot;
   }
@@ -121,6 +124,10 @@ class RideRequestScreen extends StatefulWidget {
   final bool isAirportTrip;
   final DateTime? scheduledAt;
   final AirportSelection? airportSelection;
+  /// The cruise line / terminal picked for a port drop-off (2026-12-14).
+  /// The drop-off itself already reads "PortMiami · Terminal E — …"; this
+  /// only fills the trip's `terminal` / `pickup_zone`, never is_airport.
+  final CruisePortSelection? cruisePortSelection;
   final String? initialDropoffAddress;
   final PlaceDetails? initialPickupDetails;
   final PlaceDetails? initialDropoffDetails;
@@ -171,6 +178,7 @@ class RideRequestScreen extends StatefulWidget {
     this.isAirportTrip = false,
     this.scheduledAt,
     this.airportSelection,
+    this.cruisePortSelection,
     this.initialDropoffAddress,
     this.initialStopAddress,
     this.initialStopLat,
@@ -1154,6 +1162,16 @@ class _RideRequestScreenState extends State<RideRequestScreen>
       // No airport — wipe any metadata carried over from a previous
       // airport trip so the dispatch payload doesn't leak.
       _ctrl.clearAirportMetadata();
+      // A cruise port fills the same two columns an airport's airline and
+      // terminal do — and stays a non-airport ride (price, Terms 5.5).
+      final cruise = widget.cruisePortSelection;
+      if (cruise != null) {
+        _ctrl.setAirportMetadata(
+          isAirport: false,
+          terminal: cruise.terminalName,
+          pickupZone: cruise.line,
+        );
+      }
     }
 
     // ── Pre-loaded route: skip the network fetch entirely ──

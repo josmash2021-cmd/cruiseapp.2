@@ -119,6 +119,58 @@ def _age_seconds(at: Any, now: datetime) -> Optional[float]:
     return (now - t).total_seconds()
 
 
+def _usable(raw: Any, driver_id: Optional[int], leg: Optional[str],
+            now: datetime) -> Optional[tuple[dict, float]]:
+    """(row, age in seconds) when the stored value is a route the panel may
+    show: at most FRESH_SECONDS old, sent by [driver_id] (a reassigned trip
+    never shows the old driver's line) and for [leg]; else None."""
+    try:
+        row = json.loads(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(row, dict) or row.get("leg") not in LEGS:
+        return None
+    coords = row.get("coords")
+    if not isinstance(coords, list) or len(coords) < 2:
+        return None
+    if leg is not None and row["leg"] != leg:
+        return None
+    if driver_id is not None and row.get("driver_id") != int(driver_id):
+        return None
+    age = _age_seconds(row.get("at"), now)
+    if age is None or not (-60 <= age <= FRESH_SECONDS):
+        return None
+    return row, age
+
+
+async def route_stamps(wanted: Sequence[tuple[int, int, str]], *,
+                       now: Optional[datetime] = None) -> dict[int, str]:
+    """For the Inicio and Mapa polls (owner 2026-12-14, drawing
+    https://claude.ai/artifact/3yHLcHAqHwHpN2JNQfxamn): the `at` of each
+    trip's route that latest_route would hand back — fresh, his, this leg —
+    and nothing else; the panel asks GET /admin/trips/{id}/live for the
+    coordinates only when that changes. [wanted] = (trip_id, driver_id, leg).
+    One MGET for all of them. Never raises: without the store, no stamps."""
+    wanted = [w for w in wanted if w[2] in LEGS]
+    if not wanted or time.monotonic() < _down_until:
+        return {}
+    client = None
+    try:
+        client = await _get_redis()
+        raws = await client.mget([_key(trip_id) for trip_id, _, _ in wanted])
+    except Exception as exc:
+        _unavailable(client, type(exc).__name__)
+        return {}
+    _available()
+    at_now = now or datetime.now(timezone.utc)
+    out: dict[int, str] = {}
+    for (trip_id, driver_id, leg), raw in zip(wanted, raws or []):
+        usable = _usable(raw, driver_id, leg, at_now)
+        if usable is not None and usable[0].get("at"):
+            out[int(trip_id)] = str(usable[0]["at"])
+    return out
+
+
 async def latest_route(trip_id: int, *, driver_id: Optional[int] = None,
                        leg: Optional[str] = None,
                        now: Optional[datetime] = None) -> Optional[dict]:
@@ -135,22 +187,11 @@ async def latest_route(trip_id: int, *, driver_id: Optional[int] = None,
         _unavailable(client, type(exc).__name__)
         return None
     _available()
-    try:
-        row = json.loads(raw) if raw else None
-    except (TypeError, ValueError):
+    usable = _usable(raw, driver_id, leg, now or datetime.now(timezone.utc))
+    if usable is None:
         return None
-    if not isinstance(row, dict) or row.get("leg") not in LEGS:
-        return None
-    coords = row.get("coords")
-    if not isinstance(coords, list) or len(coords) < 2:
-        return None
-    if leg is not None and row["leg"] != leg:
-        return None
-    if driver_id is not None and row.get("driver_id") != int(driver_id):
-        return None
-    age = _age_seconds(row.get("at"), now or datetime.now(timezone.utc))
-    if age is None or not (-60 <= age <= FRESH_SECONDS):
-        return None
+    row, age = usable
+    coords = row["coords"]
     eta = _num(row.get("eta_s"))
     meters = _num(row.get("meters"))
     return {

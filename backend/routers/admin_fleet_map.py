@@ -28,7 +28,7 @@ from models.database import DriverLocationHistory, Trip, User, Vehicle, get_db
 from routers.admin_home import (
     _aware, _etas, _heat, _iso, _ok, _place, _short_name, _tier, _user_short,
 )
-from services import booking_now
+from services import booking_now, trip_nav_route
 from services.market_area import MARKET_ZONE, market_of
 from services.nearest_city import nearest_city
 from utils.helpers import (
@@ -152,6 +152,13 @@ async def admin_fleet_map(db: AsyncSession = Depends(get_db)):
         if kind != "wait" and _ok(*to):
             jobs.append((t.id, kind, (u.lat, u.lng), to))
     etas = await _etas(jobs)
+    # When each driver's own navigation line last changed (CLAUDE.md #127):
+    # the stamp only; the panel asks /admin/trips/{id}/live for the line
+    # when it changes (owner 2026-12-14, drawing 3yHLcHAqHwHpN2JNQfxamn).
+    nav_at = await trip_nav_route.route_stamps([
+        (t.id, driver_id, trip_nav_route.LEG_FOR_STATUS[t.status])
+        for driver_id, t in busy.items() if t.status in trip_nav_route.LEG_FOR_STATUS
+    ])
 
     drivers = []
     for driver_id, (u, v) in drivers_by_id.items():
@@ -174,6 +181,7 @@ async def admin_fleet_map(db: AsyncSession = Depends(get_db)):
                 "dropoff": {"lat": t.dropoff_lat, "lng": t.dropoff_lng},
                 "eta_min": etas.get((t.id, kind)), "since": _iso(since),
                 "tier": _tier(t.vehicle_type), "reservation": bool(is_real_reservation(t)),
+                "nav_at": nav_at.get(t.id),
             }
         start = _midnight(market, now)
         done = [(at, earn) for d, at, earn in today_rows if d == driver_id and _aware(at) and _aware(at) >= start]

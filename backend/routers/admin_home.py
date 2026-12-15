@@ -29,7 +29,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import Cashout, SupportChat, SupportMessage, Trip, User, get_db
-from services import booking_now, local_zone, pickup_eta, rider_heat
+from services import booking_now, local_zone, pickup_eta, rider_heat, trip_nav_route
 from services.market_area import MARKET_ZONE, market_of
 from utils.helpers import ACTIVE_ACCOUNT_STATUSES, _resolve_rider_display, is_real_reservation
 from utils.security import _require_dispatch_auth
@@ -344,6 +344,16 @@ async def admin_home(db: AsyncSession = Depends(get_db)):
     etas = await _etas(jobs)
     for item in live:
         item["eta_min"] = etas.get((item["id"], item["kind"]))
+    # When the driver's own navigation line last changed (CLAUDE.md #127):
+    # only the stamp, the panel asks /admin/trips/{id}/live for the line
+    # when it changes (owner 2026-12-14, drawing 3yHLcHAqHwHpN2JNQfxamn).
+    stamps = await trip_nav_route.route_stamps([
+        (item["id"], item["driver_id"], trip_nav_route.LEG_FOR_STATUS[item["status"]])
+        for item in live
+        if item["driver_id"] and item["status"] in trip_nav_route.LEG_FOR_STATUS
+    ])
+    for item in live:
+        item["nav_at"] = stamps.get(item["id"])
     reservations.sort(key=lambda r: r["at"])
 
     # Drivers on the map: everyone online, plus whoever is driving a trip

@@ -6,6 +6,10 @@ import{m as getMapboxToken}from"./mapboxToken-DDoCRQix.js";
 import{W as apiGet,L as apiPost}from"./index-CuQT_62K.js";
 import{fetchStreetRoute}from"./trip-route-map-Cruise2026.js";
 import{Modal,CallModal,OfferModal,ensureCss as ensureProfileCss}from"./user-profile-Cruise2026.js";
+/*! guard-pin fleet_live_motion: las flechas del Mapa sobre la calle y al día (dueño 2026-12-14, dibujo https://claude.ai/artifact/3yHLcHAqHwHpN2JNQfxamn): el motor compartido live-motion-Cruise2026.js las mueve POR la línea del conductor (la de su navegación, #127, pedida a /admin/trips/{id}/live solo cuando cambia nav_at; la del conductor elegido; libre, la calle que el mapa dibuja). Si el motor no carga, cada flecha se pone en cada lectura. */
+let liveMotion=null;
+const liveMotionReady=(function load(n){return import(n?`./live-motion-Cruise2026.js?retry=${n}`:"./live-motion-Cruise2026.js").then(m=>(liveMotion=m)).catch(e=>{console.warn("[LiveMotion] engine not loaded (try "+(n+1)+"):",e&&e.message||e);return n<2?new Promise(r=>setTimeout(r,(n+1)*5000)).then(()=>load(n+1)):null})})(0);
+const NAV_OFF_M=250;
 
 function el(type,props,...kids){
  const p=Object.assign({},props||{});const key=p.key;delete p.key;
@@ -211,21 +215,14 @@ function rowRight(d,s,now){
 }
 function tone(s){const c=STATUS[s]||STATUS.free;return c.color}
 
-// Glide an arrow to a new reading over the time readings take to arrive,
-// as on the Inicio (home_live_drivers): it moves all the time instead of
-// jumping and stopping. A jump over 3 km is a teleport, not a drive.
+// The arrows move with the shared engine (fleet_live_motion). Without it
+// (its file did not load) an arrow is put on each reading — never a
+// straight slide that lags a reading and cuts the blocks (owner 2026-12-14).
 function glideTo(m,to,heading){
- const now=performance.now();
- if(m.lastFix){const gap=now-m.lastFix;if(gap>300&&gap<20000)m.gap=m.gap?m.gap*0.6+gap*0.4:gap}
- m.lastFix=now;
  const from=m.pos,far=metersBetween(from,to);
  if(heading!=null&&isFinite(heading))m.heading=heading;else if(far>8)m.heading=bearing(from,to);
- cancelAnimationFrame(m.raf);
  const svg=m.marker.getElement().querySelector("svg");if(svg)svg.style.transform=`rotate(${m.heading||0}deg)`;
- if(far>3000||far<0.5){m.pos=to;m.marker.setLngLat([to.lng,to.lat]);return}
- const dur=Math.min(8000,Math.max(900,(m.gap||5000)*1.05)),t0=now;
- const step=t=>{const k=Math.min(1,(t-t0)/dur);const p={lat:from.lat+(to.lat-from.lat)*k,lng:from.lng+(to.lng-from.lng)*k};m.pos=p;m.marker.setLngLat([p.lng,p.lat]);if(k<1)m.raf=requestAnimationFrame(step)};
- m.raf=requestAnimationFrame(step);
+ m.pos=to;m.marker.setLngLat([to.lng,to.lat]);
 }
 function arrowEl(){const d=document.createElement("div");d.className="fm-drv";d.innerHTML=`<span class="fm-halo"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ARROW}"/></svg><span class="fm-pill"></span>`;return d}
 function waitEl(){const d=document.createElement("div");d.className="fm-wait";d.innerHTML='<span class="fm-pill"></span>';return d}
@@ -252,6 +249,11 @@ const FleetMap=React.memo(function FleetMap({area,drivers,states,waiting,heat,la
  const box=React.useRef(null),mapRef=React.useRef(null),mk=React.useRef({drv:new Map(),wait:new Map()}),framed=React.useRef(""),route=React.useRef({key:"",at:0,from:null,next:""});
  const handlers=React.useRef({onSelect,onWaiting});handlers.current={onSelect,onWaiting};
  const[ready,setReady]=React.useState(false);
+ // The shared engine (fleet_live_motion) and the lines it rides.
+ const motionRef=React.useRef(null),navRef=React.useRef(null),paintRef=React.useRef(()=>{}),syncRef=React.useRef(()=>{});
+ const onLine=React.useRef(new Map()),selLine=React.useRef(null),trim=React.useRef(null);
+ const[motion,setMotion]=React.useState(null),[navTick,setNavTick]=React.useState(0);
+ const posOf=m=>{const e=motionRef.current;return(e&&e.pos(m.id))||m.pos};
 
  React.useEffect(()=>{const node=box.current;if(!node||!token)return;mapboxgl.accessToken=token;
   const a=AREAS[area]||null;
@@ -279,6 +281,16 @@ const FleetMap=React.memo(function FleetMap({area,drivers,states,waiting,heat,la
   };
   return()=>{ro?.disconnect();for(const m of mk.current.drv.values()){cancelAnimationFrame(m.raf);m.marker.remove()}for(const m of mk.current.wait.values())m.marker.remove();mk.current={drv:new Map(),wait:new Map()};framed.current="";mapRef.current=null;setReady(false);map.remove()}},[token]);// eslint-disable-line
 
+ // The engine: one requestAnimationFrame for every arrow (live-motion-Cruise2026.js).
+ React.useEffect(()=>{const map=mapRef.current;if(!map||!ready)return;let eng=null,off=false,unlisten=null;
+  liveMotionReady.then(lm=>{if(off||!lm||mapRef.current!==map)return;
+   try{eng=lm.createLiveMotion(map,{onProgress:()=>paintRef.current(false)});
+    for(const m of mk.current.drv.values()){eng.track(m.id,m.marker,m.marker.getElement().querySelector("svg"),m.pos.lat,m.pos.lng);if(m.heading!=null)eng.hintHeading(m.id,m.heading)}
+    navRef.current=lm.navRoutes(apiGet);unlisten=navRef.current.listen(()=>{syncRef.current();setNavTick(x=>x+1)});
+    motionRef.current=eng;setMotion(eng)}
+   catch(e){console.warn("[LiveMotion] the Mapa puts its arrows on each reading:",e&&e.message||e);try{eng?.destroy()}catch{}eng=null;motionRef.current=null}});
+  return()=>{off=true;unlisten?.();try{eng?.destroy()}catch{}motionRef.current=null;navRef.current=null;setMotion(null)}},[ready]);// eslint-disable-line
+
  // The list on the left and the card on the right cover the map: frames and
  // follows keep what matters in the part you can see.
  const paddingFor=card=>{const node=box.current;const w=node?node.clientWidth:1200;if(w<=760)return{top:120,bottom:Math.round((node?node.clientHeight:700)*0.42),left:30,right:30};return{top:110,bottom:50,left:370,right:card?380:70}};
@@ -302,25 +314,30 @@ const FleetMap=React.memo(function FleetMap({area,drivers,states,waiting,heat,la
     const speed=d.speed!=null&&isFinite(Number(d.speed))?Number(d.speed):null;
     liveRef.current.set(id,{at:Date.now(),lat,lng,speed});
     const m=mk.current.drv.get(id);if(!m)return;
-    m.liveAt=Date.now();m.target={lat,lng};
-    glideTo(m,m.target,speed!=null&&speed>1.5&&d.heading!=null?Number(d.heading):null)});
+    m.liveAt=Date.now();m.target={lat,lng};const eng=motionRef.current;
+    if(eng)eng.fix(id,{lat,lng,speed,heading:d.heading!=null&&isFinite(Number(d.heading))?Number(d.heading):null,tsMs:d.captured_at?Date.parse(d.captured_at):null});
+    else glideTo(m,m.target,speed!=null&&speed>1.5&&d.heading!=null?Number(d.heading):null)});
    es.onerror=()=>{es?.close();es=null;if(!off){clearTimeout(retry);retry=setTimeout(connect,3000)}}};
   const vis=()=>{if(document.visibilityState==="visible"){if(!es)connect()}else{es?.close();es=null}};
   connect();document.addEventListener("visibilitychange",vis);
   return()=>{off=true;clearTimeout(retry);es?.close();document.removeEventListener("visibilitychange",vis)}},[ready]);// eslint-disable-line
 
  // One arrow per driver, colored by what he is doing.
- React.useEffect(()=>{const map=mapRef.current;if(!map||!ready)return;const keep=new Set();
+ React.useEffect(()=>{const map=mapRef.current;if(!map||!ready)return;const keep=new Set();const eng=motionRef.current;
   for(const d of drivers){keep.add(d.id);const to={lat:d.lat,lng:d.lng};let m=mk.current.drv.get(d.id);
    if(!m){const node=arrowEl();node.addEventListener("click",e=>{e.stopPropagation();handlers.current.onSelect(d.id)});
-    m={marker:new mapboxgl.Marker({element:node,anchor:"center"}).setLngLat([to.lng,to.lat]).addTo(map),pos:to,heading:d.heading,raf:0};mk.current.drv.set(d.id,m)}
-   else if(!(m.liveAt&&Date.now()-m.liveAt<LIVE_FRESH_MS)&&(!m.target||metersBetween(m.target,to)>0.5)){m.target=to;glideTo(m,to,null)}
-   if(m.heading==null&&d.trip){const target=d.trip.kind==="ontrip"?d.trip.dropoff:d.trip.pickup;if(okPt(target)&&metersBetween(to,target)>30)m.heading=bearing(to,target)}
+    m={id:d.id,marker:new mapboxgl.Marker({element:node,anchor:"center"}).setLngLat([to.lng,to.lat]).addTo(map),pos:to,heading:d.heading,raf:0};mk.current.drv.set(d.id,m);
+    if(eng){eng.track(d.id,m.marker,node.querySelector("svg"),to.lat,to.lng);if(m.heading!=null)eng.hintHeading(d.id,m.heading)}}
+   else if(!(m.liveAt&&Date.now()-m.liveAt<LIVE_FRESH_MS)&&(!m.target||metersBetween(m.target,to)>0.5)){m.target=to;if(eng)eng.fix(d.id,{lat:to.lat,lng:to.lng,poll:true});else glideTo(m,to,null)}
+   if(m.heading==null&&d.trip){const target=d.trip.kind==="ontrip"?d.trip.dropoff:d.trip.pickup;if(okPt(target)&&metersBetween(to,target)>30){m.heading=bearing(to,target);eng?.hintHeading(d.id,m.heading)}}
    const node=m.marker.getElement();const s=states.get(d.id)||"free";node.dataset.s=s;node.classList.toggle("sel",selected===d.id);
    node.title=`${d.name} · ${(STATUS[s]||STATUS.free).label}`;
-   const svg=node.querySelector("svg");if(svg)svg.style.transform=`rotate(${m.heading||0}deg)`;
+   const svg=node.querySelector("svg");if(svg&&!eng)svg.style.transform=`rotate(${m.heading||0}deg)`;
    const pill=node.querySelector(".fm-pill");if(pill)pill.textContent=d.trip?`${d.name} · #${d.trip.id}`:d.name}
-  for(const[id,m]of mk.current.drv){if(!keep.has(id)){cancelAnimationFrame(m.raf);m.marker.remove();mk.current.drv.delete(id)}}},[ready,drivers,states,selected]);
+  for(const[id,m]of mk.current.drv){if(!keep.has(id)){cancelAnimationFrame(m.raf);m.marker.remove();mk.current.drv.delete(id);eng?.untrack(id)}}
+  // The driver's own line: asked only when the poll's nav_at changes.
+  navRef.current?.sync(drivers.filter(d=>d.trip).map(d=>[d.trip.id,d.trip.nav_at||null]));
+  syncRef.current()},[ready,drivers,states,selected,motion]);
 
  // Rides with no driver: a red dot at the pickup with how long it waits.
  React.useEffect(()=>{const map=mapRef.current;if(!map||!ready)return;const keep=new Set();
@@ -335,6 +352,29 @@ const FleetMap=React.memo(function FleetMap({area,drivers,states,waiting,heat,la
  const sel=selected!=null?drivers.find(d=>d.id===selected)||null:null;
  const selTrip=sel&&sel.trip;
  const fc=coords=>({type:"FeatureCollection",features:[{type:"Feature",properties:{},geometry:{type:"LineString",coordinates:coords}}]});
+ // guard-pin fleet_nav_line: the selected driver's way is the line his own
+ // navigation shows (#127) when there is one — in his colour, erased behind
+ // the car (at most every 250 ms, once he moved a pixel and a half) — else
+ // the panel's own by the streets (rule 92). Every busy driver's arrow rides
+ // his nav line; the selected one without it rides the panel's.
+ const legOf=t=>t.kind==="ontrip"?"dropoff":t.kind==="pickup"||t.kind==="wait"?"pickup":null;
+ const navKey=(t,n)=>`nav:${t.id}:${n.at}`;
+ const motionNav=t=>{const nav=navRef.current;if(!nav||!t)return null;const n=nav.get(t.id);return n&&n.leg===legOf(t)?n:null};
+ const drawnNav=(id,t)=>{if(!t||(t.kind!=="pickup"&&t.kind!=="ontrip"))return null;const n=motionNav(t);if(!n)return null;const eng=motionRef.current;
+  if(eng&&onLine.current.get(id)===navKey(t,n)&&eng.lineOff(id)>NAV_OFF_M)return null;return n};
+ syncRef.current=()=>{const eng=motionRef.current;if(!eng)return;const sl=selLine.current;
+  for(const d of drivers){if(!eng.has(d.id))continue;const t=d.trip;let key=null,line=null;
+   if(t){const n=motionNav(t);
+    if(n){key=navKey(t,n);line=n.P}
+    else if(sl&&sl.id===d.id&&sl.trip===`${t.id}:${t.kind}`){key=sl.key;line=sl.coords}}
+   onLine.current.set(d.id,key);eng.setLine(d.id,key,line)}};
+ paintRef.current=force=>{const map=mapRef.current;if(!map||!ready||!sel||!selTrip)return;const t=selTrip;
+  const n=drawnNav(sel.id,t);if(!n||route.current.key!==navKey(t,n))return;
+  const key=navKey(t,n),eng=motionRef.current,tr=trim.current,p=eng&&eng.pos(sel.id);
+  const mpp=78271.517*Math.cos(map.getCenter().lat*Math.PI/180)/2**map.getZoom();
+  if(!force&&tr&&tr.key===key&&p&&tr.p&&metersBetween(tr.p,p)<mpp*1.5)return;
+  const rest=(eng&&eng.remaining(sel.id,key))||(tr&&tr.key===key?tr.coords:n.coords);trim.current={key,coords:rest,p};
+  const f=fc(rest);f.features[0].properties.c=t.kind==="ontrip"?GREEN:BLUE;map.getSource("fm-leg")?.setData(f)};
  // Pickup and destination rings of the selected trip.
  React.useEffect(()=>{const map=mapRef.current;if(!map||!ready||!sel||!selTrip)return;const t=selTrip,ends=[];
   if(okPt(t.pickup)&&t.kind!=="ontrip")ends.push(new mapboxgl.Marker({element:endEl(false),anchor:"center"}).setLngLat([t.pickup.lng,t.pickup.lat]).addTo(map));
@@ -344,22 +384,25 @@ const FleetMap=React.memo(function FleetMap({area,drivers,states,waiting,heat,la
  // moved 150 m (a poll never aborts one in flight).
  React.useEffect(()=>{const map=mapRef.current;if(!map||!ready)return;
   const leg=map.getSource("fm-leg"),next=map.getSource("fm-next");
-  if(!sel||!selTrip){leg?.setData(EMPTY);next?.setData(EMPTY);route.current={key:"",at:0,from:null,next:""};return}
+  if(!sel||!selTrip){leg?.setData(EMPTY);next?.setData(EMPTY);route.current={key:"",at:0,from:null,next:""};selLine.current=null;trim.current=null;syncRef.current();return}
   const t=selTrip;
   const target=t.kind==="ontrip"?t.dropoff:t.kind==="pickup"?t.pickup:null;
   const color=t.kind==="ontrip"?GREEN:BLUE;
-  const m=mk.current.drv.get(sel.id);const from=m?m.pos:{lat:sel.lat,lng:sel.lng};
-  const key=`${sel.id}:${t.id}:${t.kind}`;const r=route.current;
-  const draw=coords=>{if(route.current.key!==key)return;const f=fc(coords);f.features[0].properties.c=color;map.getSource("fm-leg")?.setData(f)};
-  if(r.key!==key)leg?.setData(EMPTY);
-  if(r.key!==key||!r.from||(Date.now()-r.at>ROUTE_REFRESH_MS&&metersBetween(r.from,from)>ROUTE_MOVE_M)){
+  const m=mk.current.drv.get(sel.id);const from=m?posOf(m):{lat:sel.lat,lng:sel.lng};
+  const nav=drawnNav(sel.id,t);
+  const key=nav?navKey(t,nav):`${sel.id}:${t.id}:${t.kind}`;const r=route.current;
+  const draw=coords=>{if(route.current.key!==key)return;const f=fc(coords);f.features[0].properties.c=color;map.getSource("fm-leg")?.setData(f);
+   selLine.current={id:sel.id,trip:`${t.id}:${t.kind}`,key:`leg:${key}:${Date.now()}`,coords};syncRef.current()};
+  if(r.key!==key){leg?.setData(EMPTY);trim.current=null}
+  if(nav){if(r.key!==key)route.current={...r,key,at:Date.now(),from:null};paintRef.current(true)}
+  else if(r.key!==key||!r.from||(Date.now()-r.at>ROUTE_REFRESH_MS&&metersBetween(r.from,from)>ROUTE_MOVE_M)){
    route.current={...r,key,at:Date.now(),from};
    if(target&&okPt(target)&&token)fetchStreetRoute(from,target,token).then(x=>draw(x.coords)).catch(()=>{if(route.current.key===key)route.current={...route.current,from:null}});
    else leg?.setData(EMPTY)}
   const nextKey=t.kind!=="ontrip"&&okPt(t.pickup)&&okPt(t.dropoff)?`${t.id}`:"";
   if(nextKey!==route.current.next){route.current.next=nextKey;next?.setData(EMPTY);
    if(nextKey&&token)fetchStreetRoute(t.pickup,t.dropoff,token).then(x=>{if(route.current.next===nextKey)map.getSource("fm-next")?.setData(fc(x.coords))}).catch(()=>{})}
- },[ready,sel&&sel.id,selTrip&&selTrip.id,selTrip&&selTrip.kind,sel&&sel.lat,sel&&sel.lng]);// eslint-disable-line
+ },[ready,sel&&sel.id,selTrip&&selTrip.id,selTrip&&selTrip.kind,sel&&sel.lat,sel&&sel.lng,navTick]);// eslint-disable-line
 
  // Frame the state once per state (and on "encuadrar"); a poll never moves
  // a map the operator moved.

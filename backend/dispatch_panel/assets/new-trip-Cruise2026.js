@@ -114,6 +114,7 @@ const CSS=`
 .nt-tier{background:#23232D;border:1.5px solid transparent;border-radius:14px;padding:10px 8px 9px;text-align:center;cursor:pointer;color:#fff;font-family:Inter,system-ui,sans-serif;min-width:0}
 .nt-tier:hover{border-color:rgba(255,255,255,.14)}
 .nt-tier svg{height:34px;width:76px;max-width:100%;margin:2px auto 4px;display:block}
+.nt-tier img{height:34px;max-width:100%;object-fit:contain;margin:2px auto 4px;display:block}
 .nt-tier .t{font-weight:700;font-size:13px}
 .nt-tier .p{font-weight:800;font-size:15px;min-height:22px}
 .nt-tier .p s{color:rgba(255,255,255,.4);font-weight:500;font-size:11.5px;margin-right:4px}
@@ -228,7 +229,19 @@ async function geocode(q){
  return(Array.isArray(body.features)?body.features:[]).map(f=>{const c=Array.isArray(f.center)?f.center:[];return{address:typeof f.place_name==="string"?f.place_name:"",lat:Number(c[1]),lng:Number(c[0])}}).filter(x=>okPoint(x)&&x.address!=="");
 }
 
-// ── Cars (drawn, no image files) ──────────────────────────────────────────
+// ── Cars: the category's own picture, like the app ────────────────────────
+// guard-pin new_trip_tier_pictures (owner 2026-12-14, "debe de tener las
+// imágenes de cada categoría"): /static/tiers/{tier}.png, the same files the
+// app and the rest of the panel show; the drawn car below stays only as the
+// fallback when a picture does not load.
+function TierPic({tier}){
+ const t=normTier(tier);
+ const[bad,setBad]=React.useState(false);
+ React.useEffect(()=>setBad(false),[t]);
+ if(bad)return el(CarIcon,{tier:t});
+ return el("img",{src:`/static/tiers/${t}.png`,alt:"","aria-hidden":"true",loading:"lazy",decoding:"async",onError:()=>{try{console.warn("[NewTrip]",`car picture ${t} did not load; drawing it instead`)}catch{}setBad(true)}});
+}
+// ── Cars (drawn, the pictures' fallback) ──────────────────────────────────
 const CAR_BODY={
  sedan:"M5 22 L5 18 Q5 15 9 14.5 L20 13.5 L28 7 Q30 5.5 33 5.5 L47 5.5 Q50 5.5 52.5 8 L58 13.5 L66 14.8 Q70 15.5 70 19 L70 22 Z",
  suv:"M5 22 L5 15 Q5 12 8 12 L15 12 L20 5 Q21 3.5 24 3.5 L56 3.5 Q59.5 3.5 61 6.5 L64.5 12 L67 12.8 Q70 13.6 70 17 L70 22 Z",
@@ -681,7 +694,7 @@ function NewTripScreen(){
  const tierCard=t=>{const pr=priceMap[t.key],n=tierInfo?tierInfo[t.key]:null,nobody=!isScheduled&&n&&n.near===0;
   const e=!pickupPt?"—":!tierInfo?"…":n.near===0?(isScheduled?"nadie cerca ahora":"nadie cerca"):`${n.near} cerca${n.minutes!=null?` · ${n.minutes} min`:""}`;
   return el("button",{key:t.key,type:"button",className:"nt-tier"+(tier===t.key?" on":"")+(nobody?" off":"")+(pricesStale?" stale":""),"aria-pressed":tier===t.key?"true":"false",onClick:()=>setTier(t.key)},
-   el(CarIcon,{tier:t.key}),el("div",{className:"t"},t.label),
+   el(TierPic,{tier:t.key}),el("div",{className:"t"},t.label),
    el("div",{className:"p"},pr?frag([pr.orig>pr.promo?el("s",null,money(pr.orig)):null,pr.free?"Gratis":money(pr.promo)]):quoteInputs&&quoting?el("span",{className:"nt-spin"}):"—"),
    el("div",{className:"e"},e))};
 

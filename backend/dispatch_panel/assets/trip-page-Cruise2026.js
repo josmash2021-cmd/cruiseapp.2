@@ -1423,7 +1423,14 @@ function TripPageShell(props){
  const map=el(LiveTripMap,{t,live,page,onLead:setLead,onRoute:setSummary});
  const wbDriver=page&&page.driver&&page.driver.id?page.driver.id:(Number(String(t.driverId||"").replace(/\D/g,""))||null);
 
- // Without the page data (an error, an older server) the old cards stay.
+ // Loading (owner 2026-12-15, "no puede medio cargar el diseño viejo"):
+ // only the new layout's skeleton, never the old header/buttons/cards.
+ if(!page&&!err){
+  const sk=h=>el("div",{className:"tp-skel",style:{height:h}});
+  return el("div",{className:"tp-page","aria-busy":"true"},sk(150),el("div",{style:{height:16}}),sk(90),el("div",{style:{height:16}}),
+   el("div",{className:"tp-grid"},el("div",{className:"tp-col"},sk(420),sk(260)),el("div",{className:"tp-col"},sk(220),sk(300))),...rest);
+ }
+ // Without the page data after three misses (an older server) the old cards stay.
  if(!page){
   const buttons=el("div",{className:"tp-actions"},el(WaybillButton,{tripId:id,driverId:wbDriver}),actions.map((c,i)=>J.jsx(React.Fragment,{children:c},i)),el(MoreMenu,{items:more}));
   const cols=kidsOf(grid);

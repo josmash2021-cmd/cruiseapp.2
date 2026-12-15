@@ -196,7 +196,9 @@ def test_page_matches_the_drawing():
     for name in ("function RouteCard(", "function TimelineCard(", "function PersonCard(", "function MoneyCard("):
         assert name in CHUNK, name
     assert "/admin/trips/${id}/page" in CHUNK
-    assert "// Without the page data (an error, an older server) the old cards stay." in CHUNK
+    assert "// Without the page data after three misses (an older server) the old cards stay." in CHUNK
+    # Loading never shows the old header/buttons/cards (owner 2026-12-15).
+    assert 'if(!page&&!err){' in CHUNK and '"aria-busy":"true"' in CHUNK
     # Scrolling the page over the map never zooms it out.
     assert "cooperativeGestures:true" in CHUNK
 

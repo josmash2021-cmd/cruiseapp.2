@@ -387,7 +387,7 @@ void main() {
       final car = t.getRect(find.byType(TierTopViewCar));
       final map = t.getRect(find.byKey(mapKey));
       expect(map.height, greaterThan(90));
-      expect(map.top - car.bottom, greaterThanOrEqualTo(12),
+      expect(map.top - car.bottom, greaterThanOrEqualTo(28),
           reason: 'car bottom ${car.bottom}, map top ${map.top}');
     });
   }

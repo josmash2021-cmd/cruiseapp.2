@@ -1692,7 +1692,7 @@ class TierShowcaseMorph extends StatelessWidget {
               // The SUV hangs [_kVipCarOverhang] below the specs: the map
               // starts past it, never over its rear (owner 2026-12-15, "el
               // mapa pega del carro"). A short phone takes it from the map.
-              const SizedBox(height: _kVipCarOverhang + 18),
+              const SizedBox(height: _kVipCarOverhang + 34),
               Expanded(child: _mapArea(mapIn)),
               const SizedBox(height: 12),
               _bar(barIn),

@@ -136,7 +136,7 @@ from utils.security import (
     _audit_chain, _security_audit_log,
     _sanitize_string, _SQL_INJECTION_PATTERN, _XSS_PATTERN,
     _dispatch_sessions,
-    load_revoked_tokens_from_db, flush_audit_logs_to_db,
+    load_revoked_tokens_from_db, refresh_revoked_tokens_loop, flush_audit_logs_to_db,
     API_KEY, HMAC_SECRET, JWT_SECRET, DISPATCH_API_KEY,
     JWT_ALGORITHM, JWT_EXPIRE_HOURS, JWT_REFRESH_HOURS,
 )
@@ -1290,6 +1290,9 @@ async def lifespan(app: FastAPI):
             logging.info("[Lifespan] Revoked tokens loaded")
         except Exception as _e:
             logging.warning("[Lifespan] Revoked tokens load failed: %s", _e)
+        # Every worker re-reads new revocations each minute: a logout handled
+        # by one worker must reach the others (2026-12-14).
+        _safe_create_task(refresh_revoked_tokens_loop(), name="revoked_tokens_refresh")
 
         # ── Staggered agent startup (avoid thundering herd) ──
         # Phase 1: Critical agents (0s delay)

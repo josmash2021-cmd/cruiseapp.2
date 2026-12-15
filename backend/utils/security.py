@@ -265,24 +265,71 @@ async def account_revocation_reason(db: AsyncSession, user: User, payload: dict)
     return None
 
 
-async def load_revoked_tokens_from_db():
-    """On startup: load all non-expired revoked tokens from DB into memory."""
-    try:
-        async with SessionLocal() as db:
-            now = datetime.now(timezone.utc)
-            result = await db.execute(
-                select(RevokedToken).where(RevokedToken.expires_at > now)
-            )
-            tokens = result.scalars().all()
-            for t in tokens:
-                exp_mono = time.monotonic() + (t.expires_at - now).total_seconds()
-                _revoked_jtis[t.jti] = exp_mono
+def _aware_utc(dt: datetime) -> datetime:
+    """Rows written by revoke_token carry a naive UTC datetime (and older
+    schemas return it naive): treat it as UTC so it can be compared."""
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
+# The newest revocation this process has read from the DB. Revocations are
+# kept in each worker's memory (_revoked_jtis) and the server runs several
+# workers (UVICORN_WORKERS): a logout handled by one worker must reach the
+# others, so every worker re-reads what is new (refresh_revoked_tokens_loop).
+_revoked_synced_at: datetime | None = None
+REVOKED_REFRESH_SECONDS = 60
+
+
+async def load_revoked_tokens_from_db(*, cleanup: bool = True):
+    """Load non-expired revoked tokens from the DB into this worker's memory:
+    all of them at startup, then only those revoked since the last read.
+
+    2026-12-14: this failed at EVERY startup ("can't subtract offset-naive
+    and offset-aware datetimes", the naive expires_at minus an aware now) and
+    only logged a warning — after each deploy, logged-out tokens were valid
+    again until they expired."""
+    global _revoked_synced_at
+    async with SessionLocal() as db:
+        now = datetime.now(timezone.utc)
+        query = select(RevokedToken).where(RevokedToken.expires_at > now)
+        since = _revoked_synced_at
+        if since is not None:
+            # A small overlap: a row committed at the edge is read twice
+            # rather than missed.
+            query = query.where(RevokedToken.revoked_at >= since - timedelta(seconds=5))
+        tokens = (await db.execute(query)).scalars().all()
+        mono_now = time.monotonic()
+        for t in tokens:
+            if t.expires_at is None:
+                continue
+            exp_mono = mono_now + (_aware_utc(t.expires_at) - now).total_seconds()
+            _revoked_jtis[t.jti] = exp_mono
+        _revoked_synced_at = now
+        if since is None or tokens:
             logging.info("[SECURITY] Loaded %d revoked tokens from DB into memory", len(tokens))
-            # Cleanup expired revoked tokens from DB
-            await db.execute(delete(RevokedToken).where(RevokedToken.expires_at <= now))
+        if cleanup:
+            # Expired rows are useless: tokens past exp are rejected anyway.
+            # synchronize_session=False: the ORM would otherwise compare the
+            # rows already in this session (naive expires_at) with the aware
+            # `now` in Python and raise the same naive/aware TypeError.
+            await db.execute(
+                delete(RevokedToken)
+                .where(RevokedToken.expires_at <= now)
+                .execution_options(synchronize_session=False)
+            )
             await db.commit()
-    except Exception as e:
-        logging.warning("[SECURITY] Could not load revoked tokens from DB: %s", e)
+
+
+async def refresh_revoked_tokens_loop():
+    """Every worker: pick up revocations made by the other workers."""
+    while True:
+        await asyncio.sleep(REVOKED_REFRESH_SECONDS)
+        try:
+            await load_revoked_tokens_from_db(cleanup=False)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logging.warning("[SECURITY] Revoked-token refresh failed (will retry in %ds): %s",
+                            REVOKED_REFRESH_SECONDS, type(e).__name__)
 
 
 def _check_password_reset_rate(email: str) -> bool:

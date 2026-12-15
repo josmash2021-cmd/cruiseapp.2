@@ -1,4 +1,4 @@
-/*! guard-pin panel_verification_queue: Verificación estilo Lyft (dueño 2026-11-18, dibujo https://claude.ai/artifact/3PRGKiMqbLtYVhYC8DdG5H) - chunk escrito a mano, sin fuente React (CLAUDE.md #30). Cola a la izquierda (más viejos primero, rojo > 24 h, dorado > 12 h) y la persona a la derecha: documentos con su estado real, el documento grande, selfie al lado de la licencia, "Revisa" (solo en pantalla), lo que escribió en la app, vehículos, y abajo Rechazar… / Lista de espera / Aprobar; al decidir pasa sola a la siguiente. Datos: la MISMA cola en vivo de la página de antes (aA = Firestore verifications/clients/drivers + GET /admin/verifications), GET /admin/users/{id} por persona y GET /admin/face-checks/pending. Las decisiones son las MISMAS llamadas de index-jhlVlbS1.js (copiadas abajo tal cual: /auth/dispatch-approve|reject|waitlist|unwaitlist para conductores, PATCH /admin/verifications/{id} para pasajeros, el espejo Firestore). Si este chunk falla se ve la página de antes (VerificacionScreen). */
+/*! guard-pin panel_verification_queue: Verificación (dueño 2026-11-18, dibujo https://claude.ai/artifact/3PRGKiMqbLtYVhYC8DdG5H; rediseño 2026-12-14 = dibujo panel_redesign/verificacion) - chunk escrito a mano, sin fuente React (CLAUDE.md #30). Tres columnas: cola con foto y días esperando (más viejos primero, rojo > 24 h, dorado > 12 h) · visor del documento (identificación y selfie lado a lado, zoom, mover, girar, brillo, lupa, pantalla completa, original) con los datos de la persona · "Revisa" (1-4), Aprobar / Rechazar… / Saltar, motivos rápidos y "Aprobar sin ID" (solo pasajeros, #101); al decidir pasa sola a la siguiente. Teclas: A aprobar, R rechazar, S saltar, J/K siguiente/anterior, + − zoom, L lupa, / buscar (nunca escribiendo en un campo ni con un diálogo abierto). Datos: la MISMA cola en vivo de la página de antes (aA = Firestore verifications/clients/drivers + GET /admin/verifications), GET /admin/users/{id} por persona, GET /admin/verifications?user_id=&include_ocr=true (lo que la app leyó del ID, solo esa persona) y GET /admin/face-checks/pending. Las decisiones son las MISMAS llamadas de index-jhlVlbS1.js (copiadas abajo tal cual: /auth/dispatch-approve|reject|waitlist|unwaitlist para conductores, PATCH /admin/verifications/{id} para pasajeros, el espejo Firestore). Si este chunk falla se ve la página de antes (VerificacionScreen). */
 import{r as React,j as J,y as useNavigate}from"./vendor-react-DprhJQz-.js";
 import{aw as ee,Y as Ge,L as B,G as V,X as fe,a8 as ge,e as U,ak as A,ax as je,ay as Ye,az as Xe,al as Q,ao as O,ap as F,aq as Qe,F as y,W as Ze,aA as qe}from"./index-CuQT_62K.js";
 import{h as K,j as E,x as ra,e as G,f as la,d as oa,r as ca}from"./vendor-firebase-BR3GpBd7.js";
@@ -19,136 +19,227 @@ function el(type,props,...kids){
 }
 
 const CSS=`
-.vq-page{display:flex;flex-direction:column;gap:18px;color:#F4F4F5;min-width:0;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif}
-.vq-top{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
-.vq-top h1{margin:0;font-size:28px;font-weight:800;line-height:1.15;letter-spacing:-.01em}
-.vq-sub{margin-top:4px;font-size:14px;color:#A1A1AA}
-.vq-sub b{color:#FF9496;font-weight:700}
-.vq-search{display:flex;align-items:center;gap:8px;height:38px;padding:0 14px;border-radius:999px;background:#1C1C24;border:1px solid rgba(255,255,255,.1);width:300px;max-width:100%;box-sizing:border-box;color:#A1A1AA}
-.vq-search input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:#F4F4F5;font-family:inherit;font-size:13px}
-.vq-btn{height:38px;padding:0 15px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:#1E1E26;color:#F4F4F5;font-family:inherit;font-size:13px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;white-space:nowrap;box-sizing:border-box;text-decoration:none}
-.vq-btn:hover{background:#262630}
+.vq-page{display:flex;flex-direction:column;gap:12px;color:#e9e9ee;min-width:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+.vq-page *{box-sizing:border-box}
+.vq-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px 16px;flex-wrap:wrap}
+.vq-top h1{margin:0;font-size:26px;font-weight:800;line-height:1.15;letter-spacing:-.01em;color:#fff}
+.vq-sub{margin-top:3px;font-size:13.5px;color:#8b8b96}
+.vq-sub b{font-weight:700;color:#fff}
+.vq-sub b.hot{color:#FF7B72}
+.vq-tr{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.vq-prog{display:flex;align-items:center;gap:14px;background:#14141a;border:1px solid #1f1f27;border-radius:14px;padding:7px 14px;font-size:13px;line-height:1.35}
+.vq-prog b{font-weight:700;color:#fff}
+.vq-prog small{display:block;color:#8b8b96;font-size:12px}
+.vq-meter{width:160px;height:6px;border-radius:4px;background:#26262f;overflow:hidden;flex:none}
+.vq-meter i{display:block;height:100%;background:#34C759;border-radius:4px;min-width:6px}
+.vq-search{display:flex;align-items:center;gap:8px;height:38px;padding:0 10px 0 12px;border-radius:11px;background:#121218;border:1px solid #22222a;width:240px;max-width:100%;color:#6f6f7a;cursor:text}
+.vq-search:focus-within{border-color:rgba(232,197,71,.45)}
+.vq-search input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:#e9e9ee;font-family:inherit;font-size:13px}
+.vq-search input::placeholder{color:#6f6f7a}
+.vq-kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;font:600 10.5px/1 Inter,system-ui,sans-serif;color:#a3a3b0;background:#1d1d25;border:1px solid #2c2c36;border-bottom-width:2px;border-radius:5px;flex:none}
+.vq-btn{height:38px;padding:0 14px;border-radius:11px;border:1px solid #2a2a33;background:#16161c;color:#e9e9ee;font-family:inherit;font-size:13px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;white-space:nowrap;text-decoration:none}
+.vq-btn:hover{background:#1d1d25}
 .vq-btn[disabled]{opacity:.45;cursor:default}
-.vq-btn.sm{height:34px;padding:0 13px}
-.vq-btn.big{height:44px}
-.vq-btn.gold{background:#E8C547;border-color:#E8C547;color:#14141A;font-weight:700}
+.vq-btn.sm{height:32px;padding:0 10px;font-size:12px;border-radius:9px}
+.vq-btn.lg{height:44px;font-size:14px}
+.vq-btn.wide{width:100%}
+.vq-btn.gold{background:#E8C547;border-color:#E8C547;color:#16130a}
 .vq-btn.gold:hover{background:#F2D46A}
-.vq-btn.red{color:#FF9496;border-color:rgba(229,72,77,.4);background:transparent}
-.vq-btn.red:hover{background:rgba(229,72,77,.1)}
-.vq-btn.icon{width:34px;height:34px;padding:0}
-.up-btn.vq-red{color:#FF9496;border-color:rgba(229,72,77,.45)}
-.vq-tabs-row{display:flex;gap:10px 16px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.vq-tabs{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.vq-tab{height:36px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:transparent;color:#C9C9D0;font-family:inherit;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:8px;cursor:pointer;white-space:nowrap}
-.vq-tab b{font-weight:800}
-.vq-tab.on{background:#E8C547;border-color:#E8C547;color:#14141A}
-.vq-tab.hot:not(.on) b{color:#FF8A7A}
-.vq-chip{height:34px;padding:0 13px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:transparent;color:#C9C9D0;font-family:inherit;font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.vq-chip b{font-weight:800}
-.vq-chip.on{background:#262630;border-color:#262630;color:#fff}
-.vq-cols{display:flex;gap:18px;align-items:flex-start}
-.vq-box{background:#16161C;border:1px solid rgba(255,255,255,.06);border-radius:18px}
-.vq-queue{flex:0 0 360px;max-width:380px;min-width:0;overflow:hidden}
-.vq-rwrap{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
-.vq-review{min-width:0;padding:20px;display:flex;flex-direction:column;gap:16px;box-sizing:border-box}
-.vq-narrow .vq-cols{flex-direction:column;align-items:stretch}
-.vq-narrow .vq-queue{flex:1 1 auto;max-width:none;width:100%}
-.vq-narrow .vq-review{padding:16px}
+.vq-btn.red{background:rgba(255,69,58,.12);color:#FF6B61;border-color:rgba(255,69,58,.33)}
+.vq-btn.red:hover{background:rgba(255,69,58,.2)}
+.vq-btn .vq-kbd{margin-left:4px}
+.vq-btn.gold .vq-kbd,.vq-btn.red .vq-kbd{background:rgba(0,0,0,.12);border-color:rgba(0,0,0,.2);color:inherit}
+.vq-ico{width:32px;height:32px;border-radius:9px;border:1px solid #2a2a33;background:#17171e;display:inline-flex;align-items:center;justify-content:center;color:#cfcfd8;cursor:pointer;padding:0;flex:none}
+.vq-ico:hover{background:#1f1f27}
+.vq-ico[disabled]{opacity:.4;cursor:default}
+.vq-filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.vq-seg{display:inline-flex;background:#121218;border:1px solid #22222a;border-radius:12px;padding:3px;gap:2px;flex-wrap:wrap;max-width:100%}
+.vq-seg button{height:32px;padding:0 11px;border-radius:9px;border:0;background:transparent;font-family:inherit;font-weight:600;color:#a3a3b0;font-size:13px;white-space:nowrap;cursor:pointer}
+.vq-seg button:hover{color:#fff}
+.vq-seg button.on{background:#26262f;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.vq-seg em{font-style:normal;color:#6f6f7a;font-weight:600;margin-left:5px}
+.vq-seg button.on em{color:#E8C547}
+.vq-dd{position:relative;display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:12px;background:#121218;border:1px solid #22222a;font-size:13px;font-weight:600;color:#e9e9ee;white-space:nowrap}
+.vq-dd.on{border-color:rgba(232,197,71,.45);color:#E8C547}
+.vq-dd select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font:inherit}
+.vq-dd option{background:#1C1C24;color:#F4F4F5}
+.vq-dd svg{color:#7d7d88}
+.vq-grid{display:grid;gap:14px;min-height:0}
+.vq-contents{display:contents}
 .vq-hide{display:none!important}
-.vq-qhead{display:flex;align-items:center;gap:8px;padding:12px 14px}
-.vq-cap{font-size:11.5px;letter-spacing:.09em;font-weight:800;color:#A1A1AA}
-.vq-q{display:flex;gap:11px;align-items:center;padding:12px 14px;border:0;border-top:1px solid rgba(255,255,255,.05);text-align:left;background:transparent;width:100%;color:#F4F4F5;font-family:inherit;cursor:pointer;box-sizing:border-box}
-.vq-q:hover{background:#1B1B22}
-.vq-q.on{background:#1D1B15;box-shadow:inset 3px 0 0 #E8C547}
-.vq-av{width:38px;height:38px;border-radius:50%;flex:none;overflow:hidden;background:#2A2618;display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;color:#E8C547}
+.vq-panel{background:#14141a;border:1px solid #1f1f27;border-radius:18px;overflow:hidden;display:flex;flex-direction:column;min-height:0;min-width:0}
+.vq-span{grid-column:2/-1}
+.vq-narrow .vq-span{grid-column:1/-1}
+.vq-mid .vq-qp{grid-row:1/span 2;align-self:start;position:sticky;top:12px;max-height:calc(100vh - 120px)}
+.vq-qh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px 8px;font-size:10.5px;letter-spacing:.08em;color:#7d7d88;font-weight:800;flex:none}
+.vq-qh span:last-child{letter-spacing:.02em;white-space:nowrap}
+.vq-ql{flex:1 1 auto;min-height:0;overflow:auto;padding-bottom:8px}
+.vq-qi{display:flex;gap:10px;align-items:center;padding:8px 10px;margin:0 6px 2px;width:calc(100% - 12px);border-radius:12px;border:0;background:transparent;text-align:left;color:#e9e9ee;font-family:inherit;cursor:pointer}
+.vq-qi:hover{background:#1a1a21}
+.vq-qi.on{background:linear-gradient(90deg,#2a2412,#1a1813);box-shadow:inset 0 0 0 1px rgba(232,197,71,.4)}
+.vq-qi .n{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.vq-qi .s{font-size:11.5px;color:#8b8b96;white-space:nowrap;display:flex;gap:5px;align-items:center;min-width:0;overflow:hidden;margin-top:2px}
+.vq-qi .s span:last-child{overflow:hidden;text-overflow:ellipsis}
+.vq-w{margin-left:auto;font-size:11px;font-weight:800;border-radius:8px;padding:2px 7px;white-space:nowrap;flex:none}
+.vq-w.red{color:#FF7B72;background:rgba(255,69,58,.13)}
+.vq-w.gold{color:#FFB25B;background:rgba(255,159,10,.12)}
+.vq-w.gray{color:#a3a3b0;background:rgba(255,255,255,.05)}
+.vq-w.green{color:#5BD879;background:rgba(52,199,89,.12)}
+.vq-w.blue{color:#9fc0ff;background:rgba(59,130,246,.13)}
+.vq-rl{font-size:9.5px;font-weight:800;border-radius:5px;padding:1px 5px;letter-spacing:.02em;flex:none}
+.vq-rl.r{color:#9fc0ff;background:rgba(59,130,246,.13)}
+.vq-rl.d{color:#E8C547;background:rgba(232,197,71,.13)}
+.vq-av{width:36px;height:36px;border-radius:50%;flex:none;overflow:hidden;background:#3a2f45;color:#e0d0ff;display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:800}
 .vq-av img{width:100%;height:100%;object-fit:cover;display:block}
-.vq-av.lg{width:46px;height:46px;font-size:14px}
+.vq-av.lg{width:46px;height:46px;font-size:15px;box-shadow:0 0 0 2px #14141a,0 0 0 4px #E8C547}
 .vq-cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.vq-mut{color:#A1A1AA}
-.vq-pill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;flex:none}
-.vq-pill.sm{height:22px;font-size:11.5px;padding:0 9px}
-.vq-pill.red{background:rgba(229,72,77,.15);color:#FF9496}
-.vq-pill.gold{background:rgba(232,197,71,.14);color:#E8C547}
-.vq-pill.green{background:rgba(61,214,140,.13);color:#5FE3A1}
-.vq-pill.blue{background:rgba(96,165,250,.15);color:#93C5FD}
-.vq-pill.gray{background:rgba(255,255,255,.07);color:#B9B9C1}
-.vq-t-gold{color:#E8C547}.vq-t-green{color:#5FE3A1}.vq-t-red{color:#FF9496}
-.vq-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.vq-docs{display:flex;gap:8px;flex-wrap:wrap}
-.vq-doc{flex:1 1 96px;max-width:170px;min-width:0;display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:12px;border:1px solid rgba(255,255,255,.08);background:#1B1B22;color:#F4F4F5;font-family:inherit;cursor:pointer;text-align:left;box-sizing:border-box}
-.vq-doc:hover{background:#212129}
-.vq-doc.on{border-color:#E8C547;background:#221F14}
-.vq-dl{font-size:12px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
-.vq-thumb{height:52px;border-radius:8px;background:#26262E;display:flex;align-items:center;justify-content:center;color:#6B6B75;overflow:hidden}
-.vq-thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.vq-two{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
-.vq-main{flex:999 1 380px;min-width:0;display:flex;flex-direction:column;gap:8px}
-.vq-side{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:14px}
-.vq-stage{height:320px;border-radius:14px;background:#0C0C10;border:1px solid rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
-.vq-stage img{max-width:100%;max-height:100%;object-fit:contain;transition:transform .18s ease}
-.vq-stage video{max-width:100%;max-height:100%;background:#000}
-.vq-stage-tools{position:absolute;right:10px;bottom:10px;display:flex;gap:6px}
-.vq-cap-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px}
-.vq-cap-row>span:first-child{flex:1 1 220px;min-width:0}
-.vq-narrow .vq-bar>span:first-child{flex-basis:100%!important}
-.vq-narrow .vq-bar>button{flex:1 1 auto}
-.vq-cmp{display:flex;gap:10px}
-.vq-cmp button{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;background:none;border:0;color:inherit;font-family:inherit;cursor:pointer;padding:0}
-.vq-cmp .ph{width:100%;max-width:130px;aspect-ratio:1;border-radius:14px;background:#26262E;overflow:hidden;display:block}
-.vq-cmp .ph img{width:100%;height:100%;object-fit:cover;display:block}
-.vq-cmp .ph.doc img{object-fit:contain}
-.vq-ck{display:flex;align-items:center;gap:10px;font-size:13.5px;padding:6px 0;cursor:pointer}
-.vq-ck input{width:18px;height:18px;accent-color:#E8C547;margin:0;flex:none}
-.vq-kvs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
-.vq-narrow .vq-kvs{grid-template-columns:minmax(0,1fr)}
-.vq-kv{display:grid;grid-template-columns:130px minmax(0,1fr);gap:10px;font-size:13.5px;padding:7px 0;border-top:1px solid rgba(255,255,255,.05);align-items:center}
-.vq-kv>span:last-child{overflow-wrap:anywhere;min-width:0}
-.vq-veh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:#1B1B22;border:1px solid rgba(255,255,255,.06)}
+.vq-mut{color:#8b8b96}
+.vq-view{overflow:auto;padding-bottom:16px;container-type:inline-size}
+.vq-view>*,.vq-rp>*{flex:none}
+.vq-vh{display:flex;gap:12px;align-items:center;padding:14px 16px 10px;flex-wrap:wrap}
+.vq-vh .n{font-size:18px;font-weight:800;display:flex;gap:8px;align-items:center;min-width:0;color:#fff}
+.vq-vh .s{font-size:12.5px;color:#8b8b96;margin-top:2px}
+.vq-back{padding:12px 16px 0}
+.vq-docs{display:flex;gap:8px;padding:0 16px 10px;align-items:center;flex-wrap:wrap}
+.vq-doc{display:flex;gap:9px;align-items:center;border:1px solid #2a2a33;border-radius:12px;padding:6px 10px 6px 6px;background:#16161c;font-size:12.5px;font-weight:700;color:#e9e9ee;font-family:inherit;cursor:pointer;text-align:left;flex:none;line-height:1.3}
+.vq-doc:hover{background:#1c1c23}
+.vq-doc.on{border-color:rgba(232,197,71,.6);background:#1f1b10}
+.vq-doc .th{width:40px;height:30px;border-radius:7px;overflow:hidden;background:#222;display:flex;align-items:center;justify-content:center;color:#cfd8e2;flex:none}
+.vq-doc .th img{width:100%;height:100%;object-fit:cover;display:block}
+.vq-doc small{display:block;font-size:11px;font-weight:600}
+.vq-page .ok{color:#5BD879}.vq-page .bad{color:#FF7B72}.vq-page .warn{color:#E8C547}
+.vq-pair{margin-left:auto;flex:none;display:inline-flex;gap:6px;align-items:center;font-size:12px;color:#8b8b96;background:transparent;border:0;font-family:inherit;cursor:pointer;padding:6px 4px;white-space:nowrap}
+.vq-pair.on svg{color:#E8C547}
+.vq-stage{margin:0 16px;border-radius:16px;position:relative;overflow:hidden;background:radial-gradient(ellipse at 40% 35%,#2a2a33,#121217 70%);border:1px solid #23232b;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:14px;height:clamp(300px,calc(100vh - 520px),620px)}
+.vq-stage.two{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}
+.vq-stage.short{height:180px}
+.vq-mid .vq-stage,.vq-narrow .vq-stage{height:clamp(280px,58vh,560px)}
+.vq-stage:fullscreen{margin:0;border-radius:0;height:100vh}
+.vq-pane{position:relative;border-radius:12px;overflow:hidden;background:#0d0d11;border:1px solid #2a2a33;min-height:0}
+.vq-stage.two .vq-pane.act{border-color:rgba(232,197,71,.5)}
+.vq-pane.pan{cursor:grab;touch-action:none}
+.vq-pane .cap{position:absolute;left:10px;top:10px;font-size:10.5px;letter-spacing:.07em;font-weight:800;color:#e9e9ee;background:rgba(11,11,15,.8);border:1px solid rgba(255,255,255,.1);border-radius:7px;padding:3px 7px;z-index:3;max-width:calc(100% - 20px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.vq-pane .cap small{color:#a3a3b0;letter-spacing:0;font-weight:600;font-size:10.5px}
+.vq-pane img.doc,.vq-pane video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform-origin:center center;user-select:none;-webkit-user-drag:none}
+.vq-pane img.fill{position:absolute;inset:-24px;width:calc(100% + 48px);height:calc(100% + 48px);object-fit:cover;filter:blur(22px) brightness(.42) saturate(.9);pointer-events:none;user-select:none}
+.vq-pane .msg{position:absolute;inset:0;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;text-align:center;padding:16px;color:#8b8b96;font-size:13px}
+.vq-loupe{position:absolute;width:150px;height:150px;border-radius:50%;overflow:hidden;border:3px solid #E8C547;box-shadow:0 10px 30px rgba(0,0,0,.8),0 0 0 6px rgba(232,197,71,.15);z-index:4;pointer-events:none;background:#0d0d11}
+.vq-loupe>div{position:absolute}
+.vq-tools{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);display:flex;gap:4px;align-items:center;background:rgba(15,15,21,.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.09);border-radius:12px;padding:4px;z-index:5;box-shadow:0 10px 30px rgba(0,0,0,.6)}
+.vq-tools button,.vq-tools a{height:30px;min-width:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:#d4d4dc;font:700 12px/1 Inter,system-ui,sans-serif;padding:0 6px;border:0;background:transparent;cursor:pointer;text-decoration:none}
+.vq-tools button:hover,.vq-tools a:hover{background:rgba(255,255,255,.08)}
+.vq-tools button.on{background:rgba(255,255,255,.08)}
+.vq-tools button.pct{min-width:52px}
+.vq-tools button[disabled]{opacity:.35;cursor:default}
+.vq-tools .sep{width:1px;height:18px;background:rgba(255,255,255,.12);margin:0 2px;flex:none}
+.vq-caprow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 16px 0;font-size:12.5px;color:#8b8b96}
+.vq-caprow>span{flex:1 1 200px;min-width:0}
+.vq-ocr{margin:8px 16px 0;display:flex;gap:10px;align-items:flex-start;font-size:12.5px;color:#cfcfd8;background:rgba(52,199,89,.07);border:1px solid rgba(52,199,89,.2);border-radius:11px;padding:7px 10px}
+.vq-ocr.no{background:rgba(232,197,71,.07);border-color:rgba(232,197,71,.25)}
+.vq-ocr svg{flex:none;margin-top:2px}
+.vq-ocr pre{margin:6px 0 0;max-height:150px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:500 11.5px/1.45 ui-monospace,Menlo,Consolas,monospace;color:#c9c9d2}
+.vq-link{background:none;border:0;padding:0;color:#E8C547;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+.vq-data{margin:12px 16px 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.vq-data>div{background:rgba(255,255,255,.024);border:1px solid rgba(255,255,255,.05);border-radius:11px;padding:7px 10px;font-size:11px;color:#7d7d88;min-width:0}
+.vq-data b{display:block;color:#e9e9ee;font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vq-data b.ok{color:#5BD879}.vq-data b.bad{color:#FF7B72}.vq-data b.warn{color:#E8C547}
+.vq-data b.wrap{white-space:normal;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.vq-data .x2{grid-column:span 2}
+@container (max-width:640px){.vq-data{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:600px){.vq-stage.two{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:8px;padding:10px}.vq-vh{flex-wrap:nowrap}.vq-vh .t{display:none}.vq-vh .n{flex-wrap:wrap;row-gap:4px}.vq-vh .vq-btn.sm{width:32px;padding:0}.vq-vh .s{white-space:nowrap}}
+@container (max-width:420px){.vq-stage.two{grid-template-columns:minmax(0,1fr)}}
+.vq-ssn{font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em}
+.vq-sec{margin:14px 16px 0}
+.vq-cap{font-size:10.5px;letter-spacing:.08em;color:#7d7d88;font-weight:800;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.vq-cap .cnt{letter-spacing:0;font-weight:600}
+.vq-veh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;border-radius:12px;background:#16161c;border:1px solid #23232b;margin-bottom:6px}
 .vq-veh.on{border-color:rgba(232,197,71,.45)}
 .vq-plate{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:4px;background:#F4F4F5;color:#14141A;font-size:11px;font-weight:800;letter-spacing:.05em}
-.vq-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:14px;border-top:1px solid rgba(255,255,255,.06)}
-.vq-note{padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.4}
-.vq-note.warn{background:rgba(232,197,71,.1);color:#E8C547;border:1px solid rgba(232,197,71,.25)}
-.vq-note.err{background:rgba(229,72,77,.1);color:#FFB4B6;border:1px solid rgba(229,72,77,.25)}
+.vq-note{margin:0 16px 10px;padding:9px 12px;border-radius:11px;font-size:12.5px;line-height:1.4}
+.vq-note.warn{background:rgba(232,197,71,.08);color:#E8C547;border:1px solid rgba(232,197,71,.25)}
+.vq-note.err{background:rgba(255,69,58,.08);color:#FFB4B6;border:1px solid rgba(255,69,58,.25)}
+.vq-rp{padding:14px;overflow:auto}
+.vq-ck{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:11px;border:1px solid #23232b;margin-bottom:6px;font-size:13px;width:100%;background:transparent;color:#e9e9ee;font-family:inherit;text-align:left;cursor:pointer;line-height:1.3}
+.vq-ck:hover{background:#18181f}
+.vq-ck .b{width:18px;height:18px;border-radius:6px;border:2px solid #4a4a55;display:flex;align-items:center;justify-content:center;flex:none;color:#052}
+.vq-ck.on{border-color:rgba(52,199,89,.2);background:rgba(52,199,89,.05)}
+.vq-ck.on .b{background:#34C759;border-color:#34C759}
+.vq-ck .vq-kbd{margin-left:auto}
+.vq-mid .vq-cks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:6px}
+.vq-dec{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.vq-dec .row{display:flex;gap:8px}
+.vq-dec .row .vq-btn{flex:1 1 0;min-width:0}
+.vq-reasons{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.vq-reasons button{font-size:11.5px;font-weight:600;color:#d4d4dc;border:1px solid #2f2f39;border-radius:8px;padding:3px 8px;background:transparent;font-family:inherit;cursor:pointer}
+.vq-reasons button:hover{border-color:rgba(255,69,58,.45);color:#FF9A93}
+.vq-reasons button[disabled]{opacity:.45;cursor:default}
+.vq-noid{border:1px dashed rgba(232,197,71,.4);border-radius:12px;padding:10px;margin-top:10px;background:rgba(232,197,71,.04)}
+.vq-noid b{font-size:13px}
+.vq-noid p{margin:3px 0 8px;font-size:11.5px;color:#a3a3b0;line-height:1.35}
+.vq-done{border-radius:12px;padding:10px 12px;margin-top:12px;font-size:12.5px;line-height:1.4;border:1px solid #23232b;background:#16161c;color:#c9c9d2}
+.vq-done b{font-size:13px}
+.vq-done.ok b{color:#5BD879}.vq-done.bad b{color:#FF7B72}
+.vq-hint{font-size:11.5px;color:#8b8b96;margin-top:10px;display:flex;gap:6px;align-items:center}
+.vq-keys{margin-top:12px;border-top:1px solid #1f1f27;padding-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:11.5px;color:#8b8b96}
+.vq-keys span{display:flex;gap:5px;align-items:center;white-space:nowrap}
+.vq-narrow .vq-keys,.vq-narrow .vq-btn .vq-kbd,.vq-narrow .vq-ck .vq-kbd,.vq-narrow .vq-search .vq-kbd{display:none}
+@media (hover:none){.vq-keys,.vq-btn .vq-kbd,.vq-ck .vq-kbd,.vq-search .vq-kbd{display:none}}
+.vq-compact .vq-meter{display:none}
+.vq-compact .vq-ck{font-size:12.5px;padding:7px 9px}
+.vq-narrow .vq-prog{display:none}
+.vq-narrow .vq-tr{width:100%}
+.vq-narrow .vq-search{flex:1 1 160px;width:auto}
+.vq-narrow .vq-seg{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.vq-narrow .vq-seg::-webkit-scrollbar{display:none}
 .vq-menu{position:absolute;right:0;top:44px;width:270px;padding:6px;background:#1E1E26;border:1px solid rgba(255,255,255,.1);border-radius:14px;box-shadow:0 18px 40px rgba(0,0,0,.45);z-index:20}
 .vq-mi{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:9px 12px;border-radius:10px;border:0;background:transparent;color:#F4F4F5;font-family:inherit;font-size:13.5px;font-weight:600;cursor:pointer;text-align:left}
 .vq-mi small{font-size:11.5px;font-weight:500;color:#A1A1AA}
 .vq-mi:hover{background:#262630}
 .vq-mi[disabled]{opacity:.5;cursor:default}
-.vq-skel{height:58px;margin:6px 14px;border-radius:10px;background:#1C1C24}
-.vq-empty{padding:30px 18px;color:#A1A1AA;font-size:14px;text-align:center;line-height:1.45}
-.vq-empty b{display:block;color:#F4F4F5;font-size:15px;margin-bottom:4px}
-.vq-reasons{display:flex;gap:6px;flex-wrap:wrap}
+.vq-skel{height:52px;margin:4px 10px;border-radius:12px;background:#1a1a21}
+.vq-empty{padding:30px 18px;color:#8b8b96;font-size:14px;text-align:center;line-height:1.45}
+.vq-empty b{display:block;color:#e9e9ee;font-size:15px;margin-bottom:4px}
+.vq-chip{height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:transparent;color:#C9C9D0;font-family:inherit;font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.vq-chip:hover{background:#1d1d25}
+.vq-dlg-reasons{display:flex;gap:6px;flex-wrap:wrap}
 .vq-light{width:100%;max-height:70vh;object-fit:contain;border-radius:10px;background:#000;display:block}
-.vq-ssn{font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em}
-.vq-link{background:none;border:0;padding:0;color:#E8C547;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+.up-btn.vq-red{color:#FF9496;border-color:rgba(229,72,77,.45)}
 `;
-function vqCss(){if(typeof document==="undefined"||document.getElementById("vq-css"))return;const s=document.createElement("style");s.id="vq-css";s.textContent=CSS;document.head.appendChild(s)}
+function vqCss(){if(typeof document==="undefined"||document.getElementById("vq-css2"))return;const s=document.createElement("style");s.id="vq-css2";s.textContent=CSS;document.head.appendChild(s)}
 
 // ── Small helpers ─────────────────────────────────────────────────────
 const VQ_DOW={Sun:"dom",Mon:"lun",Tue:"mar",Wed:"mié",Thu:"jue",Fri:"vie",Sat:"sáb"};
 const VQ_MES=["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
-function vqDate(v){if(v==null||v==="")return null;const d=v instanceof Date?v:new Date(v);return Number.isNaN(d.getTime())?null:d}
+const VQ_TZ="America/New_York";
+function vqDate(v){if(v==null||v==="")return null;const d=v instanceof Date?v:typeof v.toDate=="function"?v.toDate():new Date(v);return d instanceof Date&&!Number.isNaN(d.getTime())?d:null}
+function vqParts(d){return Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:VQ_TZ,weekday:"short",year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit",hour12:!0}).formatToParts(d).map(x=>[x.type,x.value]))}
 // "lun 17 nov · 2:41 AM", Miami time, 12 h (owner: "la hora no sea 24h si no 12").
-function vqWhen(v){const d=vqDate(v);if(d===null)return"sin fecha";try{const p=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",weekday:"short",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit",hour12:!0}).formatToParts(d).map(x=>[x.type,x.value]));return`${VQ_DOW[p.weekday]||""} ${p.day} ${VQ_MES[(+p.month)-1]||""} · ${p.hour}:${p.minute} ${p.dayPeriod}`.trim()}catch{return d.toLocaleString()}}
+function vqWhen(v){const d=vqDate(v);if(d===null)return"sin fecha";try{const p=vqParts(d);return`${VQ_DOW[p.weekday]||""} ${p.day} ${VQ_MES[(+p.month)-1]||""} · ${p.hour}:${p.minute} ${p.dayPeriod}`.trim()}catch{return d.toLocaleString()}}
+// "4 sep" / "4 sep · 10:35 PM" (the year only when it is not this one).
+function vqShort(v,time){const d=vqDate(v);if(d===null)return"sin fecha";try{const p=vqParts(d),y0=vqParts(new Date()).year;const day=`${p.day} ${VQ_MES[(+p.month)-1]||""}${p.year!==y0?` ${p.year}`:""}`;return time?`${day} · ${p.hour}:${p.minute} ${p.dayPeriod}`:day}catch{return d.toLocaleDateString()}}
+function vqDayKey(ms){try{return new Intl.DateTimeFormat("en-CA",{timeZone:VQ_TZ}).format(new Date(ms))}catch{return new Date(ms).toDateString()}}
 function vqAge(v){const d=vqDate(v);return d===null?null:Math.max(0,Date.now()-d.getTime())}
 function vqAgeTxt(ms){if(ms===null)return"—";const m=Math.floor(ms/6e4);if(m<60)return`${Math.max(1,m)} min`;const h=Math.floor(m/60);if(h<24)return`${h} h`;const d=Math.floor(h/24);return`${d} día${d===1?"":"s"}`}
+// Wait pills: red past 24 h, gold past 12 h (owner rule of the 2026-11-18 page).
 function vqTone(ms){if(ms===null)return"gray";const h=ms/36e5;return h>24?"red":h>12?"gold":"gray"}
 function vqTs(v,dflt){const d=vqDate(v);return d===null?dflt:d.getTime()}
 function vqPhone(p){const d=String(p||"").replace(/\D/g,"");return d.length===11&&d[0]==="1"?`+1 (${d.slice(1,4)}) ${d.slice(4,7)}-${d.slice(7)}`:d.length===10?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:String(p||"")}
 function vqInitials(n){const w=String(n||"").trim().split(/\s+/).filter(x=>/^\p{L}/u.test(x));if(w.length===0)return"?";return(w[0][0]+(w.length>1?w[w.length-1][0]:"")).toUpperCase()}
-function vqRole(r){return r==="driver"?"Conductor":"Pasajero"}
 function vqMsg(x){return x instanceof Error?x.message:String(x)}
 function vqDob(s){if(!s)return"—";const t=String(s).trim();let y=null,mo=null,da2=null,m;if(m=/^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t))[y,mo,da2]=[+m[1],+m[2],+m[3]];else if(m=/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t))[y,mo,da2]=[+m[3],+m[1],+m[2]];if(y===null)return t;const now=new Date();let age=now.getFullYear()-y;if(now.getMonth()+1<mo||(now.getMonth()+1===mo&&now.getDate()<da2))age--;return`${da2} ${VQ_MES[mo-1]||""} ${y}${age>0&&age<120?` · ${age} años`:""}`}
 const VQ_STATUS={pending:["gold","Por revisar"],waitlist:["blue","Lista de espera"],approved:["green","Aprobado"],rejected:["red","Rechazado"]};
+const VQ_ACCT={active:["ok","Activa"],approved:["ok","Activa"],blocked:["bad","Bloqueada"],suspended:["bad","Suspendida"],banned:["bad","Bloqueada"],deactivated:["warn","Desactivada"],deleted:["bad","Eliminada"],waitlist:["warn","En lista de espera"],pending:["warn","En revisión"]};
 function vqIsVideo(u){return typeof u==="string"&&Ua(u)}
-
-// Driver: the six uploads the app asks for. Rider: the ID document.
-function vqSummary(r){if(r.role!=="driver")return L(r.idDocumentType);const n=[r.licenseFrontUrl,r.licenseBackUrl,r.insuranceUrl,r.registrationUrl,r.selfieUrl,r.verificationVideoUrl].filter(x=>x!==null&&x!==void 0&&x!=="").length;return`${n} de 6 documentos`}
+function vqFem(g){return/^(f|female|femenino|femenina|mujer|woman)$/i.test(String(g||"").trim())}
+function vqRoleTag(role,g){return role==="driver"?(vqFem(g)?"CONDUCTORA":"CONDUCTOR"):(vqFem(g)?"PASAJERA":"PASAJERO")}
+// Queue line: drivers = the six uploads the app asks for; riders = ID and selfie.
+function vqSummary(r){if(r.role==="driver"){const n=[r.licenseFrontUrl,r.licenseBackUrl,r.insuranceUrl,r.registrationUrl,r.selfieUrl,r.verificationVideoUrl].filter(x=>x!==null&&x!==void 0&&x!=="").length;return`${n} de 6 docs`}const id=!!(r.idPhotoUrl||r.licenseFrontUrl),s=!!r.selfieUrl;return id&&s?"ID + selfie":id?"solo identificación":s?"solo selfie":"sin documentos"}
+function vqHow(r){const rs=String(r.registration_source||"").toLowerCase(),src=rs==="web"?"La web":rs==="dispatch"?"El panel":rs==="app"?"La app":"";const p=VQ_HOW[String(r.auth_provider||"").toLowerCase()];return src&&p?`${src} · con ${p}`:src||(p?`Con ${p}`:"—")}
+function vqDevice(r){const pl=String(r&&r.platform||"").toLowerCase(),d=pl==="ios"?"iOS":pl==="android"?"Android":"";const v=String(r&&r.app_version||"").trim();return[d,v].filter(Boolean).join(" · ")||"—"}
 
 const VQ_LABEL={selfie:"Selfie biométrica",biometric_video:"Video de verificación",id_document:"Identificación oficial",profile_photo:"Foto de perfil",registration:"Registro del vehículo",vehicle_registration:"Registro del vehículo"};
 function vqDocLabel(t){const s=String(t||"").toLowerCase().replace(/[\s-]/g,"_");return VQ_LABEL[s]||L(t)}
-function vqTidy(l){return l==="Tarjeta de circulación"?"Registro del vehículo":l}
+function vqTidy(l){const s=String(l||"");return s==="Tarjeta de circulación"?"Registro del vehículo":s.startsWith("Documento ")&&s.length>10?s.slice(10):s}
 function vqGroup(t,label){const s=String(t||"").toLowerCase().replace(/[\s-]/g,"_"),l=String(label||"");
  if(s.includes("licen")||l.startsWith("Licencia"))return"license";
  if(s==="insurance"||l.startsWith("Seguro"))return"insurance";
@@ -187,47 +278,77 @@ function vqTiles(req,det){
  out.sort((a,b)=>VQ_RANK[a.group]-VQ_RANK[b.group]);
  return out;
 }
-function vqTileState(t,selected){
- if(t.missing)return["vq-t-red","Falta"];
- if(t.doc===null)return["vq-mut","Foto"];
+// What the chip under each document says: its real server state, or that
+// the photo is there, or that it is missing.
+function vqTileState(t,loading,driver){
+ if(t.missing)return["bad","Falta"];
+ if(t.doc===null)return loading?["vq-mut","…"]:["ok","✓ subida"];
  const s=t.doc.status;
- if(s==="approved")return["vq-t-green","✓ Aprobado"];
- if(s==="rejected")return["vq-t-red","Rechazado"];
- return selected?["vq-t-gold","Revisando"]:["vq-mut","Sin revisar"];
+ if(s==="approved")return["ok","✓ aprobado"];
+ if(s==="rejected")return["bad","Rechazado"];
+ // A rider's ID and selfie are decided as a whole (Aprobar), so "uploaded"
+ // is what matters; a driver's documents are approved one by one.
+ return t.url===null?["bad","Sin archivo"]:driver?["warn","Sin revisar"]:["ok","✓ subida"];
 }
 
-const ICON={
- card:"M3 6h18v12H3zM7 10h4M7 14h6M15 10h2",
- page:"M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5",
- face:"M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
- video:"M4 6h12v12H4zM16 10l5-3v10l-5-3",
- search:"M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+// ── Icons (static markup, same strokes as the drawing) ────────────────
+const IC={
+ search:'<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+ chevd:'<path d="M6 9l6 6 6-6"/>',
+ chev:'<path d="M9 6l6 6-6 6"/>',
+ back:'<path d="M15 6l-6 6 6 6"/>',
+ sliders:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+ user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>',
+ phone:'<path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a1 1 0 01-1 1A16 16 0 014 5a1 1 0 011-1z"/>',
+ msg:'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>',
+ idc:'<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2.2"/><path d="M5.8 16a3.3 3.3 0 016.4 0M14 10h4M14 13.5h4"/>',
+ cam:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+ doc:'<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+ video:'<path d="M4 6h12v12H4zM16 10l5-3v10l-5-3"/>',
+ car:'<path d="M5 16V12l2-5h10l2 5v4"/><path d="M3 16h18v3H3z"/><circle cx="7.5" cy="16" r="1"/><circle cx="16.5" cy="16" r="1"/>',
+ panel:'<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M12 4.5v15"/>',
+ minus:'<path d="M5 12h14"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ zin:'<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2M11 8v6M8 11h6"/>',
+ rot:'<path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/>',
+ expand:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+ ext:'<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',
+ check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+ x:'<path d="M6 6l12 12M18 6L6 18"/>',
+ shield:'<path d="M12 3l8 3v6c0 4.5-3.4 7.8-8 9-4.6-1.2-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+ caution:'<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/>',
+ pause:'<path d="M9 5v14M15 5v14"/>',
 };
-function Svg({d,size}){return el("svg",{"aria-hidden":"true",width:size||22,height:size||22,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.7,strokeLinecap:"round",strokeLinejoin:"round"},el("path",{d}))}
-function vqTileIcon(g){return g==="license"||g==="id"?ICON.card:g==="selfie"||g==="profile"?ICON.face:g==="video"?ICON.video:ICON.page}
+function Ico({n,s,sw,style}){return el("svg",{"aria-hidden":"true",width:s||16,height:s||16,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:sw||1.8,strokeLinecap:"round",strokeLinejoin:"round",style,dangerouslySetInnerHTML:{__html:IC[n]||""}})}
+function Kbd({k}){return el("kbd",{className:"vq-kbd"},k)}
+function vqTileIcon(g){return g==="license"||g==="id"?"idc":g==="selfie"||g==="profile"?"cam":g==="video"?"video":"doc"}
 
 function VqAvatar({urls,name,big}){
  const list=urls||[];const k=list.join("|");const[i,setI]=React.useState(0);
  React.useEffect(()=>setI(0),[k]);
  const u=list[i];
- return el("span",{className:"vq-av"+(big?" lg":"")},u?el("img",{src:u,alt:"",onError:()=>setI(n=>n+1)}):vqInitials(name));
+ return el("span",{className:"vq-av"+(big?" lg":"")},u?el("img",{src:u,alt:"",loading:"lazy",onError:()=>setI(n=>n+1)}):vqInitials(name));
 }
 
 // ── Dialogs (the profile chunk's Modal, so they look like the rest) ──
+// The confirm button takes the focus: A (or a click) and then Enter.
 function ConfirmBox({title,message,confirmLabel,danger,busy,onCancel,onConfirm}){
  return el(Modal,{title,onClose:onCancel,width:460},
   el("div",{style:{fontSize:14,lineHeight:1.45,color:"rgba(255,255,255,.78)"}},message),
   el("footer",null,
    el("button",{type:"button",className:"up-btn",onClick:onCancel,disabled:busy},"Cancelar"),
-   el("button",{type:"button",className:danger?"up-btn vq-red":"up-btn gold",onClick:onConfirm,disabled:busy},busy?"Un momento…":confirmLabel)));
+   el("button",{type:"button",autoFocus:!0,className:danger?"up-btn vq-red":"up-btn gold",onClick:onConfirm,disabled:busy},busy?"Un momento…":confirmLabel)));
 }
 const VQ_REASONS=["La foto está borrosa o cortada","El documento está vencido","El nombre no coincide con la cuenta","La cara no coincide con la selfie","Falta un documento"];
-function ReasonBox({title,message,required,confirmLabel,busy,chips,onClose,onConfirm}){
- const[text,setText]=React.useState(""),[err,setErr]=React.useState(null);
+// The drawing's quick reasons: each opens the reject dialog already filled in.
+const VQ_QUICK=[["Foto borrosa","La foto está borrosa o cortada"],["Documento vencido","El documento está vencido"],["El nombre no coincide","El nombre no coincide con la cuenta"],["La cara no coincide","La cara no coincide con la selfie"]];
+function ReasonBox({title,message,required,confirmLabel,busy,chips,initial,onClose,onConfirm}){
+ const[text,setText]=React.useState(initial||""),[err,setErr]=React.useState(null);
  const go=()=>{if(required){const e=Da(text);if(e!==null){setErr("Escribe el motivo del rechazo");return}}onConfirm(text)};
  return el(Modal,{title,sub:message,onClose,width:520},
-  chips?el("div",{className:"vq-reasons"},VQ_REASONS.map(r=>el("button",{key:r,type:"button",className:"vq-chip",onClick:()=>{setText(r);setErr(null)}},r))):null,
-  el("textarea",{className:"up-text",autoFocus:!0,rows:3,maxLength:500,value:text,placeholder:required?"Motivo del rechazo (lo ve la persona en su app)":"Razón (opcional)",onChange:e=>{setText(e.target.value);err!==null&&setErr(null)}}),
+  chips?el("div",{className:"vq-dlg-reasons"},VQ_REASONS.map(r=>el("button",{key:r,type:"button",className:"vq-chip",onClick:()=>{setText(r);setErr(null)}},r))):null,
+  el("textarea",{className:"up-text",autoFocus:!0,rows:3,maxLength:500,value:text,placeholder:required?"Motivo del rechazo (lo ve la persona en su app)":"Razón (opcional)",onChange:e=>{setText(e.target.value);err!==null&&setErr(null)},onKeyDown:e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();go()}}}),
   err?el("div",{className:"up-err"},err):null,
   el("footer",null,
    el("button",{type:"button",className:"up-btn",onClick:onClose,disabled:busy},"Cancelar"),
@@ -242,9 +363,9 @@ function Lightbox({media,onClose}){
 // (same as the fleet map and the ficha — rule #86).
 function WriteBox({id,name,onClose,navigate}){
  const[chat,setChat]=React.useState(void 0),[text,setText]=React.useState(""),[busy,setBusy]=React.useState(!1),[err,setErr]=React.useState(null);
- React.useEffect(()=>{let off=!1;Ze(`/admin/users/${id}/support-chat`,{retry:{maxAttempts:1}}).then(r=>{if(off)return;if(r&&r.chat_id){navigate(`/soporte/chat/${r.chat_id}`);onClose()}else setChat(null)}).catch(()=>{if(!off)setChat(null)});return()=>{off=!0}},[id]);// eslint-disable-line
+ React.useEffect(()=>{let off=!1;Ze(`/admin/users/${id}/support-chat`,{retry:{maxAttempts:1}}).then(r=>{if(off)return;if(r&&r.chat_id){navigate(`/soporte/chat/${r.chat_id}`);onClose()}else setChat(null)}).catch(x=>{console.warn("[Verification] support chat lookup failed",vqMsg(x));if(!off)setChat(null)});return()=>{off=!0}},[id]);// eslint-disable-line
  const send=async()=>{const message=text.trim();if(!message||busy)return;setBusy(!0);setErr(null);
-  let persona=null;try{const v=JSON.parse(localStorage.getItem("si-persona-last")||"null");if(v&&typeof v.kind==="string")persona={kind:v.kind,name:v.kind==="name"?v.name:null}}catch{}
+  let persona=null;try{const v=JSON.parse(localStorage.getItem("si-persona-last")||"null");if(v&&typeof v.kind==="string")persona={kind:v.kind,name:v.kind==="name"?v.name:null}}catch(x){console.warn("[Verification] saved persona unreadable",vqMsg(x))}
   try{const r=await B(`/admin/users/${id}/support-chat`,persona?{message,persona}:{message},{retry:{maxAttempts:1}});navigate(`/soporte/chat/${r.chat_id}`);onClose()}catch(e){setBusy(!1);setErr(vqMsg(e))}};
  const first=String(name||"").split(/\s+/)[0];
  return el(Modal,{title:`Escribirle a ${name}`,sub:"Le llega como un mensaje de Soporte en su app, con aviso.",onClose,width:480},
@@ -254,27 +375,106 @@ function WriteBox({id,name,onClose,navigate}){
   el("footer",null,el("button",{type:"button",className:"up-btn",onClick:onClose},"Cancelar"),el("button",{type:"button",className:"up-btn gold",disabled:chat===void 0||!text.trim()||busy,onClick:send},busy?"Enviando…":"Enviar")));
 }
 
-// ── The document on the big stage ─────────────────────────────────────
-function Stage({tile,onOpen}){
- const[zoom,setZoom]=React.useState(1),[rot,setRot]=React.useState(0),[broken,setBroken]=React.useState(!1);
- const url=tile?tile.url:null;
- React.useEffect(()=>{setZoom(1);setRot(0);setBroken(!1)},[url]);
- if(!tile)return el("div",{className:"vq-stage"},el("span",{className:"vq-mut",style:{fontSize:13}},"No hay documentos"));
- if(url===null)return el("div",{className:"vq-stage"},el("span",{className:"vq-mut",style:{fontSize:13.5,textAlign:"center",padding:16}},tile.missing?"Todavía no subió este documento.":"Este documento no tiene archivo."));
- const vid=vqIsVideo(url);
- return el("div",{className:"vq-stage"},
-  vid?el("video",{key:url,src:url,controls:!0,preload:"metadata"}):
-  broken?el("span",{className:"vq-mut",style:{fontSize:13}},"Foto no disponible"):
-  el("img",{key:url,src:url,alt:tile.label,onError:()=>setBroken(!0),style:{transform:`scale(${zoom}) rotate(${rot}deg)`}}),
-  el("div",{className:"vq-stage-tools"},
-   vid?null:el("button",{type:"button",className:"vq-btn icon","aria-label":"Alejar",disabled:zoom<=1,onClick:()=>setZoom(z=>Math.max(1,z-.5))},"−"),
-   vid?null:el("button",{type:"button",className:"vq-btn icon","aria-label":"Acercar",disabled:zoom>=4,onClick:()=>setZoom(z=>Math.min(4,z+.5))},"+"),
-   vid?null:el("button",{type:"button",className:"vq-btn icon","aria-label":"Girar",onClick:()=>setRot(r=>(r+90)%360)},"⟳"),
-   el("button",{type:"button",className:"vq-btn sm",onClick:()=>onOpen({label:tile.label,url})},"Abrir grande")));
+// ── Approve a queued rider without an ID (the drawing's "Aprobar sin ID",
+// rule #101): the same PATCH the "Sin identificación" tab sends, marked
+// without_id, then the same Firestore mirror the copied helpers write.
+async function vqApproveQueuedWithoutId(req){
+ try{
+  if(!(req.userId>0))throw new Error("Esta cuenta no tiene id de backend.");
+  const found=await ha(req.docId).catch(x=>{console.warn("[Verification] request lookup failed",vqMsg(x));return null});
+  await ge(`/admin/verifications/${req.userId}`,{action:"approve",reason:"",without_id:!0});
+  try{ee.invalidate()}catch(x){console.warn("[Verification] cache invalidate failed",vqMsg(x))}
+  return await se(found!==null?{docId:req.docId,userId:req.userId,role:"rider",action:"approve",reason:"",identity:found.data,identitySourceCollection:found.sourceCollection}:{docId:req.docId,userId:req.userId,role:"",action:"approve",reason:""});
+ }catch(x){V(`No se pudo aprobar sin ID: ${vqMsg(x)}`,()=>void vqApproveQueuedWithoutId(req).catch(e=>console.warn("[Verification] retry failed",vqMsg(e))));throw x}
 }
 
+// ── The document viewer: one or two panes (ID and selfie side by side),
+// zoom, drag to move, rotate, brighten, a loupe, full screen, original ─
+const VQ_Z=[.5,.75,1,1.25,1.5,2,2.5,3,4];
+const VQ_V0={z:1,r:0,b:0,x:0,y:0};
+const VQ_LOUPE=150,VQ_LOUPE_X=2.5;
+function vqImgStyle(v){return{transform:`translate(${v.x}px,${v.y}px) scale(${v.z}) rotate(${v.r}deg)`,filter:v.b===1?"brightness(1.3) contrast(1.08)":v.b===2?"brightness(1.65) contrast(1.15)":"none"}}
+function Stage({panes,focus,ctlRef,onOpen,short}){
+ const[views,setViews]=React.useState({}),[act,setAct]=React.useState(focus||0),[loupe,setLoupe]=React.useState(!1),[hov,setHov]=React.useState(null),[broken,setBroken]=React.useState({});
+ const stageRef=React.useRef(null),drag=React.useRef(null);
+ const sig=panes.map(p=>`${p.key}|${p.url}`).join("~");
+ React.useEffect(()=>{setViews({});setBroken({});setHov(null);setAct(Math.min(focus||0,Math.max(0,panes.length-1)))},[sig]);// eslint-disable-line
+ const cur=panes[Math.min(act,panes.length-1)]||null;
+ const isImg=p=>!!p&&p.url!==null&&!vqIsVideo(p.url)&&!broken[p.key];
+ const vOf=p=>views[p.key]||VQ_V0;
+ const upd=(k,f)=>setViews(s=>({...s,[k]:f(s[k]||VQ_V0)}));
+ const zoom=d=>{if(!isImg(cur))return;upd(cur.key,v=>{const i=VQ_Z.indexOf(v.z),n=VQ_Z[Math.max(0,Math.min(VQ_Z.length-1,(i<0?2:i)+d))];return n<=1?{...v,z:n,x:0,y:0}:{...v,z:n}})};
+ const rotate=()=>{if(isImg(cur))upd(cur.key,v=>({...v,r:(v.r+90)%360}))};
+ const bright=()=>{if(isImg(cur))upd(cur.key,v=>({...v,b:(v.b+1)%3}))};
+ const reset=()=>{if(cur)upd(cur.key,()=>VQ_V0)};
+ const full=()=>{const n=stageRef.current;try{if(document.fullscreenElement){document.exitFullscreen().catch(x=>console.warn("[Verification] exit fullscreen failed",vqMsg(x)));return}if(n&&typeof n.requestFullscreen=="function"){n.requestFullscreen().catch(x=>{console.warn("[Verification] fullscreen refused",vqMsg(x));if(cur&&cur.url)onOpen({label:cur.label,url:cur.url})});return}}catch(x){console.warn("[Verification] fullscreen failed",vqMsg(x))}if(cur&&cur.url)onOpen({label:cur.label,url:cur.url})};
+ React.useEffect(()=>{if(ctlRef)ctlRef.current={zoomIn:()=>zoom(1),zoomOut:()=>zoom(-1),loupe:()=>setLoupe(v=>!v),rotate,reset}});
+ const down=(p,i)=>e=>{setAct(i);if(!isImg(p))return;const v=vOf(p);if(v.z<=1||e.button!==0)return;drag.current={k:p.key,sx:e.clientX,sy:e.clientY,x0:v.x,y0:v.y};try{e.currentTarget.setPointerCapture(e.pointerId)}catch(x){console.warn("[Verification] pointer capture failed",vqMsg(x))}};
+ const move=(p,i)=>e=>{const d=drag.current;if(d&&d.k===p.key){upd(p.key,v=>({...v,x:d.x0+e.clientX-d.sx,y:d.y0+e.clientY-d.sy}));return}if(!loupe||!isImg(p))return;const n=e.currentTarget,r=n.getBoundingClientRect();setHov({i,x:e.clientX-r.left-n.clientLeft,y:e.clientY-r.top-n.clientTop,w:n.clientWidth,h:n.clientHeight})};
+ const up=()=>{drag.current=null};
+ const curImg=isImg(cur),cv=cur?vOf(cur):VQ_V0;
+ return el("div",{ref:stageRef,className:"vq-stage"+(panes.length>1?" two":"")+(short?" short":"")},
+  panes.length===0?el("div",{className:"vq-pane"},el("div",{className:"msg"},"No hay documentos")):
+  panes.map((p,i)=>{const v=vOf(p),img=isImg(p),vid=p.url!==null&&vqIsVideo(p.url);
+   return el("div",{key:p.key,className:"vq-pane"+(i===act?" act":"")+(img&&v.z>1?" pan":""),onPointerDown:down(p,i),onPointerMove:move(p,i),onPointerUp:up,onPointerCancel:up,onPointerLeave:()=>setHov(h=>h&&h.i===i?null:h),onDoubleClick:()=>{if(img)upd(p.key,()=>VQ_V0)}},
+    el("span",{className:"cap"},String(p.label||"").toLocaleUpperCase("es"),p.sub?el("small",null,` · ${p.sub}`):null),
+    p.url===null?el("div",{className:"msg"},p.missing?"Todavía no subió este documento.":"Este documento no tiene archivo."):
+    vid?el("video",{key:p.url,src:p.url,controls:!0,preload:"metadata"}):
+    broken[p.key]?el("div",{className:"msg"},"Foto no disponible",el("a",{className:"vq-link",href:p.url,target:"_blank",rel:"noreferrer"},"Abrir el enlace")):
+    el(React.Fragment,{key:p.url},el("img",{className:"fill",src:p.url,alt:"","aria-hidden":"true",draggable:!1}),el("img",{className:"doc",src:p.url,alt:p.label,draggable:!1,onError:()=>{console.warn("[Verification] document photo did not load",p.label);setBroken(s=>({...s,[p.key]:!0}))},style:vqImgStyle(v)})),
+    loupe&&img&&hov&&hov.i===i&&!drag.current?el("div",{className:"vq-loupe",style:{left:hov.x-VQ_LOUPE/2,top:hov.y-VQ_LOUPE/2}},
+     el("div",{style:{left:-(hov.x-VQ_LOUPE/2),top:-(hov.y-VQ_LOUPE/2),width:hov.w,height:hov.h,transformOrigin:`${hov.x}px ${hov.y}px`,transform:`scale(${VQ_LOUPE_X})`}},
+      el("img",{className:"doc",src:p.url,alt:"",draggable:!1,style:vqImgStyle(v)}))):null)}),
+  panes.length>0&&!short?el("div",{className:"vq-tools",role:"toolbar","aria-label":"Herramientas del documento"},
+   el("button",{type:"button",title:"Alejar (−)","aria-label":"Alejar",disabled:!curImg||cv.z<=VQ_Z[0],onClick:()=>zoom(-1)},el(Ico,{n:"minus"})),
+   el("button",{type:"button",className:"pct on",title:"Tamaño real (0)",disabled:!curImg,onClick:reset},`${Math.round(cv.z*100)} %`),
+   el("button",{type:"button",title:"Acercar (+)","aria-label":"Acercar",disabled:!curImg||cv.z>=VQ_Z[VQ_Z.length-1],onClick:()=>zoom(1)},el(Ico,{n:"plus"})),
+   el("span",{className:"sep"}),
+   el("button",{type:"button",className:loupe?"on":"",title:"Lupa (L)","aria-label":"Lupa","aria-pressed":loupe,onClick:()=>setLoupe(v=>!v)},el(Ico,{n:"zin"})),
+   el("button",{type:"button",title:"Girar","aria-label":"Girar",disabled:!curImg,onClick:rotate},el(Ico,{n:"rot"})),
+   el("button",{type:"button",className:cv.b>0?"on":"",title:"Más brillo","aria-label":"Más brillo",disabled:!curImg,onClick:bright},el(Ico,{n:"sun"})),
+   el("span",{className:"sep"}),
+   el("button",{type:"button",title:"Pantalla completa","aria-label":"Pantalla completa",onClick:full},el(Ico,{n:"expand"})),
+   cur&&cur.url?el("a",{href:cur.url,target:"_blank",rel:"noreferrer",title:"Abrir el original","aria-label":"Abrir el original"},el(Ico,{n:"ext"})):null):null);
+}
+
+// The right column's shortcut legend.
+function KeyLegend({items}){return el("div",{className:"vq-keys"},items.map(([ks,t])=>el("span",{key:t},ks.map(k=>el(Kbd,{key:k,k})),t)))}
+const VQ_KEYS_FULL=[[["A"],"aprobar"],[["R"],"rechazar"],[["S"],"saltar"],[["J","K"],"siguiente / anterior"],[["+","−"],"zoom"],[["L"],"lupa"],[["1","4"],"revisa"],[["/"],"buscar"]];
+function Checklist({items,checks,onToggle}){
+ return el("div",{className:"vq-cks"},items.map((t,i)=>el("button",{key:t,type:"button",className:"vq-ck"+(checks[i]?" on":""),"aria-pressed":checks[i],onClick:()=>onToggle(i)},
+  el("span",{className:"b"},checks[i]?el(Ico,{n:"check",s:12,sw:3.4}):null),
+  el("span",{style:{flex:"1 1 auto",minWidth:0}},t),
+  el(Kbd,{k:String(i+1)}))));
+}
+function vqToggle(set,i){set(c=>c.map((v,k)=>k===i?!v:v))}
+// Keys every review handles the same way (checklist, zoom, loupe).
+function vqViewKeys(k,n,toggle,ctl){
+ if(/^[1-9]$/.test(k)&&+k<=n){toggle(+k-1);return!0}
+ const c=ctl.current;if(!c)return!1;
+ if(k==="+"||k==="="){c.zoomIn();return!0}
+ if(k==="-"||k==="_"){c.zoomOut();return!0}
+ if(k==="l"){c.loupe();return!0}
+ if(k==="0"){c.reset();return!0}
+ return!1;
+}
+function useKeys(keysRef,fn){React.useEffect(()=>{if(!keysRef)return;keysRef.current=fn;return()=>{if(keysRef.current===fn)keysRef.current=null}})}
+
+function PersonHead({urls,name,tag,driver,pill,sub,onFicha,phone,onCall,onWrite}){
+ return el("div",{className:"vq-vh"},
+  el(VqAvatar,{urls,name,big:!0}),
+  el("div",{style:{flex:"1 1 240px",minWidth:0}},
+   el("div",{className:"n"},el("span",{className:"vq-cut"},name),el("span",{className:`vq-rl ${driver?"d":"r"}`,style:{fontSize:10.5,padding:"2px 7px"}},tag),pill),
+   el("div",{className:"s vq-cut"},sub)),
+  el("button",{type:"button",className:"vq-btn sm",title:"Ver ficha",onClick:onFicha},el(Ico,{n:"user",s:15}),el("span",{className:"t"},"Ver ficha")),
+  el("button",{type:"button",className:"vq-ico",title:phone?"Llamar":"Sin teléfono","aria-label":"Llamar",disabled:!phone,onClick:onCall},el(Ico,{n:"phone",s:15})),
+  el("button",{type:"button",className:"vq-ico",title:"Escribir","aria-label":"Escribir",onClick:onWrite},el(Ico,{n:"msg",s:15})));
+}
+function BackRow({onBack,label}){return el("div",{className:"vq-back"},el("button",{type:"button",className:"vq-btn sm",onClick:onBack},el(Ico,{n:"back",s:14}),label||"Volver a la cola"))}
+
 // ── One person's review (KYC) ─────────────────────────────────────────
-function Review({req,narrow,onBack,onDecided,onModal}){
+const VQ_CHECKS=["Se lee bien y no está cortada","El nombre es el de la cuenta","No está vencida","La cara es la de la selfie"];
+function Review({req,narrow,onBack,onDecided,onSkip,onModal,keysRef}){
  const nav=useNavigate();
  const isSuper=Qe(R=>R.role==="superadmin");
  const{requestReAuth:askReAuth,reAuthDialog:reAuthEl}=ma();
@@ -283,154 +483,202 @@ function Review({req,narrow,onBack,onDecided,onModal}){
  const[checks,setChecks]=React.useState([!1,!1,!1,!1]);
  const[busy,setBusy]=React.useState(null);
  const[confirm,setConfirm]=React.useState(null);
- const[rejectOpen,setRejectOpen]=React.useState(!1);
+ const[rejectInit,setRejectInit]=React.useState(null);
  const[docReject,setDocReject]=React.useState(null);
  const[light,setLight]=React.useState(null);
  const[ssn,setSsn]=React.useState({shown:!1,full:req.ssnFull,busy:!1});
+ const[ocr,setOcr]=React.useState(null),[ocrOpen,setOcrOpen]=React.useState(!1);
+ const[pair,setPair]=React.useState(()=>{try{return localStorage.getItem("vq-pair")!=="0"}catch{return!0}});
+ const ctl=React.useRef(null);
  const load=React.useCallback(async()=>{if(!(req.userId>0))return;setDetErr(null);try{
    const d=await ua(req.userId);
    const docs=Array.isArray(d.documents)?d.documents.map(x=>({...Ba(x),createdAt:x.created_at||null,rejectionReason:x.rejection_reason||null})):[];
-   setDet({documents:docs,vehicles:Array.isArray(d.vehicles)?d.vehicles.map(Oa):[],ssnMasked:d.ssn_masked||null,ssnProvided:!!d.ssn_provided,licenseFront:d.license_front_url||null});
-  }catch(x){setDetErr(vqMsg(x))}},[req.userId]);
+   setDet({documents:docs,vehicles:Array.isArray(d.vehicles)?d.vehicles.map(Oa):[],ssnMasked:d.ssn_masked||null,ssnProvided:!!d.ssn_provided,licenseFront:d.license_front_url||null,status:typeof d.status=="string"?d.status:null,gender:typeof d.gender=="string"?d.gender:null,platform:d.platform||null,app_version:d.app_version||null});
+  }catch(x){console.warn("[Verification] user detail not loaded",vqMsg(x));setDetErr(vqMsg(x))}},[req.userId]);
  React.useEffect(()=>{load()},[load]);
+ // What the app read from the rider's ID (rule #101 flow): only this person,
+ // only through the dispatch-authenticated /admin/verifications.
+ React.useEffect(()=>{if(req.role==="driver"||!(req.userId>0))return;let off=!1;
+  Ze("/admin/verifications",{query:{user_id:req.userId,include_ocr:"true"},retry:{maxAttempts:1}}).then(d=>{if(off)return;const row=Array.isArray(d)?d.find(x=>x!==null&&typeof x=="object"&&A(x.user_id)===req.userId&&"verification_ocr_text"in x):null;const t=row&&typeof row.verification_ocr_text=="string"?row.verification_ocr_text.trim():"";setOcr(t?{text:t,match:row.ocr_name_matches===!0?!0:row.ocr_name_matches===!1?!1:null}:null)}).catch(x=>{console.warn("[Verification] ID text not loaded",vqMsg(x))});
+  return()=>{off=!0}},[req.userId,req.role]);
  const tiles=React.useMemo(()=>vqTiles(req,det),[req,det]);
- React.useEffect(()=>{if(tileKey!==null&&tiles.some(t=>t.key===tileKey))return;const t=tiles.find(t=>t.url!==null&&t.doc!==null&&t.doc.status==="pending")||tiles.find(t=>t.url!==null)||tiles[0];setTileKey(t?t.key:null)},[tiles,tileKey]);
+ React.useEffect(()=>{if(tileKey!==null&&tiles.some(t=>t.key===tileKey))return;const t=tiles.find(t=>t.url!==null&&t.doc!==null&&t.doc.status==="pending"&&t.group!=="selfie")||tiles.find(t=>t.url!==null&&(t.group==="license"||t.group==="id"))||tiles.find(t=>t.url!==null)||tiles[0];setTileKey(t?t.key:null)},[tiles,tileKey]);
  const tile=tiles.find(t=>t.key===tileKey)||null;
  const j=D(req),pending=req.status==="pending",canDecide=pending||req.status==="waitlist",isDriver=req.role==="driver";
  const ms=vqAge(req.submittedAt),st=VQ_STATUS[req.status]||VQ_STATUS.pending;
  const city=[req.driveCity,req.driveState].filter(x=>x!==null&&x!==void 0&&x!=="").join(", ");
- const selfie=(tiles.find(t=>t.group==="selfie"&&t.url!==null&&!vqIsVideo(t.url))||{}).url||null;
- const idPhoto=(tiles.find(t=>(t.group==="license"||t.group==="id")&&t.url!==null&&!t.label.includes("atrás"))||{}).url||(det&&det.licenseFront?S(det.licenseFront):null);
  const warn=Ra(req);
+ // Side by side: the chosen document on the left, the selfie on the right.
+ const isImgT=t=>!!t&&t.url!==null&&!vqIsVideo(t.url);
+ const selfieT=tiles.find(t=>t.group==="selfie"&&isImgT(t))||null;
+ const idT=tiles.find(t=>(t.group==="license"||t.group==="id")&&isImgT(t)&&!t.label.includes("atrás"))||(det&&det.licenseFront?{key:"lic-det",label:"Licencia (frente)",url:S(det.licenseFront),doc:null,group:"license"}:null);
+ const canPair=selfieT!==null&&(idT!==null||tiles.some(t=>isImgT(t)&&t.key!==selfieT.key));
+ const paneOf=t=>({key:t.key,label:t.group==="selfie"?"Selfie":t.label,sub:vqShort(t.doc&&t.doc.createdAt?t.doc.createdAt:req.submittedAt,t.group==="selfie"),url:t.url,missing:!!t.missing});
+ let panes=[],focus=0;
+ if(tile){if(pair&&canPair&&isImgT(tile)){if(tile.key===selfieT.key){const o=idT||tiles.find(t=>isImgT(t)&&t.key!==selfieT.key);panes=[paneOf(o),paneOf(selfieT)];focus=1}else panes=[paneOf(tile),paneOf(selfieT)]}else panes=[paneOf(tile)]}
+ const setPairSaved=v=>{setPair(v);try{localStorage.setItem("vq-pair",v?"1":"0")}catch(x){console.warn("[Verification] could not save the side-by-side choice",vqMsg(x))}};
 
- const decide=async(kind,fn,ok)=>{setBusy(kind);let done=!1;try{const w=await fn();w&&w.length>0?y.error(`${ok} · ${w.join(" · ")}`):y.success(ok);done=!0}catch{}finally{setBusy(null);setConfirm(null);setRejectOpen(!1)}if(done)onDecided(req.docId)};
- const docAct=async(id,action,reason="")=>{setBusy(`d-${id}`);try{await pa(id,action,reason);await load();y.success(action==="approve"?"Documento aprobado":"Documento rechazado");setDocReject(null)}catch{V("No se pudo actualizar el documento. Reintenta.",()=>void docAct(id,action,reason))}finally{setBusy(null)}};
- const vehAct=async(id,action,reason="")=>{setBusy(`v-${id}`);try{await fa(id,action,reason);await load();y.success(action==="approve"?"Vehículo aprobado":"Vehículo rechazado");setDocReject(null)}catch{V("No se pudo actualizar el vehículo. Reintenta.",()=>void vehAct(id,action,reason))}finally{setBusy(null)}};
+ const decide=async(kind,fn,ok)=>{setBusy(kind);let done=!1;try{const w=await fn();w&&w.length>0?y.error(`${ok} · ${w.join(" · ")}`):y.success(ok);done=!0}catch(x){console.warn("[Verification] decision failed",kind,vqMsg(x))}finally{setBusy(null);setConfirm(null);setRejectInit(null)}if(done)onDecided(req.docId)};
+ const docAct=async(id,action,reason="")=>{setBusy(`d-${id}`);try{await pa(id,action,reason);await load();y.success(action==="approve"?"Documento aprobado":"Documento rechazado");setDocReject(null)}catch(x){console.warn("[Verification] document decision failed",vqMsg(x));V("No se pudo actualizar el documento. Reintenta.",()=>void docAct(id,action,reason))}finally{setBusy(null)}};
+ const vehAct=async(id,action,reason="")=>{setBusy(`v-${id}`);try{await fa(id,action,reason);await load();y.success(action==="approve"?"Vehículo aprobado":"Vehículo rechazado");setDocReject(null)}catch(x){console.warn("[Verification] vehicle decision failed",vqMsg(x));V("No se pudo actualizar el vehículo. Reintenta.",()=>void vehAct(id,action,reason))}finally{setBusy(null)}};
  const ssnProvided=req.ssnProvided||req.ssnFull!==null||req.ssnLast4!==null||(det!==null&&det.ssnProvided);
  const toggleSsn=async()=>{if(ssn.shown){setSsn(s=>({...s,shown:!1}));return}if(ssn.full){setSsn(s=>({...s,shown:!0}));return}
   if(!await askReAuth(`Vas a ver el número de seguro social completo de ${j}.`))return;
-  setSsn(s=>({...s,busy:!0}));try{const R=await da(req.userId),v=Va(R);v!==null&&v!==""?setSsn({shown:!0,full:v,busy:!1}):(y.info("El servidor no devolvió un SSN completo."),setSsn(s=>({...s,busy:!1})))}catch{V("No se pudo cargar el SSN. Reintenta.",()=>void toggleSsn());setSsn(s=>({...s,busy:!1}))}};
+  setSsn(s=>({...s,busy:!0}));try{const R=await da(req.userId),v=Va(R);v!==null&&v!==""?setSsn({shown:!0,full:v,busy:!1}):(y.info("El servidor no devolvió un SSN completo."),setSsn(s=>({...s,busy:!1})))}catch(x){console.warn("[Verification] SSN not loaded",vqMsg(x));V("No se pudo cargar el SSN. Reintenta.",()=>void toggleSsn());setSsn(s=>({...s,busy:!1}))}};
  const ssnText=ssn.shown&&ssn.full?ssn.full:(det&&det.ssnMasked)||La(req);
  const veh=req.vehicle!==null?Ea(req.vehicle):null;
+ const acct=det===null?["vq-mut",detErr!==null?"—":"…"]:det.status?VQ_ACCT[det.status.toLowerCase()]||["",det.status]:["","—"];
+ const device=det?vqDevice(det):"—";
+ const toggle=i=>vqToggle(setChecks,i);
+ const noIdOk=!isDriver&&pending&&req.userId>0;
 
- const kv=(label,value,key)=>el("div",{className:"vq-kv",key:key||label},el("span",{className:"vq-mut"},label),el("span",null,value));
- const kvs=[
-  kv("Nombre",j),
-  kv("Nacimiento",vqDob(req.dateOfBirth)),
-  kv("Teléfono",req.phone!==""?vqPhone(req.phone):"No registrado"),
-  kv("Correo",req.email||"No registrado"),
-  isDriver?kv("Ciudad de trabajo",city||"—"):kv("Documento",L(req.idDocumentType)),
-  isDriver?kv("Seguro social",ssnProvided?el("span",{style:{display:"inline-flex",alignItems:"center",gap:10,flexWrap:"wrap"}},el("span",{className:"vq-ssn"},ssnText),isSuper&&req.userId>0?el("button",{type:"button",className:"vq-link",disabled:ssn.busy,onClick:()=>void toggleSsn()},ssn.busy?"Cargando…":ssn.shown?"Ocultar":"Mostrar"):null,ssn.shown&&ssn.full?el("button",{type:"button",className:"vq-link",onClick:()=>{try{navigator.clipboard.writeText(ssn.full).then(()=>y.success("SSN copiado"),()=>{})}catch{}}},"Copiar"):null):"No proporcionado"):null,
-  veh!==null&&veh.car!==""?kv("Vehículo",[veh.car,veh.color].filter(Boolean).join(" · ")):null,
-  veh!==null&&(veh.plate||veh.type)?kv("Placa",[veh.plate,veh.type].filter(Boolean).join(" · ")):null,
-  kv("ID de usuario",req.userId>0?`#${req.userId}`:"Sin id de backend"),
-  kv("Enviado",vqWhen(req.submittedAt)),
+ useKeys(keysRef,k=>{
+  if(k==="a"){if(canDecide&&busy===null){setConfirm("approve");return!0}return!1}
+  if(k==="r"){if(canDecide&&busy===null){setRejectInit("");return!0}return!1}
+  return vqViewKeys(k,4,toggle,ctl);
+ });
+
+ const cell=(k,v,cls,x2)=>el("div",{key:k,className:x2?"x2":void 0},k,el("b",{className:cls||void 0,title:typeof v=="string"?v:void 0},v));
+ const cells=[
+  cell("Nombre en la app",j),
+  cell("Nacimiento",vqDob(req.dateOfBirth)),
+  cell("Teléfono",req.phone!==""?vqPhone(req.phone):"No registrado"),
+  cell("Correo",req.email||"No registrado"),
+  isDriver?cell("Ciudad de trabajo",city||"—"):cell("Documento",L(req.idDocumentType)),
+  cell("Enviado",vqShort(req.submittedAt,!0)),
+  cell("ID de usuario",req.userId>0?`#${req.userId}`:"Sin id de backend"),
+  cell("Cuenta",acct[1],acct[0]),
+  isDriver?el("div",{key:"ssn",className:"x2"},"Seguro social",ssnProvided?el("b",{className:"wrap"},el("span",{className:"vq-ssn"},ssnText),isSuper&&req.userId>0?el("button",{type:"button",className:"vq-link",disabled:ssn.busy,onClick:()=>void toggleSsn()},ssn.busy?"Cargando…":ssn.shown?"Ocultar":"Mostrar"):null,ssn.shown&&ssn.full?el("button",{type:"button",className:"vq-link",onClick:()=>{try{navigator.clipboard.writeText(ssn.full).then(()=>y.success("SSN copiado"),x=>console.warn("[Verification] SSN copy failed",vqMsg(x)))}catch(x){console.warn("[Verification] SSN copy failed",vqMsg(x))}}},"Copiar"):null):el("b",null,"No proporcionado")):null,
+  veh!==null&&veh.car!==""?cell("Vehículo",[veh.car,veh.color].filter(Boolean).join(" · ")):null,
+  veh!==null&&(veh.plate||veh.type)?cell("Placa",[veh.plate,veh.type].filter(Boolean).join(" · ")):null,
  ].filter(Boolean);
 
  const docBusy=tile&&tile.doc&&busy===`d-${tile.doc.id}`;
- return el("section",{className:"vq-box vq-review"},
-  narrow?el("div",null,el("button",{type:"button",className:"vq-btn sm",onClick:onBack},"‹ Volver a la cola")):null,
-  el("div",{className:"vq-head"},
-   el(VqAvatar,{urls:ie(req),name:j,big:!0}),
-   el("div",{style:{flex:"1 1 220px",minWidth:0}},
-    el("div",{style:{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}},
-     el("span",{style:{fontSize:19,fontWeight:800}},j),
-     el("span",{className:`vq-pill ${isDriver?"blue":"gray"}`},vqRole(req.role)),
-     pending?el("span",{className:`vq-pill ${vqTone(ms)}`},`Espera ${vqAgeTxt(ms)}`):el("span",{className:`vq-pill ${st[0]}`},st[1])),
-    el("div",{className:"vq-mut",style:{fontSize:13,marginTop:3}},[req.userId>0?`#${req.userId}`:null,city||null,`envió sus documentos el ${vqWhen(req.submittedAt)}`].filter(Boolean).join(" · "))),
-   el("button",{type:"button",className:"vq-btn sm",onClick:()=>nav(Ca(req))},"Ver ficha"),
-   el("button",{type:"button",className:"vq-btn sm",disabled:req.phone==="",onClick:()=>onModal({kind:"call",name:j,phone:req.phone})},"Llamar"),
-   el("button",{type:"button",className:"vq-btn sm",onClick:()=>req.userId>0?onModal({kind:"write",id:req.userId,name:j}):y.error("Este usuario no tiene id de backend.")},"Escribir")),
+ const loadingDocs=det===null&&req.userId>0&&detErr===null;
+ const viewer=el("section",{className:"vq-panel vq-view","aria-label":`Documentos de ${j}`},
+  narrow?el(BackRow,{onBack}):null,
+  el(PersonHead,{urls:ie(req),name:j,tag:vqRoleTag(req.role,det&&det.gender),driver:isDriver,
+   pill:pending?el("span",{className:`vq-w ${vqTone(ms)}`,style:{marginLeft:0,fontSize:11.5}},`Espera ${vqAgeTxt(ms)}`):el("span",{className:`vq-w ${st[0]}`,style:{marginLeft:0,fontSize:11.5}},st[1]),
+   sub:[req.userId>0?`#${req.userId}`:null,city||null,`envió sus documentos el ${vqShort(req.submittedAt,!0)}`,device!=="—"?device:null].filter(Boolean).join(" · "),
+   onFicha:()=>nav(Ca(req)),phone:req.phone,onCall:()=>onModal({kind:"call",name:j,phone:req.phone}),
+   onWrite:()=>req.userId>0?onModal({kind:"write",id:req.userId,name:j}):y.error("Este usuario no tiene id de backend.")}),
   warn!==null?el("div",{className:"vq-note warn"},warn):null,
   detErr!==null?el("div",{className:"vq-note err",style:{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}},el("span",{style:{flex:"1 1 200px"}},"No se pudieron cargar los documentos del servidor."),el("button",{type:"button",className:"vq-btn sm",onClick:()=>void load()},"Reintentar")):null,
-  el("div",{className:"vq-docs"},tiles.map(t=>{const[c,txt]=vqTileState(t,t.key===tileKey);return el("button",{key:t.key,type:"button",className:"vq-doc"+(t.key===tileKey?" on":""),onClick:()=>setTileKey(t.key)},
-   el("span",{className:"vq-thumb"},t.url!==null&&!vqIsVideo(t.url)?el("img",{src:t.url,alt:"",loading:"lazy",onError:e=>{e.currentTarget.style.display="none"}}):el(Svg,{d:vqTileIcon(t.group),size:26})),
-   el("span",{className:"vq-dl"},t.label),
-   el("span",{className:c,style:{fontSize:11.5,fontWeight:700}},det===null&&req.userId>0&&!t.missing&&t.doc===null?"…":txt))})),
-  el("div",{className:"vq-two"},
-   el("div",{className:"vq-main"},
-    el(Stage,{tile,onOpen:setLight}),
-    tile?el("div",{className:"vq-cap-row"},
-     el("span",{className:"vq-mut"},tile.label+(tile.doc&&tile.doc.createdAt?` · subida el ${vqWhen(tile.doc.createdAt)}`:"")),
-     tile.doc&&tile.doc.id>0&&tile.doc.status!=="approved"?el("button",{type:"button",className:"vq-btn sm",disabled:busy!==null,onClick:()=>void docAct(tile.doc.id,"approve")},docBusy?"Un momento…":"Aprobar documento"):null,
-     tile.doc&&tile.doc.id>0&&tile.doc.status!=="rejected"?el("button",{type:"button",className:"vq-btn sm red",disabled:busy!==null,onClick:()=>setDocReject({kind:"doc",id:tile.doc.id,label:tile.label})},"Rechazar documento…"):null):null,
-    tile&&tile.doc&&tile.doc.status==="rejected"&&tile.doc.rejectionReason?el("div",{className:"vq-note err"},`Motivo: ${tile.doc.rejectionReason}`):null),
-   el("div",{className:"vq-side"},
-    selfie!==null&&idPhoto!==null?el("div",{style:{display:"flex",flexDirection:"column",gap:8}},
-     el("div",{className:"vq-cap"},"¿ES LA MISMA PERSONA?"),
-     el("div",{className:"vq-cmp"},
-      el("button",{type:"button",onClick:()=>setLight({label:"Selfie biométrica",url:selfie})},el("span",{className:"ph"},el("img",{src:selfie,alt:"Selfie"})),el("span",{className:"vq-mut",style:{fontSize:12}},"Selfie")),
-      el("button",{type:"button",onClick:()=>setLight({label:"Foto del documento",url:idPhoto})},el("span",{className:"ph doc"},el("img",{src:idPhoto,alt:"Documento"})),el("span",{className:"vq-mut",style:{fontSize:12}},isDriver?"Foto de la licencia":"Foto del documento")))):null,
-    el("div",{style:{display:"flex",flexDirection:"column"}},
-     el("div",{className:"vq-cap",style:{marginBottom:4}},"REVISA"),
-     ["Se lee bien y no está cortada","El nombre es el de la cuenta","No está vencida","La cara es la de la selfie"].map((t,i)=>el("label",{key:t,className:"vq-ck"},el("input",{type:"checkbox",checked:checks[i],onChange:()=>setChecks(c=>c.map((v,k)=>k===i?!v:v))}),t))))),
-  el("div",{style:{display:"flex",flexDirection:"column"}},
-   el("div",{className:"vq-cap",style:{marginBottom:4}},"LO QUE ESCRIBIÓ EN LA APP"),
-   el("div",{className:"vq-kvs"},kvs)),
-  det!==null&&det.vehicles.length>0?el("div",{style:{display:"flex",flexDirection:"column",gap:8}},
+  el("div",{className:"vq-docs"},
+   tiles.map(t=>{const[c,txt]=vqTileState(t,loadingDocs,isDriver);return el("button",{key:t.key,type:"button",className:"vq-doc"+(t.key===tileKey?" on":""),onClick:()=>setTileKey(t.key)},
+    el("span",{className:"th"},t.url!==null&&!vqIsVideo(t.url)?el("img",{src:t.url,alt:"",loading:"lazy",onError:e=>{e.currentTarget.style.display="none"}}):el(Ico,{n:vqTileIcon(t.group),s:20})),
+    el("span",null,t.label,el("small",{className:c},txt)))}),
+   canPair?el("button",{type:"button",className:"vq-pair"+(pair?" on":""),"aria-pressed":pair,title:"La identificación y la selfie una al lado de la otra",onClick:()=>setPairSaved(!pair)},"Lado a lado",el(Ico,{n:"panel",s:15})):null),
+  el(Stage,{panes,focus,ctlRef:ctl,onOpen:setLight}),
+  tile?el("div",{className:"vq-caprow"},
+   el("span",null,tile.label+(tile.doc&&tile.doc.createdAt?` · subida el ${vqWhen(tile.doc.createdAt)}`:"")),
+   tile.doc&&tile.doc.id>0&&tile.doc.status!=="approved"?el("button",{type:"button",className:"vq-btn sm",disabled:busy!==null,onClick:()=>void docAct(tile.doc.id,"approve")},docBusy?"Un momento…":"Aprobar documento"):null,
+   tile.doc&&tile.doc.id>0&&tile.doc.status!=="rejected"?el("button",{type:"button",className:"vq-btn sm red",disabled:busy!==null,onClick:()=>setDocReject({kind:"doc",id:tile.doc.id,label:tile.label})},"Rechazar documento…"):null):null,
+  tile&&tile.doc&&tile.doc.status==="rejected"&&tile.doc.rejectionReason?el("div",{className:"vq-note err",style:{margin:"8px 16px 0"}},`Motivo: ${tile.doc.rejectionReason}`):null,
+  ocr!==null?el("div",{className:"vq-ocr"+(ocr.match===!1?" no":"")},
+   el(Ico,{n:ocr.match===!1?"caution":"check",s:15,style:{color:ocr.match===!1?"#E8C547":"#5BD879"}}),
+   el("div",{style:{flex:"1 1 auto",minWidth:0}},
+    ocr.match===!0?"Lo que la app leyó del documento coincide con el nombre de la cuenta":ocr.match===!1?"Lo que la app leyó del documento no coincide con el nombre de la cuenta":"La app leyó texto en el documento"," · ",
+    el("button",{type:"button",className:"vq-link",onClick:()=>setOcrOpen(v=>!v)},ocrOpen?"Ocultar texto":"Ver texto"),
+    ocrOpen?el("pre",null,ocr.text):null)):null,
+  el("div",{className:"vq-data"},cells),
+  det!==null&&det.vehicles.length>0?el("div",{className:"vq-sec"},
    el("div",{className:"vq-cap"},det.vehicles.length===1?"VEHÍCULO":"VEHÍCULOS"),
    det.vehicles.map(v=>{const vs=VQ_STATUS[v.approvalStatus]||VQ_STATUS.pending,vb=busy===`v-${v.id}`;return el("div",{key:v.id,className:"vq-veh"+(v.isActive?" on":"")},
-    el("span",{style:{fontSize:14,fontWeight:700,flex:"1 1 160px",minWidth:0}},v.label||"Vehículo"),
-    v.isActive?el("span",{className:"vq-pill sm gold"},"EN USO"):null,
+    el(Ico,{n:"car",s:18,style:{color:"#8b8b96"}}),
+    el("span",{style:{fontSize:13.5,fontWeight:700,flex:"1 1 160px",minWidth:0}},v.label||"Vehículo"),
+    v.isActive?el("span",{className:"vq-w gold",style:{marginLeft:0}},"EN USO"):null,
     v.plate!==""?el("span",{className:"vq-plate"},v.plate.toUpperCase()):null,
-    el("span",{className:`vq-pill sm ${vs[0]}`},vs[1]),
+    el("span",{className:`vq-w ${vs[0]}`,style:{marginLeft:0}},vs[1]),
     v.id>0&&v.approvalStatus!=="approved"?el("button",{type:"button",className:"vq-btn sm",disabled:busy!==null,onClick:()=>void vehAct(v.id,"approve")},vb?"Un momento…":"Aprobar vehículo"):null,
-    v.id>0&&v.approvalStatus!=="approved"?el("button",{type:"button",className:"vq-btn sm red",disabled:busy!==null,onClick:()=>setDocReject({kind:"vehicle",id:v.id,label:v.label||"Vehículo"})},"Rechazar…"):null)})):null,
-  !pending&&(req.reason||req.reviewedAt)?el("div",{className:req.status==="rejected"?"vq-note err":"vq-note warn"},
-   req.reason?`Motivo del rechazo: ${req.reason}`:null,
-   req.reason&&req.reviewedAt?" · ":null,
-   req.reviewedAt?`Revisada el ${vqWhen(req.reviewedAt)}`:null):null,
-  canDecide?el("div",{className:"vq-bar"},
-   el("span",{className:"vq-mut",style:{fontSize:12.5,flex:"1 1 220px"}},"Al decidir, pasa sola a la siguiente persona."),
-   el("button",{type:"button",className:"vq-btn big red",disabled:busy!==null,onClick:()=>setRejectOpen(!0)},busy==="reject"?"Rechazando…":"Rechazar…"),
-   isDriver&&pending?el("button",{type:"button",className:"vq-btn big",disabled:busy!==null,title:"Ni aprobar ni rechazar: la verificación queda en pausa",onClick:()=>setConfirm("waitlist")},busy==="waitlist"?"Un momento…":"Lista de espera"):null,
-   isDriver&&req.status==="waitlist"?el("button",{type:"button",className:"vq-btn big",disabled:busy!==null,title:"La cuenta vuelve a pendiente y puede resubir documentos",onClick:()=>setConfirm("unwaitlist")},busy==="unwaitlist"?"Un momento…":"Quitar de lista de espera"):null,
-   el("button",{type:"button",className:"vq-btn big gold",style:{padding:"0 24px"},disabled:busy!==null,onClick:()=>setConfirm("approve")},busy==="approve"?"Aprobando…":"Aprobar")):null,
+    v.id>0&&v.approvalStatus!=="approved"?el("button",{type:"button",className:"vq-btn sm red",disabled:busy!==null,onClick:()=>setDocReject({kind:"vehicle",id:v.id,label:v.label||"Vehículo"})},"Rechazar…"):null)})):null);
+
+ const reasons=isDriver?[...VQ_QUICK,["Falta un documento","Falta un documento"]]:VQ_QUICK;
+ const side=el("aside",{className:"vq-panel vq-rp","aria-label":"Decisión"},
+  el("div",{className:"vq-cap"},el("span",null,"REVISA"),el("span",{className:"cnt"},`${checks.filter(Boolean).length} de 4`)),
+  el(Checklist,{items:VQ_CHECKS,checks,onToggle:toggle}),
+  canDecide?el("div",{className:"vq-dec"},
+   req.status==="waitlist"?el("div",{className:"vq-done",style:{marginTop:0}},el("b",{style:{color:"#9fc0ff"}},"En lista de espera"),req.reviewedAt?` · desde el ${vqShort(req.reviewedAt,!0)}`:null):null,
+   el("button",{type:"button",className:"vq-btn lg gold",disabled:busy!==null,onClick:()=>setConfirm("approve")},el(Ico,{n:"check"}),busy==="approve"?"Aprobando…":"Aprobar",el(Kbd,{k:"A"})),
+   el("div",{className:"row"},
+    el("button",{type:"button",className:"vq-btn lg red",disabled:busy!==null,onClick:()=>setRejectInit("")},el(Ico,{n:"x"}),busy==="reject"?"Rechazando…":"Rechazar…",el(Kbd,{k:"R"})),
+    el("button",{type:"button",className:"vq-btn lg",onClick:onSkip},"Saltar",el(Kbd,{k:"S"}))),
+   isDriver&&pending?el("button",{type:"button",className:"vq-btn wide",disabled:busy!==null,title:"Ni aprobar ni rechazar: la verificación queda en pausa",onClick:()=>setConfirm("waitlist")},el(Ico,{n:"pause",s:15}),busy==="waitlist"?"Un momento…":"Lista de espera"):null,
+   isDriver&&req.status==="waitlist"?el("button",{type:"button",className:"vq-btn wide",disabled:busy!==null,title:"La cuenta vuelve a pendiente y puede resubir documentos",onClick:()=>setConfirm("unwaitlist")},busy==="unwaitlist"?"Un momento…":"Quitar de lista de espera"):null,
+   el("div",{className:"vq-reasons"},reasons.map(([s,full])=>el("button",{key:s,type:"button",disabled:busy!==null,title:`Rechazar: «${full}»`,onClick:()=>setRejectInit(full)},s)))):
+  el("div",null,
+   el("div",{className:"vq-done "+(req.status==="rejected"?"bad":"ok")},el("b",null,st[1]),req.reviewedAt?` · revisada el ${vqShort(req.reviewedAt,!0)}`:null,req.reason?el("div",{style:{marginTop:4}},`Motivo del rechazo: ${req.reason}`):null),
+   el("button",{type:"button",className:"vq-btn lg wide",style:{marginTop:8},onClick:onSkip},"Siguiente",el(Kbd,{k:"S"}))),
+  noIdOk?el("div",{className:"vq-noid"},
+   el("b",null,"Aprobar sin ID"),el("span",{className:"vq-rl r",style:{marginLeft:6,verticalAlign:"2px"}},"SOLO PASAJEROS"),
+   el("p",null,"Para quien no puede subir su identificación. Recibe el aviso “Cuenta verificada” y puede pedir viajes sin escanear."),
+   el("button",{type:"button",className:"vq-btn sm wide",disabled:busy!==null,onClick:()=>setConfirm("noid")},el(Ico,{n:"shield",s:15}),busy==="noid"?"Aprobando…":"Aprobar sin ID")):null,
+  canDecide?el("div",{className:"vq-hint"},el(Ico,{n:"chev",s:13}),el("span",null,"Al decidir, pasa sola a la siguiente persona.")):null,
+  el(KeyLegend,{items:VQ_KEYS_FULL}));
+
+ return el(React.Fragment,null,viewer,side,
   confirm==="approve"?el(ConfirmBox,{title:"Aprobar verificación",message:`¿Aprobar la verificación de identidad de ${j}?`,confirmLabel:"Aprobar",busy:busy==="approve",onCancel:()=>setConfirm(null),onConfirm:()=>void decide("approve",()=>Se(req.docId),`${j} aprobado`)}):null,
   confirm==="waitlist"?el(ConfirmBox,{title:"Lista de espera",message:`¿Pasar a ${j} a la lista de espera? Su verificación queda en pausa — ni aprobada ni rechazada.`,confirmLabel:"Lista de espera",busy:busy==="waitlist",onCancel:()=>setConfirm(null),onConfirm:()=>void decide("waitlist",()=>Ce(req.docId),`${j} en lista de espera`)}):null,
   confirm==="unwaitlist"?el(ConfirmBox,{title:"Quitar de lista de espera",message:`¿Sacar a ${j} de la lista de espera? Su cuenta vuelve a pendiente y podrá resubir documentos.`,confirmLabel:"Quitar de lista de espera",busy:busy==="unwaitlist",onCancel:()=>setConfirm(null),onConfirm:()=>void decide("unwaitlist",()=>unwaitlistMut(req.docId),`${j} fuera de lista de espera`)}):null,
-  rejectOpen?el(ReasonBox,{title:"Rechazar verificación",message:`¿Rechazar la verificación de ${j}?`,required:!0,chips:!0,confirmLabel:"Rechazar",busy:busy==="reject",onClose:()=>setRejectOpen(!1),onConfirm:r=>void decide("reject",()=>ke(req.docId,r.trim()),`${j} rechazado`)}):null,
+  confirm==="noid"?el(ConfirmBox,{title:"Aprobar sin identificación",message:`¿Aprobar a ${j} sin su identificación? Podrá pedir viajes sin escanear su ID y le llega el aviso «Cuenta verificada».`,confirmLabel:"Aprobar sin ID",busy:busy==="noid",onCancel:()=>setConfirm(null),onConfirm:()=>void decide("noid",()=>vqApproveQueuedWithoutId(req),`${j} aprobado sin ID`)}):null,
+  rejectInit!==null?el(ReasonBox,{title:"Rechazar verificación",message:`¿Rechazar la verificación de ${j}?`,required:!0,chips:!0,initial:rejectInit,confirmLabel:"Rechazar",busy:busy==="reject",onClose:()=>setRejectInit(null),onConfirm:r=>void decide("reject",()=>ke(req.docId,r.trim()),`${j} rechazado`)}):null,
   docReject!==null?el(ReasonBox,{title:docReject.kind==="vehicle"?"Rechazar vehículo":"Rechazar documento",message:`¿Rechazar «${docReject.label}»?`,required:!1,confirmLabel:"Rechazar",busy:busy!==null,onClose:()=>setDocReject(null),onConfirm:r=>{docReject.kind==="vehicle"?vehAct(docReject.id,"reject",r.trim()):docAct(docReject.id,"reject",r.trim())}}):null,
   light!==null?el(Lightbox,{media:light,onClose:()=>setLight(null)}):null,
   reAuthEl||null);
 }
 
 // ── Daily selfie (face check) review — same endpoints as the ficha ────
-function FaceReview({fc,narrow,onBack,onDecided,onModal}){
+const VQ_FC_CHECKS=["Se ve la cara completa","Es la misma persona del perfil","Cumple la norma de vestimenta"];
+function FaceReview({fc,narrow,onBack,onDecided,onSkip,onModal,keysRef}){
  const nav=useNavigate();
  const[det,setDet]=React.useState(null),[busy,setBusy]=React.useState(null),[confirm,setConfirm]=React.useState(!1),[light,setLight]=React.useState(null);
- const[checks,setChecks]=React.useState([!1,!1,!1]);
- React.useEffect(()=>{let off=!1;ua(fc.user_id).then(d=>{if(!off)setDet(d)}).catch(()=>{});return()=>{off=!0}},[fc.user_id]);
+ const[checks,setChecks]=React.useState([!1,!1,!1]),[cmp,setCmp]=React.useState(null);
+ const ctl=React.useRef(null);
+ React.useEffect(()=>{let off=!1;ua(fc.user_id).then(d=>{if(!off)setDet(d)}).catch(x=>console.warn("[Verification] driver detail not loaded",vqMsg(x)));return()=>{off=!0}},[fc.user_id]);
  const name=fc.driver_name||`Conductor #${fc.user_id}`;
  const selfie=fc.file_path?S(fc.file_path):null,avatar=fc.photo_url?S(fc.photo_url):null;
  const lic=det&&det.license_front_url?S(det.license_front_url):null;
  const phone=det&&typeof det.phone=="string"?det.phone:"";
  const ms=vqAge(fc.created_at);
- const act=async verb=>{setBusy(verb);let done=!1;try{verb==="approve"?await approveFaceCheck(fc.id):await rejectFaceCheck(fc.id);y.success(verb==="approve"?`Selfie de ${name} aprobada`:`Selfie de ${name} rechazada · se le avisa y queda desconectado`);done=!0}catch(x){V(`No se pudo revisar la selfie: ${vqMsg(x)}`,()=>void act(verb))}finally{setBusy(null);setConfirm(!1)}if(done)onDecided(fc.id)};
- const cmp=(label,url,doc)=>url?el("button",{key:label,type:"button",onClick:()=>setLight({label,url})},el("span",{className:"ph"+(doc?" doc":"")},el("img",{src:url,alt:label})),el("span",{className:"vq-mut",style:{fontSize:12}},label)):null;
- return el("section",{className:"vq-box vq-review"},
-  narrow?el("div",null,el("button",{type:"button",className:"vq-btn sm",onClick:onBack},"‹ Volver a la cola")):null,
-  el("div",{className:"vq-head"},
-   el(VqAvatar,{urls:avatar?[avatar]:[],name,big:!0}),
-   el("div",{style:{flex:"1 1 220px",minWidth:0}},
-    el("div",{style:{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}},el("span",{style:{fontSize:19,fontWeight:800}},name),el("span",{className:"vq-pill blue"},"Conductor"),el("span",{className:`vq-pill ${vqTone(ms)}`},`Espera ${vqAgeTxt(ms)}`)),
-    el("div",{className:"vq-mut",style:{fontSize:13,marginTop:3}},`#${fc.user_id} · selfie del día enviada el ${vqWhen(fc.created_at)}`)),
-   el("button",{type:"button",className:"vq-btn sm",onClick:()=>nav(`/personas/driver/sql_${fc.user_id}`)},"Ver ficha"),
-   el("button",{type:"button",className:"vq-btn sm",disabled:phone==="",onClick:()=>onModal({kind:"call",name,phone})},"Llamar"),
-   el("button",{type:"button",className:"vq-btn sm",onClick:()=>onModal({kind:"write",id:fc.user_id,name})},"Escribir")),
-  el("div",{className:"vq-two"},
-   el("div",{className:"vq-main"},el(Stage,{tile:{key:"fc",label:"Selfie del día",url:selfie,missing:selfie===null},onOpen:setLight})),
-   el("div",{className:"vq-side"},
-    el("div",{style:{display:"flex",flexDirection:"column",gap:8}},
-     el("div",{className:"vq-cap"},"¿ES LA MISMA PERSONA?"),
-     el("div",{className:"vq-cmp"},cmp("Foto de perfil",avatar,!1),cmp("Foto de la licencia",lic,!0))),
-    el("div",{style:{display:"flex",flexDirection:"column"}},
-     el("div",{className:"vq-cap",style:{marginBottom:4}},"REVISA"),
-     ["Se ve la cara completa","Es la misma persona del perfil","Cumple la norma de vestimenta"].map((t,i)=>el("label",{key:t,className:"vq-ck"},el("input",{type:"checkbox",checked:checks[i],onChange:()=>setChecks(c=>c.map((v,k)=>k===i?!v:v))}),t))))),
-  el("div",{className:"vq-bar"},
-   el("span",{className:"vq-mut",style:{fontSize:12.5,flex:"1 1 220px"}},"Al decidir, pasa sola a la siguiente selfie."),
-   el("button",{type:"button",className:"vq-btn big red",disabled:busy!==null,onClick:()=>setConfirm(!0)},busy==="reject"?"Rechazando…":"Rechazar y desconectar"),
-   el("button",{type:"button",className:"vq-btn big gold",style:{padding:"0 24px"},disabled:busy!==null,onClick:()=>void act("approve")},busy==="approve"?"Aprobando…":"Aprobar")),
+ const act=async verb=>{setBusy(verb);let done=!1;try{verb==="approve"?await approveFaceCheck(fc.id):await rejectFaceCheck(fc.id);y.success(verb==="approve"?`Selfie de ${name} aprobada`:`Selfie de ${name} rechazada · se le avisa y queda desconectado`);done=!0}catch(x){console.warn("[Verification] face check decision failed",vqMsg(x));V(`No se pudo revisar la selfie: ${vqMsg(x)}`,()=>void act(verb))}finally{setBusy(null);setConfirm(!1)}if(done)onDecided(fc.id)};
+ const toggle=i=>vqToggle(setChecks,i);
+ useKeys(keysRef,k=>{
+  if(k==="a"){if(busy===null){void act("approve");return!0}return!1}
+  if(k==="r"){if(busy===null){setConfirm(!0);return!0}return!1}
+  return vqViewKeys(k,3,toggle,ctl);
+ });
+ const options=[avatar?["profile","Foto de perfil",avatar]:null,lic?["license","Licencia (frente)",lic]:null].filter(Boolean);
+ const pick=options.find(o=>o[0]===cmp)||options[0]||null;
+ const day=vqShort(fc.created_at,!0);
+ const panes=[{key:"fc",label:"Selfie del día",sub:day,url:selfie,missing:selfie===null},...(pick?[{key:pick[0],label:pick[1],sub:"",url:pick[2],missing:!1}]:[])];
+ const viewer=el("section",{className:"vq-panel vq-view","aria-label":`Selfie del día de ${name}`},
+  narrow?el(BackRow,{onBack}):null,
+  el(PersonHead,{urls:avatar?[avatar]:[],name,tag:vqRoleTag("driver",det&&det.gender),driver:!0,
+   pill:el("span",{className:`vq-w ${vqTone(ms)}`,style:{marginLeft:0,fontSize:11.5}},`Espera ${vqAgeTxt(ms)}`),
+   sub:[`#${fc.user_id}`,`selfie del día enviada el ${day}`,det?(d=>d!=="—"?d:null)(vqDevice(det)):null].filter(Boolean).join(" · "),
+   onFicha:()=>nav(`/personas/driver/sql_${fc.user_id}`),phone,onCall:()=>onModal({kind:"call",name,phone}),onWrite:()=>onModal({kind:"write",id:fc.user_id,name})}),
+  el("div",{className:"vq-docs"},
+   el("button",{type:"button",className:"vq-doc on"},el("span",{className:"th"},selfie?el("img",{src:selfie,alt:""}):el(Ico,{n:"cam",s:18})),el("span",null,"Selfie del día",el("small",{className:selfie?"ok":"bad"},selfie?"✓ subida":"Falta"))),
+   options.length>0?el("span",{className:"vq-mut",style:{fontSize:12,flex:"none"}},"Comparar con"):null,
+   options.map(o=>el("button",{key:o[0],type:"button",className:"vq-doc"+(pick&&pick[0]===o[0]?" on":""),onClick:()=>setCmp(o[0])},el("span",{className:"th"},el("img",{src:o[2],alt:""})),el("span",null,o[1],el("small",{className:"vq-mut"},o[0]==="profile"?"la de su perfil":"su licencia"))))),
+  el(Stage,{panes,focus:0,ctlRef:ctl,onOpen:setLight}),
+  el("div",{className:"vq-data"},
+   el("div",{key:"n"},"Conductor",el("b",{title:name},name)),
+   el("div",{key:"p"},"Teléfono",el("b",null,phone?vqPhone(phone):"—")),
+   el("div",{key:"e"},"Enviada",el("b",null,day)),
+   el("div",{key:"i"},"ID de usuario",el("b",null,`#${fc.user_id}`))));
+ const side=el("aside",{className:"vq-panel vq-rp","aria-label":"Decisión"},
+  el("div",{className:"vq-cap"},el("span",null,"REVISA"),el("span",{className:"cnt"},`${checks.filter(Boolean).length} de 3`)),
+  el(Checklist,{items:VQ_FC_CHECKS,checks,onToggle:toggle}),
+  el("div",{className:"vq-dec"},
+   el("button",{type:"button",className:"vq-btn lg gold",disabled:busy!==null,onClick:()=>void act("approve")},el(Ico,{n:"check"}),busy==="approve"?"Aprobando…":"Aprobar",el(Kbd,{k:"A"})),
+   el("div",{className:"row"},
+    el("button",{type:"button",className:"vq-btn lg red",disabled:busy!==null,onClick:()=>setConfirm(!0)},el(Ico,{n:"x"}),busy==="reject"?"Rechazando…":"Rechazar",el(Kbd,{k:"R"})),
+    el("button",{type:"button",className:"vq-btn lg",onClick:onSkip},"Saltar",el(Kbd,{k:"S"})))),
+  el("div",{className:"vq-done"},"Rechazar la desconecta y le avisa que no cumple las normas de vestimenta."),
+  el("div",{className:"vq-hint"},el(Ico,{n:"chev",s:13}),el("span",null,"Al decidir, pasa sola a la siguiente selfie.")),
+  el(KeyLegend,{items:[[["A"],"aprobar"],[["R"],"rechazar"],[["S"],"saltar"],[["J","K"],"siguiente / anterior"],[["+","−"],"zoom"],[["L"],"lupa"],[["1","3"],"revisa"],[["/"],"buscar"]]}));
+ return el(React.Fragment,null,viewer,side,
   confirm?el(ConfirmBox,{title:"Rechazar selfie",message:`¿Rechazar y desconectar a ${name}? Se le notificará que no cumple las normas de vestimenta.`,confirmLabel:"Rechazar y desconectar",danger:!0,busy:busy==="reject",onCancel:()=>setConfirm(!1),onConfirm:()=>void act("reject")}):null,
   light!==null?el(Lightbox,{media:light,onClose:()=>setLight(null)}):null);
 }
@@ -438,36 +686,39 @@ function FaceReview({fc,narrow,onBack,onDecided,onModal}){
 // ── Riders who never sent an ID (dueño 2026-12-10, "los pasajeros que se registran no puedo aprobarlos y no me aparece para aprobarlos").
 /*! guard-pin verification_no_id_tab: pestaña "Sin identificación" = GET /admin/riders/without-id; "Aprobar sin ID" = PATCH /admin/verifications/{id} {action:"approve",without_id:true} (dueño eligió aprobar sin ID) */
 const VQ_HOW={phone:"teléfono",password:"correo",google:"Google",apple:"Apple"};
-function vqHow(r){const rs=String(r.registration_source||"").toLowerCase(),src=rs==="web"?"La web":rs==="dispatch"?"El panel":rs==="app"?"La app":"";const p=VQ_HOW[String(r.auth_provider||"").toLowerCase()];return src&&p?`${src} · con ${p}`:src||(p?`Con ${p}`:"—")}
-function vqDevice(r){const pl=String(r.platform||"").toLowerCase(),d=pl==="ios"?"iPhone":pl==="android"?"Android":"";const v=String(r.app_version||"").trim();return[d,v].filter(Boolean).join(" · ")||"—"}
 function vqNidName(r){return`${r.first_name||""} ${r.last_name||""}`.trim()||`Pasajero #${r.id}`}
-function NoIdReview({r,narrow,onBack,onDecided,onModal}){
+function NoIdReview({r,narrow,onBack,onDecided,onSkip,onModal,keysRef}){
  const nav=useNavigate();
  const[busy,setBusy]=React.useState(!1),[confirm,setConfirm]=React.useState(!1);
  const name=vqNidName(r),ms=vqAge(r.created_at),avatar=r.photo_url?S(r.photo_url):null,phone=r.phone||"";
- const approve=async()=>{setBusy(!0);let done=!1;try{await ge(`/admin/verifications/${r.id}`,{action:"approve",reason:"",without_id:!0});try{ee.invalidate()}catch{}y.success(`${name} aprobado · ya puede pedir viajes`);done=!0}catch(x){V(`No se pudo aprobar a ${name}: ${vqMsg(x)}`,()=>void approve())}finally{setBusy(!1);setConfirm(!1)}if(done)onDecided(r.id)};
- const kv=(k,v)=>el("div",{key:k,className:"vq-kv"},el("span",{className:"vq-mut"},k),el("span",null,v));
- return el("section",{className:"vq-box vq-review"},
-  narrow?el("div",null,el("button",{type:"button",className:"vq-btn sm",onClick:onBack},"‹ Volver a la lista")):null,
-  el("div",{className:"vq-head"},
-   el(VqAvatar,{urls:avatar?[avatar]:[],name,big:!0}),
-   el("div",{style:{flex:"1 1 220px",minWidth:0}},
-    el("div",{style:{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}},el("span",{style:{fontSize:19,fontWeight:800}},name),el("span",{className:"vq-pill gray"},"Pasajero"),el("span",{className:"vq-pill gold"},"Sin identificación")),
-    el("div",{className:"vq-mut",style:{fontSize:13,marginTop:3}},`#${r.id} · se registró el ${vqWhen(r.created_at)}`)),
-   el("button",{type:"button",className:"vq-btn sm",onClick:()=>nav(`/personas/rider/sql_${r.id}`)},"Ver ficha"),
-   el("button",{type:"button",className:"vq-btn sm",disabled:phone==="",onClick:()=>onModal({kind:"call",name,phone})},"Llamar"),
-   el("button",{type:"button",className:"vq-btn sm",onClick:()=>onModal({kind:"write",id:r.id,name})},"Escribir")),
-  el("div",{className:"vq-note warn"},"No ha mandado su identificación. La app se la pide la primera vez que intenta pedir un viaje y lo aprueba sola si el nombre coincide con el documento. Si lo apruebas aquí, podrá pedir viajes sin escanear su ID."),
-  el("div",null,
-   kv("Teléfono",phone?vqPhone(phone):"—"),
-   kv("Correo",r.email||"—"),
-   kv("Se registró",`${vqWhen(r.created_at)} · hace ${vqAgeTxt(ms)}`),
-   kv("Por",vqHow(r)),
-   kv("Teléfono que usa",vqDevice(r)),
-   kv("Viajes",String(r.trips||0))),
-  el("div",{className:"vq-bar"},
-   el("span",{className:"vq-mut",style:{fontSize:12.5,flex:"1 1 220px"}},"Al aprobar le llega «Cuenta verificada» y pasa solo al siguiente."),
-   el("button",{type:"button",className:"vq-btn big gold",style:{padding:"0 24px"},disabled:busy,onClick:()=>setConfirm(!0)},busy?"Aprobando…":"Aprobar sin ID")),
+ const approve=async()=>{setBusy(!0);let done=!1;try{await ge(`/admin/verifications/${r.id}`,{action:"approve",reason:"",without_id:!0});try{ee.invalidate()}catch(x){console.warn("[Verification] cache invalidate failed",vqMsg(x))}y.success(`${name} aprobado · ya puede pedir viajes`);done=!0}catch(x){console.warn("[Verification] approve without ID failed",vqMsg(x));V(`No se pudo aprobar a ${name}: ${vqMsg(x)}`,()=>void approve())}finally{setBusy(!1);setConfirm(!1)}if(done)onDecided(r.id)};
+ useKeys(keysRef,k=>{if(k==="a"&&!busy){setConfirm(!0);return!0}return!1});
+ const cell=(k,v)=>el("div",{key:k},k,el("b",{title:v},v));
+ const viewer=el("section",{className:"vq-panel vq-view","aria-label":`Pasajero ${name}`},
+  narrow?el(BackRow,{onBack,label:"Volver a la lista"}):null,
+  el(PersonHead,{urls:avatar?[avatar]:[],name,tag:"PASAJERO",driver:!1,
+   pill:el("span",{className:"vq-w gold",style:{marginLeft:0,fontSize:11.5}},"Sin identificación"),
+   sub:[`#${r.id}`,`se registró el ${vqShort(r.created_at,!0)}`,(d=>d!=="—"?d:null)(vqDevice(r))].filter(Boolean).join(" · "),
+   onFicha:()=>nav(`/personas/rider/sql_${r.id}`),phone,onCall:()=>onModal({kind:"call",name,phone}),onWrite:()=>onModal({kind:"write",id:r.id,name})}),
+  el("div",{className:"vq-stage short"},el("div",{className:"vq-pane"},el("div",{className:"msg"},el(Ico,{n:"shield",s:30,style:{color:"#E8C547"}}),el("b",{style:{color:"#e9e9ee",fontSize:14}},"No ha mandado su identificación"),"La app se la pide la primera vez que intenta pedir un viaje y lo aprueba sola si el nombre coincide con el documento."))),
+  el("div",{className:"vq-data"},
+   cell("Teléfono",phone?vqPhone(phone):"—"),
+   cell("Correo",r.email||"—"),
+   cell("Se registró",`${vqShort(r.created_at)} · hace ${vqAgeTxt(ms)}`),
+   cell("Por",vqHow(r)),
+   cell("Teléfono que usa",vqDevice(r)),
+   cell("Viajes",String(r.trips||0)),
+   cell("ID de usuario",`#${r.id}`),
+   cell("Cuenta","Sin verificar")));
+ const side=el("aside",{className:"vq-panel vq-rp","aria-label":"Decisión"},
+  el("div",{className:"vq-noid",style:{marginTop:0}},
+   el("b",null,"Aprobar sin ID"),el("span",{className:"vq-rl r",style:{marginLeft:6,verticalAlign:"2px"}},"SOLO PASAJEROS"),
+   el("p",null,"Si lo apruebas aquí, recibe el aviso “Cuenta verificada” y puede pedir viajes sin escanear su ID."),
+   el("button",{type:"button",className:"vq-btn lg gold wide",disabled:busy,onClick:()=>setConfirm(!0)},el(Ico,{n:"shield",s:15}),busy?"Aprobando…":"Aprobar sin ID",el(Kbd,{k:"A"}))),
+  el("div",{className:"vq-dec"},el("button",{type:"button",className:"vq-btn lg wide",onClick:onSkip},"Saltar",el(Kbd,{k:"S"}))),
+  el("div",{className:"vq-hint"},el(Ico,{n:"chev",s:13}),el("span",null,"Al aprobar le llega «Cuenta verificada» y pasa solo al siguiente.")),
+  el(KeyLegend,{items:[[["A"],"aprobar sin ID"],[["S"],"saltar"],[["J","K"],"siguiente / anterior"],[["/"],"buscar"]]}));
+ return el(React.Fragment,null,viewer,side,
   confirm?el(ConfirmBox,{title:"Aprobar sin identificación",message:`¿Aprobar a ${name} sin identificación? Podrá pedir viajes sin escanear su ID y le llega el aviso «Cuenta verificada».`,confirmLabel:"Aprobar sin ID",busy,onCancel:()=>setConfirm(!1),onConfirm:()=>void approve()}):null);
 }
 
@@ -479,28 +730,32 @@ const VQ_PAGE=50;
 const VQ_STATES={AL:"Alabama",AK:"Alaska",AZ:"Arizona",AR:"Arkansas",CA:"California",CO:"Colorado",CT:"Connecticut",DE:"Delaware",DC:"Washington D. C.",FL:"Florida",GA:"Georgia",HI:"Hawái",ID:"Idaho",IL:"Illinois",IN:"Indiana",IA:"Iowa",KS:"Kansas",KY:"Kentucky",LA:"Luisiana",ME:"Maine",MD:"Maryland",MA:"Massachusetts",MI:"Míchigan",MN:"Minnesota",MS:"Misisipi",MO:"Misuri",MT:"Montana",NE:"Nebraska",NV:"Nevada",NH:"Nuevo Hampshire",NJ:"Nueva Jersey",NM:"Nuevo México",NY:"Nueva York",NC:"Carolina del Norte",ND:"Dakota del Norte",OH:"Ohio",OK:"Oklahoma",OR:"Oregón",PA:"Pensilvania",PR:"Puerto Rico",RI:"Rhode Island",SC:"Carolina del Sur",SD:"Dakota del Sur",TN:"Tennessee",TX:"Texas",UT:"Utah",VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"Virginia Occidental",WI:"Wisconsin",WY:"Wyoming"};
 const VQ_STATE_EN={"alabama":"AL","alaska":"AK","arizona":"AZ","arkansas":"AR","california":"CA","colorado":"CO","connecticut":"CT","delaware":"DE","district of columbia":"DC","florida":"FL","georgia":"GA","hawaii":"HI","idaho":"ID","illinois":"IL","indiana":"IN","iowa":"IA","kansas":"KS","kentucky":"KY","louisiana":"LA","maine":"ME","maryland":"MD","massachusetts":"MA","michigan":"MI","minnesota":"MN","mississippi":"MS","missouri":"MO","montana":"MT","nebraska":"NE","nevada":"NV","new hampshire":"NH","new jersey":"NJ","new mexico":"NM","new york":"NY","north carolina":"NC","north dakota":"ND","ohio":"OH","oklahoma":"OK","oregon":"OR","pennsylvania":"PA","puerto rico":"PR","rhode island":"RI","south carolina":"SC","south dakota":"SD","tennessee":"TN","texas":"TX","utah":"UT","vermont":"VT","virginia":"VA","washington":"WA","west virginia":"WV","wisconsin":"WI","wyoming":"WY"};
 function vqState(r){const v=String(r&&r.driveState||"").trim();if(!v)return"";const u=v.toUpperCase();if(u.length===2&&VQ_STATES[u])return u;return VQ_STATE_EN[v.toLowerCase()]||""}
-const vqSelCss=".vq-chip select{appearance:none;-webkit-appearance:none;background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;outline:0;padding-right:2px}.vq-chip option{background:#1C1C24;color:#F4F4F5}";
-function vqSelCssOnce(){if(typeof document==="undefined"||document.getElementById("vq-sel-css"))return;const t=document.createElement("style");t.id="vq-sel-css";t.textContent=vqSelCss;document.head.appendChild(t)}
+// Where a person's scroll lives: the grid is sized from its top to the
+// bottom of the window, whatever scrolls the panel's main area.
+function vqScrollTop(n){let t=0;for(let p=n&&n.parentElement;p;p=p.parentElement){if(p.scrollTop)t+=p.scrollTop}return t+(window.scrollY||0)}
+function vqPreload(urls){if(typeof Image=="undefined")return;for(const u of urls){if(!u||vqIsVideo(u))continue;const i=new Image();i.decoding="async";i.src=u}}
 
 function Page({onRetry}){
- vqCss();ensureProfileCss();vqSelCssOnce();
+ vqCss();ensureProfileCss();
  const nav=useNavigate();
  const{rows,loading,error,rosterWarning}=qe();
  const[role,setRole]=React.useState(""),[tab,setTab]=React.useState("pending"),[search,setSearch]=React.useState(""),[limit,setLimit]=React.useState(VQ_PAGE),[st,setSt]=React.useState("");
  const[sel,setSel]=React.useState(null),[fcSel,setFcSel]=React.useState(null),[open,setOpen]=React.useState(!1);
- const[narrow,setNarrow]=React.useState(!1);const wrapRef=React.useRef(null);
+ const[layout,setLayout]=React.useState("wide"),[compact,setCompact]=React.useState(!1),[tight,setTight]=React.useState(!1);
+ const wrapRef=React.useRef(null),gridRef=React.useRef(null),searchRef=React.useRef(null),selRef=React.useRef(null),keysRef=React.useRef(null),moveRef=React.useRef(null);
+ const[gh,setGh]=React.useState(null);
  const[modal,setModal]=React.useState(null);
  const[tools,setTools]=React.useState(!1),[syncing,setSyncing]=React.useState(!1),[backf,setBackf]=React.useState(!1),[cleaning,setCleaning]=React.useState(!1),[orphans,setOrphans]=React.useState(null);
  const toolsRef=React.useRef(null);
- React.useEffect(()=>{const n=wrapRef.current;if(!n||typeof ResizeObserver=="undefined")return;const ro=new ResizeObserver(es=>{const w=es[0]&&es[0].contentRect?es[0].contentRect.width:n.clientWidth;if(w>=40)setNarrow(w<760)});ro.observe(n);return()=>ro.disconnect()},[]);
+ React.useEffect(()=>{const n=wrapRef.current;if(!n||typeof ResizeObserver=="undefined")return;const ro=new ResizeObserver(es=>{const w=es[0]&&es[0].contentRect?es[0].contentRect.width:n.clientWidth;if(w<40)return;setLayout(w<760?"narrow":w<960?"mid":"wide");setCompact(w<1300);setTight(w<1100)});ro.observe(n);return()=>ro.disconnect()},[]);
  React.useEffect(()=>{if(!tools)return;const f=e=>{if(toolsRef.current&&!toolsRef.current.contains(e.target))setTools(!1)};document.addEventListener("mousedown",f);return()=>document.removeEventListener("mousedown",f)},[tools]);
  // Daily selfies: GET /admin/face-checks/pending, again after every verdict and once a minute.
  const[fcs,setFcs]=React.useState(null),[fcErr,setFcErr]=React.useState(null);
- const loadFc=React.useCallback(async()=>{try{const d=await Ze("/admin/face-checks/pending",{retry:{maxAttempts:1}});setFcs(d!==null&&typeof d=="object"&&Array.isArray(d.face_checks)?d.face_checks:[]);setFcErr(null)}catch(x){setFcErr(vqMsg(x))}},[]);
+ const loadFc=React.useCallback(async()=>{try{const d=await Ze("/admin/face-checks/pending",{retry:{maxAttempts:1}});setFcs(d!==null&&typeof d=="object"&&Array.isArray(d.face_checks)?d.face_checks:[]);setFcErr(null)}catch(x){console.warn("[Verification] daily selfies not loaded",vqMsg(x));setFcErr(vqMsg(x))}},[]);
  React.useEffect(()=>{loadFc();const t=setInterval(()=>{if(document.visibilityState==="visible")loadFc()},6e4);return()=>clearInterval(t)},[loadFc]);
  // Riders without an ID: GET /admin/riders/without-id, again after every approval and once a minute.
  const[noid,setNoid]=React.useState(null),[noidErr,setNoidErr]=React.useState(null),[nidSel,setNidSel]=React.useState(null);
- const loadNoid=React.useCallback(async()=>{try{const d=await Ze("/admin/riders/without-id",{retry:{maxAttempts:1}});setNoid(d!==null&&typeof d=="object"&&Array.isArray(d.riders)?d.riders:[]);setNoidErr(null)}catch(x){setNoidErr(vqMsg(x))}},[]);
+ const loadNoid=React.useCallback(async()=>{try{const d=await Ze("/admin/riders/without-id",{retry:{maxAttempts:1}});setNoid(d!==null&&typeof d=="object"&&Array.isArray(d.riders)?d.riders:[]);setNoidErr(null)}catch(x){console.warn("[Verification] riders without ID not loaded",vqMsg(x));setNoidErr(vqMsg(x))}},[]);
  React.useEffect(()=>{loadNoid();const t=setInterval(()=>{if(document.visibilityState==="visible")loadNoid()},6e4);return()=>clearInterval(t)},[loadNoid]);
 
  const bAll=React.useMemo(()=>wa(rows,role),[rows,role]);
@@ -513,8 +768,12 @@ function Page({onRetry}){
  const noidList=React.useMemo(()=>{const q=search.trim().toLowerCase(),qd=q.replace(/\D/g,"");return(noid||[]).filter(r=>q===""||vqNidName(r).toLowerCase().includes(q)||String(r.email||"").toLowerCase().includes(q)||String(r.id)===q.replace(/^#/,"")||(qd.length>=3&&String(r.phone||"").replace(/\D/g,"").includes(qd)))},[noid,search]);
  const fcList=React.useMemo(()=>{const q=search.trim().toLowerCase();const l=(fcs||[]).filter(f=>q===""||String(f.driver_name||"").toLowerCase().includes(q)||String(f.user_id).includes(q));return[...l].sort((x,z)=>vqTs(x.created_at,Infinity)-vqTs(z.created_at,Infinity))},[fcs,search]);
  const oldest=React.useMemo(()=>{let m=null;for(const r of b)if(r.status==="pending"){const t=vqTs(r.submittedAt,null);t!==null&&(m===null||t<m)&&(m=t)}return m},[b]);
+ // "Hoy": requests decided today (Miami day) — the reviewedAt every verdict
+ // writes, panel or app. No "sin ID" count: nothing stored tells them apart.
+ const today=React.useMemo(()=>{const k=vqDayKey(Date.now());let a=0,r=0,w=0;for(const x of b){if(x.status==="pending")continue;const t=vqTs(x.reviewedAt,null);if(t===null||vqDayKey(t)!==k)continue;x.status==="approved"?a++:x.status==="rejected"?r++:x.status==="waitlist"&&w++}return{a,r,w,n:a+r+w}},[b]);
  React.useEffect(()=>{setLimit(VQ_PAGE)},[tab,role,search,st]);
  React.useEffect(()=>{setOpen(!1)},[tab]);
+ const narrow=layout==="narrow";
  // Keep a selection: on a wide page the first of the queue opens by itself.
  React.useEffect(()=>{if(tab==="selfies"||tab==="noid")return;if(sel!==null&&list.some(r=>r.docId===sel))return;if(narrow){if(sel!==null){setSel(null);setOpen(!1)}return}setSel(list.length>0?list[0].docId:null)},[list,sel,narrow,tab]);
  React.useEffect(()=>{if(tab!=="selfies")return;if(fcSel!==null&&fcList.some(f=>f.id===fcSel))return;if(narrow){if(fcSel!==null){setFcSel(null);setOpen(!1)}return}setFcSel(fcList.length>0?fcList[0].id:null)},[fcList,fcSel,narrow,tab]);
@@ -527,63 +786,99 @@ function Page({onRetry}){
  const nidDecided=React.useCallback(id=>{const i=noidList.findIndex(r=>r.id===id),nx=i>=0?noidList[i+1]||noidList[i-1]||null:null;setNidSel(nx?nx.id:null);if(!nx)setOpen(!1);setNoid(l=>(l||[]).filter(r=>r.id!==id));loadNoid()},[noidList,loadNoid]);
  const fcDecided=React.useCallback(id=>{const i=fcList.findIndex(f=>f.id===id),nx=i>=0?fcList[i+1]||fcList[i-1]||null:null;setFcSel(nx?nx.id:null);if(!nx)setOpen(!1);loadFc()},[fcList,loadFc]);
 
- const sync=async()=>{setTools(!1);setSyncing(!0);try{await ja();y.success("Cachés sincronizados · la cola se refresca sola");onRetry()}catch(d){y.error(`No se pudo sincronizar: ${vqMsg(d)}`,{label:"Reintentar",onPress:()=>void sync()})}finally{setSyncing(!1)}};
- const backfill=async()=>{setTools(!1);setBackf(!0);try{await ba();y.success("Backfill lanzado · los conductores aprobados se re-sincronizan")}catch(d){y.error(`No se pudo lanzar el backfill: ${vqMsg(d)}`,{label:"Reintentar",onPress:()=>void backfill()})}finally{setBackf(!1)}};
- const clean=async()=>{setTools(!1);setCleaning(!0);try{const d=await it();d.length===0?y.info("No hay fichas huérfanas: todas apuntan a cuentas existentes."):setOrphans(d)}catch(d){y.error(`No se pudo comprobar el backend: ${vqMsg(d)}`,{label:"Reintentar",onPress:()=>void clean()})}finally{setCleaning(!1)}};
- const cleanGo=async()=>{const d=orphans||[];setCleaning(!0);try{const ok=await rt(d),m=Fa(d.length,ok);ok===d.length?y.success(m):y.error(m);setOrphans(null)}finally{setCleaning(!1)}};
+ const selfiesTab=tab==="selfies",noidTab=tab==="noid";
+ const ids=noidTab?noidList.map(r=>r.id):selfiesTab?fcList.map(f=>f.id):list.map(r=>r.docId);
+ const curId=noidTab?nidSel:selfiesTab?fcSel:sel;
+ const setCur=noidTab?setNidSel:selfiesTab?setFcSel:setSel;
+ // J / K / S (and "Saltar"): the next or previous person of the same list.
+ const move=(d,say)=>{if(ids.length===0)return!1;const i=ids.indexOf(curId),n=i<0?0:i+d;if(n<0||n>=ids.length){if(say)y.info(d>0?"Es la última de la lista":"Es la primera de la lista");return!1}setCur(ids[n]);if(n>=limit)setLimit(l=>Math.max(l,n+1));setOpen(!0);return!0};
+ moveRef.current=move;
+ const skip=()=>void move(1,!0);
+ React.useEffect(()=>{const n=selRef.current;if(n&&typeof n.scrollIntoView=="function")n.scrollIntoView({block:"nearest"})},[curId,tab]);
+ // The next person's photos load while this one is reviewed.
+ React.useEffect(()=>{const i=ids.indexOf(curId);if(i<0)return;const nx=i+1<ids.length?ids[i+1]:null;if(nx===null)return;if(noidTab)return;if(selfiesTab){const f=fcList.find(x=>x.id===nx);f&&vqPreload([f.file_path?S(f.file_path):null]);return}const r=list.find(x=>x.docId===nx);r&&vqPreload(_a(r).slice(0,3).map(p=>p.url))},[curId,tab]);// eslint-disable-line
+ // Keyboard: A aprobar, R rechazar, S saltar, J/K siguiente/anterior,
+ // 1-4 the checklist, + − zoom, L lupa, / buscar. Never while typing in a
+ // field, never with a dialog open, never with Ctrl/⌘/Alt.
+ React.useEffect(()=>{const f=e=>{if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return;const t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||"")))return;if(document.querySelector('.up-modal-bg,[role="dialog"],[aria-modal="true"]'))return;const k=e.key.length===1?e.key.toLowerCase():e.key;
+  if(k==="/"){const s=searchRef.current;if(s){s.focus();s.select();e.preventDefault()}return}
+  if(k==="j"){if(moveRef.current&&moveRef.current(1,!1))e.preventDefault();return}
+  if(k==="k"){if(moveRef.current&&moveRef.current(-1,!1))e.preventDefault();return}
+  if(k==="s"){if(moveRef.current){moveRef.current(1,!0);e.preventDefault()}return}
+  const h=keysRef.current;if(h&&h(k))e.preventDefault()};
+  window.addEventListener("keydown",f);return()=>window.removeEventListener("keydown",f)},[]);
+ // The three columns fill the window down to its bottom edge.
+ React.useLayoutEffect(()=>{const measure=()=>{const n=gridRef.current;if(!n||layout!=="wide"){setGh(h=>h===null?h:null);return}const docTop=n.getBoundingClientRect().top+vqScrollTop(n);const h=Math.max(560,Math.round(window.innerHeight-docTop-18));setGh(o=>o!==null&&Math.abs(o-h)<2?o:h)};measure();window.addEventListener("resize",measure);return()=>window.removeEventListener("resize",measure)},[layout,rosterWarning,error,tab]);
+
+ const sync=async()=>{setTools(!1);setSyncing(!0);try{await ja();y.success("Cachés sincronizados · la cola se refresca sola");onRetry()}catch(d){console.warn("[Verification] sync failed",vqMsg(d));y.error(`No se pudo sincronizar: ${vqMsg(d)}`,{label:"Reintentar",onPress:()=>void sync()})}finally{setSyncing(!1)}};
+ const backfill=async()=>{setTools(!1);setBackf(!0);try{await ba();y.success("Backfill lanzado · los conductores aprobados se re-sincronizan")}catch(d){console.warn("[Verification] backfill failed",vqMsg(d));y.error(`No se pudo lanzar el backfill: ${vqMsg(d)}`,{label:"Reintentar",onPress:()=>void backfill()})}finally{setBackf(!1)}};
+ const clean=async()=>{setTools(!1);setCleaning(!0);try{const d=await it();d.length===0?y.info("No hay fichas huérfanas: todas apuntan a cuentas existentes."):setOrphans(d)}catch(d){console.warn("[Verification] orphan check failed",vqMsg(d));y.error(`No se pudo comprobar el backend: ${vqMsg(d)}`,{label:"Reintentar",onPress:()=>void clean()})}finally{setCleaning(!1)}};
+ const cleanGo=async()=>{const d=orphans||[];setCleaning(!0);try{const ok=await rt(d),m=Fa(d.length,ok);ok===d.length?y.success(m):y.error(m);setOrphans(null)}catch(x){console.warn("[Verification] orphan cleanup failed",vqMsg(x));y.error(`No se pudo limpiar: ${vqMsg(x)}`)}finally{setCleaning(!1)}};
 
  if(error!==null)return el("div",{className:"vq-page"},
   el("div",{className:"vq-top"},el("div",null,el("h1",null,"Verificación"))),
-  el("div",{className:"vq-note err"},`No se pudieron cargar las solicitudes: ${error}`),
+  el("div",{className:"vq-note err",style:{margin:0}},`No se pudieron cargar las solicitudes: ${error}`),
   el("div",null,el("button",{type:"button",className:"vq-btn",onClick:onRetry},"Reintentar")));
 
- const selfiesTab=tab==="selfies",noidTab=tab==="noid";
  const hideQueue=narrow&&open,hideReview=narrow&&!open;
  const qRows=noidTab?noidList:selfiesTab?fcList:list;
- const pos=noidTab?noidList.findIndex(r=>r.id===nidSel):selfiesTab?fcList.findIndex(f=>f.id===fcSel):list.findIndex(r=>r.docId===sel);
+ const pos=ids.indexOf(curId);
  const searching=search.trim()!=="";
  const empty=noidTab?(noid===null?null:noidErr!==null&&noid.length===0?["No se pudo cargar la lista",noidErr]:searching?["Sin resultados",`Nada coincide con «${search.trim()}»`]:["Nadie sin identificación","Todos los pasajeros ya mandaron su ID o están aprobados"]):selfiesTab?(fcs===null?null:fcErr!==null&&fcs.length===0?["No se pudieron cargar las selfies",fcErr]:searching?["Sin resultados",`Nada coincide con «${search.trim()}»`]:["Sin selfies por revisar","Cuando un conductor mande su selfie del día aparece aquí"]):
   searching?["Sin resultados",`Nada coincide con «${search.trim()}»`]:tab==="pending"?["Sin verificaciones pendientes","Toda solicitud revisada aparece en Aprobados o Rechazados"]:["Sin solicitudes de verificación","Cuando alguien envíe sus documentos aparecerá aquí"];
-
  const tabCount=k=>k==="noid"?(noid===null?"…":noid.length):k==="selfies"?(fcs===null?"…":fcs.length):k==="all"?cnt.all:cnt[k];
- return el("div",{ref:wrapRef,className:"vq-page"+(narrow?" vq-narrow":"")},
+ const cols=layout==="wide"?(tight?"224px minmax(0,1fr) 256px":compact?"252px minmax(0,1fr) 276px":"286px minmax(0,1fr) 300px"):layout==="mid"?"256px minmax(0,1fr)":"minmax(0,1fr)";
+ const gridStyle=layout==="wide"&&gh!==null?{gridTemplateColumns:cols,gridTemplateRows:"minmax(0,1fr)",height:gh}:{gridTemplateColumns:cols};
+ const sub=noidTab?[el("b",{key:"n"},`${noid?noid.length:0} pasajero${noid&&noid.length===1?"":"s"} sin identificación`)," · nunca la han mandado"]:
+  selfiesTab?[el("b",{key:"n"},`${fcs?fcs.length:0} selfie${fcs&&fcs.length===1?"":"s"} del día por revisar`)]:
+  [el("b",{key:"n"},`${cnt.pending} por revisar`),oldest!==null?" · la más vieja espera ":null,oldest!==null?el("b",{key:"o",className:"hot"},vqAgeTxt(Date.now()-oldest)):null];
+ const reviewProps={narrow,onBack:()=>setOpen(!1),onSkip:skip,onModal:setModal,keysRef};
+ const stLabel=st?(VQ_STATES[st]||st):"Estado";
+
+ return el("div",{ref:wrapRef,className:"vq-page vq-"+layout+(compact?" vq-compact":"")},
   el("div",{className:"vq-top"},
    el("div",{style:{flex:"1 1 260px",minWidth:0}},
     el("h1",null,"Verificación"),
-    el("div",{className:"vq-sub"},noidTab?`${noid?noid.length:0} pasajero${noid&&noid.length===1?"":"s"} sin identificación · nunca la han mandado`:selfiesTab?`${fcs?fcs.length:0} selfie${fcs&&fcs.length===1?"":"s"} del día por revisar`:`${cnt.pending} por revisar`,!selfiesTab&&!noidTab&&oldest!==null?" · la más vieja espera ":null,!selfiesTab&&!noidTab&&oldest!==null?el("b",null,vqAgeTxt(Date.now()-oldest)):null)),
-   el("label",{className:"vq-search"},el(Svg,{d:ICON.search,size:16}),el("input",{"aria-label":"Buscar en verificación",placeholder:"Nombre, teléfono o correo",value:search,onChange:e=>setSearch(e.target.value)})),
-   el("div",{ref:toolsRef,style:{position:"relative"}},
-    el("button",{type:"button",className:"vq-btn","aria-expanded":tools,onClick:()=>setTools(v=>!v)},syncing||backf||cleaning?"Trabajando…":"⋯ Herramientas"),
-    tools?el("div",{className:"vq-menu"},
-     el("button",{type:"button",className:"vq-mi",disabled:syncing,onClick:()=>void sync()},"Sincronizar",el("small",null,"Recarga los cachés del roster y de veredictos")),
-     el("button",{type:"button",className:"vq-mi",disabled:backf,onClick:()=>void backfill()},"Backfill",el("small",null,"Re-sincroniza a los conductores aprobados")),
-     el("button",{type:"button",className:"vq-mi",disabled:cleaning,onClick:()=>void clean()},"Limpiar huérfanas",el("small",null,"Borra fichas de cuentas que ya no existen"))):null)),
-  rosterWarning!==null&&rosterWarning!==void 0?el("div",{className:"vq-note warn"},rosterWarning):null,
-  el("div",{className:"vq-tabs-row"},
-   el("div",{className:"vq-tabs"},VQ_TABS.map(([k,l])=>el("button",{key:k,type:"button",className:"vq-tab"+(tab===k?" on":"")+(k==="pending"||k==="selfies"?" hot":""),onClick:()=>setTab(k)},l,el("b",null,String(tabCount(k)))))),
-   selfiesTab||noidTab?null:el("div",{className:"vq-tabs"},VQ_ROLES.map(([k,l])=>el("button",{key:"r"+k,type:"button",className:"vq-chip"+(role===k?" on":""),onClick:()=>setRole(k)},l,el("b",null,String(rc[k])))),
-    /*! guard-pin verification_state_filter: "Estado" = driveState de cada solicitud (dueño 2026-11-30) */
-    el("label",{key:"st",className:"vq-chip"+(st?" on":"")},el("select",{"aria-label":"Estado",value:st,onChange:e=>setSt(e.target.value)},el("option",{value:""},"Todos los estados"),(st&&!stList.some(x=>x[0]===st)?[[st,0],...stList]:stList).map(([k,n])=>el("option",{key:k,value:k},`${VQ_STATES[k]||k} · ${n}`))),"▾"))),
-  el("div",{className:"vq-cols"},
-   el("div",{className:"vq-box vq-queue"+(hideQueue?" vq-hide":"")},
-    el("div",{className:"vq-qhead"},el("span",{className:"vq-cap",style:{flex:"1 1 auto"}},oldestFirst||selfiesTab?"MÁS VIEJOS PRIMERO":"MÁS RECIENTES PRIMERO"),el("span",{className:"vq-mut",style:{fontSize:12}},qRows.length===0?"":pos>=0?`${pos+1} de ${qRows.length}`:`${qRows.length}`)),
-    (noidTab?noid===null:selfiesTab?fcs===null:loading)?[0,1,2,3,4].map(i=>el("div",{key:i,className:"vq-skel"})):
-    qRows.length===0?el("div",{className:"vq-empty"},empty?el("b",null,empty[0]):null,empty?empty[1]:null):
-    noidTab?noidList.slice(0,limit).map(r=>{const nm=vqNidName(r),rms=vqAge(r.created_at);return el("button",{key:"nid"+r.id,type:"button",className:"vq-q"+(r.id===nidSel?" on":""),onClick:()=>{setNidSel(r.id);setOpen(!0)}},
-      el(VqAvatar,{urls:r.photo_url?[S(r.photo_url)]:[],name:nm}),
-      el("span",{style:{flex:"1 1 auto",minWidth:0,display:"flex",flexDirection:"column",gap:3}},el("span",{className:"vq-cut",style:{fontSize:14,fontWeight:600}},nm),el("span",{className:"vq-cut vq-mut",style:{fontSize:12.5}},`Pasajero · ${vqHow(r)}`)),
-      el("span",{className:"vq-pill sm gray"},vqAgeTxt(rms)))}):
-    selfiesTab?fcList.slice(0,limit).map(f=>{const fms=vqAge(f.created_at),nm=f.driver_name||`Conductor #${f.user_id}`;return el("button",{key:f.id,type:"button",className:"vq-q"+(f.id===fcSel?" on":""),onClick:()=>{setFcSel(f.id);setOpen(!0)}},
-      el(VqAvatar,{urls:f.photo_url?[S(f.photo_url)]:[],name:nm}),
-      el("span",{style:{flex:"1 1 auto",minWidth:0,display:"flex",flexDirection:"column",gap:3}},el("span",{className:"vq-cut",style:{fontSize:14,fontWeight:600}},nm),el("span",{className:"vq-cut vq-mut",style:{fontSize:12.5}},"Conductor · selfie del día")),
-      el("span",{className:`vq-pill sm ${vqTone(fms)}`},vqAgeTxt(fms)))}):
-    list.slice(0,limit).map(r=>{const rms=vqAge(r.submittedAt),rs=VQ_STATUS[r.status]||VQ_STATUS.pending;return el("button",{key:r.docId,type:"button",className:"vq-q"+(r.docId===sel?" on":""),onClick:()=>{setSel(r.docId);setOpen(!0)}},
-      el(VqAvatar,{urls:ie(r),name:D(r)}),
-      el("span",{style:{flex:"1 1 auto",minWidth:0,display:"flex",flexDirection:"column",gap:3}},el("span",{className:"vq-cut",style:{fontSize:14,fontWeight:600}},D(r)),el("span",{className:"vq-cut vq-mut",style:{fontSize:12.5}},`${vqRole(r.role)} · ${vqSummary(r)}`)),
-      r.status==="pending"?el("span",{className:`vq-pill sm ${vqTone(rms)}`},vqAgeTxt(rms)):el("span",{className:`vq-pill sm ${rs[0]}`},r.status==="waitlist"?"En espera":rs[1]))}),
-    qRows.length>limit?el("div",{style:{padding:"12px 14px",borderTop:"1px solid rgba(255,255,255,.05)"}},el("button",{type:"button",className:"vq-btn",style:{width:"100%"},onClick:()=>setLimit(n=>n+VQ_PAGE)},`Mostrar ${Math.min(VQ_PAGE,qRows.length-limit)} más de ${qRows.length-limit}`)):null),
-   el("div",{className:"vq-rwrap"+(hideReview?" vq-hide":"")},noidTab?(nidCur?el(NoIdReview,{key:"nid"+nidCur.id,r:nidCur,narrow,onBack:()=>setOpen(!1),onDecided:nidDecided,onModal:setModal}):el("div",{className:"vq-box vq-review"},el("div",{className:"vq-empty"},noid===null?"Cargando…":"No hay pasajeros sin identificación"))):selfiesTab?(fcCur?el(FaceReview,{key:"fc"+fcCur.id,fc:fcCur,narrow,onBack:()=>setOpen(!1),onDecided:fcDecided,onModal:setModal}):el("div",{className:"vq-box vq-review"},el("div",{className:"vq-empty"},fcs===null?"Cargando…":"No hay selfies por revisar"))):
-    current?el(Review,{key:current.docId,req:current,narrow,onBack:()=>setOpen(!1),onDecided:decided,onModal:setModal}):el("div",{className:"vq-box vq-review"},el("div",{className:"vq-empty"},loading?"Cargando…":"Elige a alguien de la cola")))),
+    el("div",{className:"vq-sub"},sub)),
+   el("div",{className:"vq-tr"},
+    !loading&&!selfiesTab&&!noidTab&&(today.n>0||cnt.pending>0)?el("div",{className:"vq-prog",title:"Solicitudes decididas hoy (hora de Miami), también las que la app aprobó sola"},
+     el("div",null,el("b",null,`Hoy: ${today.n} revisada${today.n===1?"":"s"}`),el("small",null,today.n===0?"ninguna todavía":[today.a?`${today.a} aprobada${today.a===1?"":"s"}`:null,today.r?`${today.r} rechazada${today.r===1?"":"s"}`:null,today.w?`${today.w} en lista de espera`:null].filter(Boolean).join(" · "))),
+     el("div",{className:"vq-meter",role:"progressbar","aria-valuemin":0,"aria-valuemax":today.n+cnt.pending,"aria-valuenow":today.n},el("i",{style:{width:`${today.n+cnt.pending>0?Math.round(today.n/(today.n+cnt.pending)*1000)/10:0}%`}}))):null,
+    el("label",{className:"vq-search"},el(Ico,{n:"search",s:15}),el("input",{ref:searchRef,"aria-label":"Buscar en verificación",placeholder:"Nombre, teléfono o correo",value:search,onChange:e=>setSearch(e.target.value),onKeyDown:e=>{if(e.key==="Escape"){e.currentTarget.blur()}}}),el(Kbd,{k:"/"})),
+    el("div",{ref:toolsRef,style:{position:"relative"}},
+     el("button",{type:"button",className:"vq-btn","aria-expanded":tools,onClick:()=>setTools(v=>!v)},el(Ico,{n:"sliders",s:15}),syncing||backf||cleaning?"Trabajando…":"Herramientas",el(Ico,{n:"chevd",s:14})),
+     tools?el("div",{className:"vq-menu"},
+      el("button",{type:"button",className:"vq-mi",disabled:syncing,onClick:()=>void sync()},"Sincronizar",el("small",null,"Recarga los cachés del roster y de veredictos")),
+      el("button",{type:"button",className:"vq-mi",disabled:backf,onClick:()=>void backfill()},"Backfill",el("small",null,"Re-sincroniza a los conductores aprobados")),
+      el("button",{type:"button",className:"vq-mi",disabled:cleaning,onClick:()=>void clean()},"Limpiar huérfanas",el("small",null,"Borra fichas de cuentas que ya no existen"))):null))),
+  rosterWarning!==null&&rosterWarning!==void 0?el("div",{className:"vq-note warn",style:{margin:0}},rosterWarning):null,
+  el("div",{className:"vq-filters"},
+   el("div",{className:"vq-seg",role:"tablist","aria-label":"Qué revisar"},VQ_TABS.map(([k,l])=>el("button",{key:k,type:"button",role:"tab","aria-selected":tab===k,className:tab===k?"on":"",onClick:()=>setTab(k)},l,el("em",null,String(tabCount(k)))))),
+   selfiesTab||noidTab?null:el("div",{className:"vq-seg","aria-label":"Quién"},VQ_ROLES.map(([k,l])=>el("button",{key:"r"+k,type:"button",className:role===k?"on":"",onClick:()=>setRole(k)},l,k===""?null:el("em",null,String(rc[k]))))),
+   /*! guard-pin verification_state_filter: "Estado" = driveState de cada solicitud (dueño 2026-11-30) */
+   selfiesTab||noidTab?null:el("label",{className:"vq-dd"+(st?" on":"")},el("span",null,stLabel),el(Ico,{n:"chevd",s:14}),el("select",{"aria-label":"Estado",value:st,onChange:e=>setSt(e.target.value)},el("option",{value:""},"Todos los estados"),(st&&!stList.some(x=>x[0]===st)?[[st,0],...stList]:stList).map(([k,n])=>el("option",{key:k,value:k},`${VQ_STATES[k]||k} · ${n}`))))),
+  el("div",{ref:gridRef,className:"vq-grid",style:gridStyle},
+   el("div",{className:"vq-panel vq-qp"+(hideQueue?" vq-hide":"")},
+    el("div",{className:"vq-qh"},el("span",null,oldestFirst||selfiesTab?"MÁS VIEJOS PRIMERO":"MÁS RECIENTES PRIMERO"),el("span",null,qRows.length===0?"":pos>=0?`${pos+1} de ${qRows.length}`:`${qRows.length}`)),
+    el("div",{className:"vq-ql"},
+     (noidTab?noid===null:selfiesTab?fcs===null:loading)?[0,1,2,3,4,5].map(i=>el("div",{key:i,className:"vq-skel"})):
+     qRows.length===0?el("div",{className:"vq-empty"},empty?el("b",null,empty[0]):null,empty?empty[1]:null):
+     noidTab?noidList.slice(0,limit).map(r=>{const nm=vqNidName(r),rms=vqAge(r.created_at),on=r.id===nidSel;return el("button",{key:"nid"+r.id,ref:on?selRef:void 0,type:"button",className:"vq-qi"+(on?" on":""),onClick:()=>{setNidSel(r.id);setOpen(!0)}},
+       el(VqAvatar,{urls:r.photo_url?[S(r.photo_url)]:[],name:nm}),
+       el("span",{style:{flex:"1 1 auto",minWidth:0}},el("span",{style:{display:"flex",alignItems:"center",gap:6}},el("span",{className:"n"},nm),el("span",{className:"vq-w gray"},vqAgeTxt(rms))),el("span",{className:"s"},el("span",{className:"vq-rl r"},"PASAJERO"),el("span",null,vqHow(r)))))}):
+     selfiesTab?fcList.slice(0,limit).map(f=>{const fms=vqAge(f.created_at),nm=f.driver_name||`Conductor #${f.user_id}`,on=f.id===fcSel;return el("button",{key:f.id,ref:on?selRef:void 0,type:"button",className:"vq-qi"+(on?" on":""),onClick:()=>{setFcSel(f.id);setOpen(!0)}},
+       el(VqAvatar,{urls:[f.file_path?S(f.file_path):null,f.photo_url?S(f.photo_url):null].filter(Boolean),name:nm}),
+       el("span",{style:{flex:"1 1 auto",minWidth:0}},el("span",{style:{display:"flex",alignItems:"center",gap:6}},el("span",{className:"n"},nm),el("span",{className:`vq-w ${vqTone(fms)}`},vqAgeTxt(fms))),el("span",{className:"s"},el("span",{className:"vq-rl d"},"CONDUCTOR"),el("span",null,"selfie del día"))))}):
+     list.slice(0,limit).map(r=>{const rms=vqAge(r.submittedAt),rs=VQ_STATUS[r.status]||VQ_STATUS.pending,on=r.docId===sel;return el("button",{key:r.docId,ref:on?selRef:void 0,type:"button",className:"vq-qi"+(on?" on":""),onClick:()=>{setSel(r.docId);setOpen(!0)}},
+       el(VqAvatar,{urls:ie(r),name:D(r)}),
+       el("span",{style:{flex:"1 1 auto",minWidth:0}},
+        el("span",{style:{display:"flex",alignItems:"center",gap:6}},el("span",{className:"n"},D(r)),r.status==="pending"?el("span",{className:`vq-w ${vqTone(rms)}`},vqAgeTxt(rms)):el("span",{className:`vq-w ${rs[0]}`},r.status==="waitlist"?"En espera":rs[1])),
+        el("span",{className:"s"},el("span",{className:`vq-rl ${r.role==="driver"?"d":"r"}`},r.role==="driver"?"CONDUCTOR":"PASAJERO"),el("span",null,vqSummary(r)))))}),
+     qRows.length>limit?el("div",{style:{padding:"10px 12px"}},el("button",{type:"button",className:"vq-btn wide",onClick:()=>setLimit(n=>n+VQ_PAGE)},`Mostrar ${Math.min(VQ_PAGE,qRows.length-limit)} más de ${qRows.length-limit}`)):null)),
+   el("div",{className:"vq-contents"+(hideReview?" vq-hide":"")},
+    noidTab?(nidCur?el(NoIdReview,{key:"nid"+nidCur.id,r:nidCur,...reviewProps,onDecided:nidDecided}):el("div",{className:"vq-panel vq-span"},el("div",{className:"vq-empty"},noid===null?"Cargando…":"No hay pasajeros sin identificación"))):
+    selfiesTab?(fcCur?el(FaceReview,{key:"fc"+fcCur.id,fc:fcCur,...reviewProps,onDecided:fcDecided}):el("div",{className:"vq-panel vq-span"},el("div",{className:"vq-empty"},fcs===null?"Cargando…":"No hay selfies por revisar"))):
+    current?el(Review,{key:current.docId,req:current,...reviewProps,onDecided:decided}):el("div",{className:"vq-panel vq-span"},el("div",{className:"vq-empty"},loading?"Cargando…":"Elige a alguien de la cola")))),
   modal!==null&&modal.kind==="call"?el(CallModal,{name:modal.name,phone:modal.phone,onClose:()=>setModal(null),toast:m=>y.success(m)}):null,
   modal!==null&&modal.kind==="write"?el(WriteBox,{id:modal.id,name:modal.name,onClose:()=>setModal(null),navigate:nav}):null,
   orphans!==null?el(ConfirmBox,{title:`Limpiar ${orphans.length} ficha${orphans.length===1?"":"s"}`,message:"Sus cuentas ya no existen en el backend, así que estas fichas no corresponden a ningún usuario. No se toca ninguna cuenta activa ni ningún perfil.",confirmLabel:"Limpiar",danger:!0,busy:cleaning,onCancel:()=>setOrphans(null),onConfirm:()=>void cleanGo()}):null);

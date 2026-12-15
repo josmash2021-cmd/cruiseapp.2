@@ -20,9 +20,20 @@ account's city), never a GPS point (CLAUDE.md #67); AL / FL fall back to the
 offline market contours of that trip's pickup. No geocoder, no Stripe: the
 payment label is what the server already stores. A fixed handful of queries
 whatever the number of riders.
+
+Modern page (owner 2026-12-14, approved drawing panel_redesign/pasajeros):
+each row also says whether the rider is looking for a driver right now
+(`searching`), their next reservation with its time in the pickup's own zone
+(`resv`, CLAUDE.md #68), the saved method's brand and last four (`card`),
+whether they ride VIP (`vip`), whether they never sent an ID (`no_id`, the
+same rule as GET /admin/riders/without-id, CLAUDE.md #101) and where the face
+is in their photo (`photo_face`, CLAUDE.md #87). The tab "Sin identificación"
+is `tab=sin_id`; its count rides in `more_counts` (the six `counts` keep
+their meaning). Three more batched queries, still none per rider.
 """
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -33,18 +44,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import AppConfig, Document, RiderPaymentMethod, Trip, User, get_db
 from routers.admin_home import _MON, _aware, _iso, _place, _short_name
-from services import local_zone
+from services import local_zone, photo_face
 from services.market_area import market_of
+from services.vehicle_tiers import LEGACY_TIER_MAP, TIER_VIP
+from utils.helpers import is_real_reservation
 from utils.security import _require_dispatch_auth
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 TABS = ("todos", "verificados", "por_verificar", "bloqueados", "desactivados", "eliminados")
-SORTS = ("recientes", "actividad", "viajes", "nombre")
+# Tabs counted outside `counts` (a subset of another tab).
+MORE_TABS = ("sin_id",)
+SORTS = ("recientes", "activos", "actividad", "viajes", "nombre")
 SIZES = (25, 50, 100)
 _DELETED = {"deleted", "pending_deletion"}
 _LOCKED = {"blocked", "deactivated"} | _DELETED
 _LIVE = ("accepted", "driver_en_route", "arrived", "in_trip")
+_RESERVED = ("scheduled", "scheduled_accepted", "scheduled_active")   # admin_reservations
+_CANCELLED = ("cancelled", "canceled")
+_SEARCH_WINDOW = timedelta(hours=12)       # a 'requested' this old is still "buscando" (admin_home)
+_FAR_RESERVATION = timedelta(minutes=60)   # a requested booked further ahead is a reservation
+_RESV_BEHIND = timedelta(hours=3)          # an overdue reservation stays in sight (admin_reservations)
+_STACK = 4                                 # faces in the "En un viaje ahora" tile
+_VIP_TYPES = tuple(sorted({TIER_VIP} | {k for k, v in LEGACY_TIER_MAP.items() if v == TIER_VIP}))
+# Same rule as admin_riders_no_id.without_id_clause().
+_NO_ID_HIDDEN = {"blocked", "deactivated", "deleted", "pending_deletion"}
 _SYSTEM_EMAIL = "web@cruiseinride.com"
 # "vieja": below the store's forced minimum, or this many builds behind the
 # newest build any rider reports on the same platform.
@@ -82,6 +107,14 @@ def account_word(u) -> str:
     return s if s in ("blocked", "deactivated") else "active"
 
 
+def never_sent_id(u) -> bool:
+    """A live rider who never sent an ID and no rule approved — the panel's
+    "Sin identificación" (admin_riders_no_id.without_id_clause, #101)."""
+    return ((u.status if u.status is not None else "active") not in _NO_ID_HIDDEN
+            and (u.verification_status or "").strip() in ("", "none")
+            and not u.is_verified)
+
+
 def tabs_of(u) -> list[str]:
     acct = (u.status or "active").strip().lower()
     if acct in _DELETED:
@@ -93,6 +126,8 @@ def tabs_of(u) -> list[str]:
         out.append("desactivados")
     else:
         out.append("verificados" if verification_word(u) == "approved" else "por_verificar")
+    if never_sent_id(u):
+        out.append("sin_id")
     return out
 
 
@@ -126,6 +161,70 @@ def payment_label(rows: list) -> Optional[str]:
     if name and name.lower() not in ("card", "tarjeta"):
         return name
     return _TYPE_LABEL.get(typ, typ.replace("_", " ").title() if typ else "Tarjeta")
+
+
+_BRAND_WORDS = (("american express", "amex"), ("amex", "amex"), ("mastercard", "mastercard"),
+                ("master card", "mastercard"), ("visa", "visa"), ("discover", "discover"),
+                ("diners", "diners"), ("jcb", "jcb"), ("unionpay", "unionpay"))
+_WALLETS = {"apple_pay": "apple_pay", "applepay": "apple_pay",
+            "google_pay": "google_pay", "googlepay": "google_pay"}
+
+
+def card_of(rows: list) -> Optional[dict]:
+    """{'brand': 'visa', 'last4': '4242'} for the method payment_label names,
+    so the panel can draw the brand's badge. Brands: visa, mastercard, amex,
+    discover, diners, jcb, unionpay, apple_pay, google_pay, cash,
+    cruise_cash, card (anything else)."""
+    if not rows:
+        return None
+    pm = rows[0]
+    name = (pm.display_name or "").strip()
+    low = name.lower()
+    typ = (pm.method_type or "").strip().lower().replace(" ", "_")
+    m = _ENDING_IN.match(name) or _DOTS.match(name)
+    last4 = m.group(2)[-4:] if m else None
+    if typ in _WALLETS:
+        return {"brand": _WALLETS[typ], "last4": last4}
+    if "apple pay" in low:
+        return {"brand": "apple_pay", "last4": last4}
+    if "google pay" in low:
+        return {"brand": "google_pay", "last4": last4}
+    if typ in ("cash", "cruise_cash"):
+        return {"brand": typ, "last4": None}
+    head = (m.group(1) if m else name).strip().lower()
+    for word, brand in _BRAND_WORDS:
+        if head.startswith(word):
+            return {"brand": brand, "last4": last4}
+    return {"brand": "card", "last4": last4}
+
+
+def reservation_parts(at: datetime, lat, lng, now: datetime) -> tuple[str, str]:
+    """('', '9:30 PM') today, ('mañana', '6:15 AM'), else ('16 dic', '9:30 PM')
+    — in the pickup's own zone (CLAUDE.md #68)."""
+    try:
+        zone = local_zone.zone_for(lat, lng)
+    except Exception as exc:  # noqa: BLE001 — a label never breaks the list
+        logger.warning("[Riders] zone lookup failed for reservation label: %s", exc)
+        zone = timezone.utc
+    local = at.astimezone(zone)
+    clock = f"{local.hour % 12 or 12}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
+    delta = (local.date() - now.astimezone(zone).date()).days
+    day = ("" if delta == 0 else "mañana" if delta == 1 else "ayer" if delta == -1
+           else f"{local.day} {_MON[local.month - 1]}")
+    return day, clock
+
+
+def reservation_when(at: datetime, lat, lng, now: datetime) -> str:
+    """'9:30 PM' today, 'mañana 6:15 AM', else '16 dic 9:30 PM'."""
+    day, clock = reservation_parts(at, lat, lng, now)
+    return f"{day} {clock}".strip()
+
+
+def _far_reservation(t, now: datetime) -> bool:
+    """A 'requested' row booked ahead and more than an hour away is a
+    reservation, not a rider waiting for a driver now (rule #84)."""
+    sched = _aware(t.scheduled_at)
+    return bool(sched and is_real_reservation(t) and sched > now + _FAR_RESERVATION)
 
 
 def build_of(app_version: Optional[str]) -> Optional[int]:
@@ -170,7 +269,7 @@ async def riders_list(
     q: str = Query("", max_length=120), page: int = Query(1, ge=1, le=10000),
     size: int = Query(25), db: AsyncSession = Depends(get_db),
 ):
-    tab = tab if tab in TABS else "todos"
+    tab = tab if tab in TABS + MORE_TABS else "todos"
     sort = sort if sort in SORTS else "recientes"
     size = size if size in SIZES else 25
     state = state.upper() if state.upper() in ("AL", "FL") else "all"
@@ -190,6 +289,7 @@ async def riders_list(
         User.app_version, User.registration_source, User.created_at, User.last_active_at,
         User.last_foreground_at, User.drive_city, User.drive_state, User.id_photo_url,
         User.selfie_url, User.license_front_url, User.license_back_url, User.video_url,
+        User.auth_provider,
     ).where(is_rider))).all()
 
     # 2. Completed trips per rider.
@@ -221,6 +321,38 @@ async def riders_list(
                    Trip.created_at >= now - timedelta(days=2))
             .order_by(Trip.created_at.desc()))).all():
         live.setdefault(r.rider_id, r)
+
+    # 5b. Waiting for a driver now (newest per rider), and 5c. the next
+    # reservation (soonest per rider) — one query for both.
+    searching, resv = {}, {}
+    for r in (await db.execute(
+            select(Trip.id, Trip.rider_id, Trip.status, Trip.driver_id, Trip.pickup_address,
+                   Trip.dropoff_address, Trip.pickup_lat, Trip.pickup_lng, Trip.is_airport,
+                   Trip.airport_code, Trip.scheduled_at, Trip.created_at)
+            .where(Trip.rider_id.in_(rider_ids), or_(
+                and_(Trip.status == "requested", Trip.created_at >= now - _SEARCH_WINDOW),
+                and_(Trip.status.in_(_RESERVED + ("requested",)), Trip.scheduled_at.isnot(None),
+                     Trip.scheduled_at >= now - _RESV_BEHIND)))
+            .order_by(Trip.created_at.desc(), Trip.id.desc()))).all():
+        far = r.status == "requested" and _far_reservation(r, now)
+        if r.status in _RESERVED or far:
+            at = _aware(r.scheduled_at)
+            if at is None or at < now - _RESV_BEHIND:
+                continue
+            best = resv.get(r.rider_id)
+            if best is None or at < _aware(best.scheduled_at):
+                resv[r.rider_id] = r
+        elif r.status == "requested":
+            made = _aware(r.created_at)
+            if made is not None and made >= now - _SEARCH_WINDOW:
+                searching.setdefault(r.rider_id, r)
+
+    # 5d. Riders who ride VIP (any VIP trip that was not cancelled).
+    vip_ids = {uid for (uid,) in (await db.execute(
+        select(Trip.rider_id).where(
+            Trip.rider_id.in_(rider_ids),
+            func.lower(func.coalesce(Trip.vehicle_type, "")).in_(_VIP_TYPES),
+            Trip.status.notin_(_CANCELLED)).distinct())).all()}
 
     # 6. Saved payment methods, default first.
     methods: dict[int, list] = {}
@@ -288,10 +420,22 @@ async def riders_list(
             live_row = {**trip_brief(live_t), "status": live_t.status,
                         "fare": round(float(live_t.fare or 0), 2),
                         "zone": ", ".join(x for x in (lc, ls) if x) or zone}
+        search_t, resv_t = searching.get(u.id), resv.get(u.id)
+        search_row = ({**trip_brief(search_t), "at": _iso(_aware(search_t.created_at))}
+                      if search_t is not None and live_t is None else None)
+        resv_row = None
+        if resv_t is not None:
+            at = _aware(resv_t.scheduled_at)
+            day, clock = reservation_parts(at, resv_t.pickup_lat, resv_t.pickup_lng, now)
+            resv_row = {"id": resv_t.id, "at": _iso(at), "status": resv_t.status,
+                        "driver": bool(resv_t.driver_id), "day": day, "clock": clock,
+                        "when": f"{day} {clock}".strip()}
+        provider = (u.auth_provider or "").strip().lower()
+        rank = 3 if live_row else 2 if search_row else 1 if resv_row else 0
         items.append({
             "u": u, "tabs": tabs_of(u), "market": market, "platform": p,
             "pay_n": len(methods.get(u.id, [])), "seen": seen,
-            "trips": int(trip_counts.get(u.id, 0)),
+            "trips": int(trip_counts.get(u.id, 0)), "rank": rank,
             "any_at": _aware(any_t.created_at) if any_t else None,
             "row": {
                 "id": u.id, "name": full or "Sin nombre", "short": _short_name(full) or "Sin nombre",
@@ -299,11 +443,17 @@ async def riders_list(
                 "photo": u.photo_url or None, "phone": u.phone or "", "email": u.email or "",
                 "since": _iso(_aware(u.created_at)), "zone": zone, "market": market,
                 "trips": int(trip_counts.get(u.id, 0)), "last": last, "live": live_row,
+                "ever_asked": any_t is not None, "searching": search_row, "resv": resv_row,
+                "vip": u.id in vip_ids,
                 "pay": payment_label(methods.get(u.id, [])), "pay_n": len(methods.get(u.id, [])),
+                "card": card_of(methods.get(u.id, [])),
                 "verif": "no_docs" if verif == "pending" and not has_docs else verif,
+                "no_id": never_sent_id(u),
                 "account": account_word(u),
+                "provider": provider if provider in ("apple", "google") else None,
                 "app": {"platform": p, "build": b, "old": old},
                 "active_at": _iso(seen),
+                "photo_face": None,
             },
         })
 
@@ -334,13 +484,21 @@ async def riders_list(
 
     shown = [it for it in items if matches(it)]
     counts = {k: 0 for k in TABS}
+    more_counts = {k: 0 for k in MORE_TABS}
     for it in shown:
         for k in it["tabs"]:
-            counts[k] += 1
+            if k in counts:
+                counts[k] += 1
+            elif k in more_counts:
+                more_counts[k] += 1
     rows = [it for it in shown if tab in it["tabs"]]
 
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    if sort == "actividad":
+    if sort == "activos":
+        # On a ride, then waiting for a driver, then with a reservation; then
+        # whoever opened the app last.
+        rows.sort(key=lambda it: (it["rank"], it["seen"] or epoch, it["u"].id), reverse=True)
+    elif sort == "actividad":
         rows.sort(key=lambda it: (it["seen"] or epoch, it["u"].id), reverse=True)
     elif sort == "viajes":
         rows.sort(key=lambda it: (it["trips"], it["any_at"] or epoch, it["u"].id), reverse=True)
@@ -354,22 +512,44 @@ async def riders_list(
     page = min(page, pages)
     page_rows = [it["row"] for it in rows[(page - 1) * size: page * size]]
 
-    # The four tiles — every account but deleted ones, no filters.
+    # The tiles — every account but deleted ones, no filters.
     alive = [it for it in items if "eliminados" not in it["tabs"]]
-    live_now = [it["row"] for it in alive if it["row"]["live"]]
+    live_now = sorted((it["row"] for it in alive if it["row"]["live"]),
+                      key=lambda r: r["live"]["id"], reverse=True)
     cutoff = now - timedelta(days=30)
     asked = [it for it in alive if it["any_at"] and it["any_at"] >= cutoff]
     with_card = sum(1 for it in alive if it["pay_n"] > 0)
+    stack = [{"id": r["id"], "name": r["short"], "photo": r["photo"], "photo_face": None,
+              "trip_id": r["live"]["id"], "status": r["live"]["status"]} for r in live_now[:_STACK]]
+    week = [it for it in alive if (_aware(it["u"].created_at) or epoch) >= now - timedelta(days=7)]
+    src = [(it["u"].registration_source or "").strip().lower() for it in week]
     tiles = {
         "live": {"n": len(live_now),
                  "first": ({"name": live_now[0]["short"], "zone": live_now[0]["live"]["zone"],
-                            "trip_id": live_now[0]["live"]["id"]} if live_now else None)},
+                            "trip_id": live_now[0]["live"]["id"]} if live_now else None),
+                 "riders": stack},
         "asked_30d": {"n": len(asked), "AL": sum(1 for it in asked if it["market"] == "AL"),
                       "FL": sum(1 for it in asked if it["market"] == "FL")},
         "with_card": {"n": with_card, "without": len(alive) - with_card},
         "to_verify": sum(1 for it in alive if "por_verificar" in it["tabs"]),
+        "without_id": sum(1 for it in alive if "sin_id" in it["tabs"]),
+        "new_week": {"n": len(week), "web": src.count("web"), "panel": src.count("dispatch"),
+                     "app": sum(1 for s in src if s not in ("web", "dispatch"))},
     }
-    new_week = sum(1 for it in alive if (_aware(it["u"].created_at) or epoch) >= now - timedelta(days=7))
-    return {"now": _iso(now), "tab": tab, "sort": sort, "counts": counts, "tiles": tiles,
-            "total_accounts": len(alive), "new_7d": new_week,
+
+    # Where the face is in each photo shown (one AppConfig read; photos not
+    # looked at yet are queued and show centred until a later poll).
+    photos = {r["id"]: r["photo"] for r in page_rows + stack if r["photo"]}
+    if photos:
+        try:
+            faces = await photo_face.faces_for(db, photos)
+        except Exception as exc:  # noqa: BLE001 — a crop never breaks the list
+            logger.warning("[Riders] photo faces unavailable: %s", exc)
+            faces = {}
+        for r in page_rows + stack:
+            r["photo_face"] = faces.get(r["id"])
+
+    return {"now": _iso(now), "tab": tab, "sort": sort, "counts": counts,
+            "more_counts": more_counts, "tiles": tiles,
+            "total_accounts": len(alive), "new_7d": len(week),
             "page": page, "pages": pages, "size": size, "total": total, "rows": page_rows}

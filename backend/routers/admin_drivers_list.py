@@ -1,7 +1,7 @@
 """The panel's Conductores page, Lyft style (owner 2026-11-18, approved drawing
 https://claude.ai/artifact/3PRGKiMqbLtYVhYC8DdG5H — board "Conductores").
 
-  GET /admin/people/drivers?stage=&list=&state=&tier=&sort=&q=&page=
+  GET /admin/people/drivers?stage=&list=&state=&tier=&sort=&q=&page=&size=
       → the "Ahora" strip, the four stages of the road to driving, the list
         counts and one page (25) of drivers; the page asks every 15 s while
         it is open and visible
@@ -29,14 +29,23 @@ en route / arrived / in_trip) or online; > 180 s without a report = sin
 señal. The minutes to the next stop come from the free OSRM table the
 Inicio uses (cached 45 s per trip) and only for the page's rows.
 
+Modern page (owner 2026-12-14, approved drawing panel_redesign/conductores):
+each row also carries the driver's level (CLAUDE.md #109, see _levels_for)
+and the plate's state; `faces` = the photos of who is online for the strip;
+`stages[s].online` = the «En línea» tab inside a stage; `size` lets
+"Cargar más" grow the first page instead of paging.
+
 Read-only. A handful of queries for the whole roster, never one per driver.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -46,7 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.database import AppConfig, Document, Trip, User, Vehicle, get_db
 from routers.admin_home import _aware, _etas, _iso, _ok, _short_name
 from routers.admin_user_profile import _week_start
-from services import vehicle_tiers
+from services import driver_levels, vehicle_tiers
 from services.market_area import market_of
 from services.nearest_city import nearest_city
 from utils.helpers import ACTIVE_ACCOUNT_STATUSES, _abs_photo_url, _resolve_rider_display
@@ -60,6 +69,8 @@ LISTS = ("todos", "en_linea", "bloqueados", "desactivados", "eliminados")
 SORTS = ("en_linea", "nombre", "recientes", "ganancias")
 TIERS = ("standard", "compact", "electric_pro", "premium", "vip", "none")
 PAGE_SIZE = 25
+MAX_SIZE = 400              # "Cargar más" grows the first page up to this
+FACES = 8                   # photos in the "Ahora" strip
 
 _DELETED = ("deleted", "pending_deletion")
 _HIDDEN = ("blocked", "deactivated", *_DELETED)
@@ -175,6 +186,75 @@ def _matches(u, plate: str, term: str) -> bool:
             or term.replace(" ", "").replace("-", "") in plate.lower().replace(" ", "").replace("-", ""))
 
 
+# ── Levels (CLAUDE.md #109) ───────────────────────────────────────────────
+# The badge next to each approved driver. driver_levels works one driver at
+# a time (a few queries each), so the page never waits for a cold roster: it
+# shows what is known, waits a moment for a lookup already running, and a
+# background task fills the rest for the next poll (every 15 s). Fail-open:
+# a lookup that failed or did not finish yet = no badge, never a made-up one.
+_LEVEL_TTL_S = 600.0
+_LEVEL_WAIT_S = 0.6
+_LEVEL_FILL_S = 25.0
+_levels: dict[int, tuple[float, str]] = {}
+_level_fill: Optional[asyncio.Task] = None
+
+
+def _level_known(uid: int) -> Optional[str]:
+    hit = _levels.get(uid)
+    return hit[1] if hit and hit[0] > time.monotonic() else None
+
+
+async def _fill_levels(snaps: list) -> None:
+    """Own session: it outlives the request that started it."""
+    from models.database import SessionLocal
+    async with SessionLocal() as s:
+        for d in snaps:
+            try:
+                st = await driver_levels.driver_status(s, d)
+                _levels[d.id] = (time.monotonic() + _LEVEL_TTL_S, str(st["level"]))
+            except Exception as exc:
+                logger.warning("[Drivers] level of driver %s skipped: %s", d.id, exc)
+                try:
+                    await s.rollback()
+                except Exception:
+                    pass
+
+
+def _level_fill_done(task: asyncio.Task) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("[Drivers] levels fill cut short: %r", exc)
+
+
+async def _levels_for(users) -> dict[int, str]:
+    """Level key ("plata"/"oro"/"platino"/"elite") per driver id, only the
+    ones known now."""
+    global _level_fill
+    out = {u.id: lv for u in users if (lv := _level_known(u.id))}
+    missing = [u for u in users if u.id not in out]
+    if not missing:
+        return out
+    if _level_fill is None or _level_fill.done():
+        snaps = [SimpleNamespace(id=u.id, role="driver", average_rating=u.average_rating,
+                                 drive_state=u.drive_state, lat=u.lat, lng=u.lng)
+                 for u in missing]
+        _level_fill = asyncio.create_task(asyncio.wait_for(_fill_levels(snaps), _LEVEL_FILL_S))
+        _level_fill.add_done_callback(_level_fill_done)
+    await asyncio.wait({_level_fill}, timeout=_LEVEL_WAIT_S)
+    for u in missing:
+        lv = _level_known(u.id)
+        if lv:
+            out[u.id] = lv
+    return out
+
+
+def _photo(u) -> Optional[str]:
+    raw = getattr(u, "photo_url", None)
+    return (_abs_photo_url(raw) or None) if raw else None
+
+
 @router.get("/admin/people/drivers", dependencies=[Depends(_require_dispatch_auth)])
 async def admin_people_drivers(
     stage: Optional[str] = Query(None),
@@ -184,8 +264,11 @@ async def admin_people_drivers(
     sort: str = Query("en_linea"),
     q: str = Query("", max_length=80),
     page: int = Query(1, ge=1, le=1000),
+    size: int = Query(PAGE_SIZE, ge=1, le=MAX_SIZE),
     db: AsyncSession = Depends(get_db),
 ):
+    from routers.trips import _plate_state  # the rider's plate drawing rule (#108)
+
     stage = stage or None
     if stage is not None and stage not in STAGES:
         raise HTTPException(400, "stage")
@@ -305,10 +388,13 @@ async def admin_people_drivers(
         return r["account"] in _DELETED
 
     lists = {name: sum(1 for r in base if in_list(r, name)) for name in LISTS}
-    stages: dict[str, dict] = {s: {"n": 0} for s in STAGES}
+    stages: dict[str, dict] = {s: {"n": 0, "online": 0} for s in STAGES}
     for r in base:
         if r["stage"]:
             stages[r["stage"]]["n"] += 1
+            # «Todos» / «En línea» inside a stage (the tabs follow the stage).
+            if r["live"] != "desconectado":
+                stages[r["stage"]]["online"] += 1
     waiting = [last_upload.get(r["u"].id) or _aware(r["u"].created_at)
                for r in base if r["stage"] == "en_revision"]
     waiting = [w for w in waiting if w is not None]
@@ -322,6 +408,16 @@ async def admin_people_drivers(
         "en_viaje": sum(1 for r in live_now if r["live"] == "en_viaje"),
         "sin_senal": sum(1 for r in live_now if r["live"] == "sin_senal"),
     }
+    # Who is online, busiest first: the strip's stack of photos.
+    on_now = sorted((r for r in live_now if r["live"] != "desconectado"),
+                    key=lambda r: (_LIVE_RANK[r["live"]],
+                                   f"{r['u'].first_name or ''} {r['u'].last_name or ''}".lower()))
+    faces = [{
+        "id": r["u"].id,
+        "short": _short_name(f"{r['u'].first_name or ''} {r['u'].last_name or ''}") or f"#{r['u'].id}",
+        "photo_url": _photo(r["u"]),
+        "state": r["live"],
+    } for r in on_now[:FACES]]
     tier_counts = Counter((r["car_tier"] or "none") for r in base if r["account"] not in _DELETED)
 
     rows = [r for r in base if in_list(r, view_list) and (stage is None or r["stage"] == stage)]
@@ -344,9 +440,10 @@ async def admin_people_drivers(
             name_key(r)))
 
     total = len(rows)
-    pages = max(1, -(-total // PAGE_SIZE))
+    pages = max(1, -(-total // size))
     page = min(page, pages)
-    chunk = rows[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
+    chunk = rows[(page - 1) * size: page * size]
+    levels = await _levels_for([r["u"] for r in chunk if r["verification"] == "approved"])
 
     # Only the page's busy drivers get rider names and minutes.
     trips = {r["u"].id: busy[r["u"].id] for r in chunk if r["u"].id in busy}
@@ -390,7 +487,7 @@ async def admin_people_drivers(
             "name": f"{u.first_name or ''} {u.last_name or ''}".strip() or "Conductor",
             "short": _short_name(f"{u.first_name or ''} {u.last_name or ''}") or "Conductor",
             "phone": u.phone or "",
-            "photo_url": _abs_photo_url(u.photo_url) or None,
+            "photo_url": _photo(u),
             "rating": round(float(u.average_rating), 2) if u.average_rating else None,
             "account": r["account"],
             "verification": r["verification"],
@@ -403,7 +500,9 @@ async def admin_people_drivers(
                 "trip": trip,
             },
             "vehicle": ({"make": car.make, "model": car.model, "year": car.year,
-                         "color": car.color, "plate": car.plate} if car is not None else None),
+                         "color": car.color, "plate": car.plate,
+                         "plate_state": _plate_state(car, u) or None} if car is not None else None),
+            "level": levels.get(u.id),
             "car_tier": r["car_tier"],
             "tiers": _serves(r["car_tier"]),
             "zone": _zone(u),
@@ -425,13 +524,14 @@ async def admin_people_drivers(
         "filters": {"stage": stage, "list": view_list, "state": want_state if want_state != "ALL" else "all",
                     "tier": tier, "sort": sort, "q": q or ""},
         "strip": strip,
+        "faces": faces,
         "stages": stages,
         "lists": lists,
         "tiers": {t: int(tier_counts.get(t, 0)) for t in TIERS},
         "total": total,
         "page": page,
         "pages": pages,
-        "page_size": PAGE_SIZE,
+        "page_size": size,
         "rows": out,
     }
 

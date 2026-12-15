@@ -100,7 +100,7 @@ void main() {
       expect(u.queryParameters['radiuses']!.split(';').length, 5);
       expect('bearings='.allMatches(s).length, 1,
           reason: 'one bearings list, never the plain one beside it');
-      expect(u.queryParameters['annotations'], 'maxspeed');
+      expect(u.queryParameters['annotations'], 'maxspeed,congestion');
     });
   });
 

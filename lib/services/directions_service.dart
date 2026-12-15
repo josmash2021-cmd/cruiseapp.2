@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../map/nav_incidents.dart';
+import '../map/nav_traffic.dart';
 import '../map/speed_limits.dart';
 import '../models/lat_lng.dart';
 import '../config/mapbox_config.dart';
@@ -40,7 +41,14 @@ class RouteResult {
     this.estimated = false,
     this.speedLimits = SpeedLimits.empty,
     this.incidents = const [],
+    this.traffic = NavRouteTraffic.empty,
   });
+
+  /// The traffic on the route and its railway crossings (Mapbox
+  /// `driving-traffic` `congestion` + intersections' `railway_crossing`,
+  /// owner 2026-12-15) — the colours over the nav line and the crossbuck
+  /// badges. Google/OSRM routes carry none.
+  final NavRouteTraffic traffic;
 
   /// The posted speed limit along the route (Mapbox `maxspeed`; others and
   /// unknown streets = none) — the sign above the nav's mph box.
@@ -1111,6 +1119,7 @@ class DirectionsService {
         crossings: _parseMapboxCrossings(route),
         speedLimits: SpeedLimits.fromMapboxRoute(route),
         incidents: NavIncidents.fromMapboxRoute(route),
+        traffic: NavRouteTraffic.fromMapboxRoute(route),
       );
     } catch (_) {
       return null;
@@ -1147,7 +1156,9 @@ class DirectionsService {
       'https://api.mapbox.com/directions/v5/mapbox/$mbxProfile/'
       '$chain'
       '?geometries=geojson&overview=full&steps=true'
-      '${maxspeed ? '&annotations=maxspeed' : ''}'
+      // congestion (owner 2026-12-15): driving-traffic only, like maxspeed —
+      // one level per overview segment, for the nav traffic colours.
+      '${maxspeed ? '&annotations=maxspeed,congestion' : ''}'
       '${language != null ? '&language=$language' : ''}'
       '${corridor == null ? mapboxBearingsParam(originHeadingDeg, points.length) : mapboxSilentViaParams(corridor, originHeadingDeg: originHeadingDeg)}'
       '${mapboxExcludeParam(avoid)}'

@@ -27,6 +27,9 @@ import '../../map/nav_incident_badge.dart';
 import '../../map/nav_incidents.dart';
 import '../../map/nav_off_route.dart';
 import '../../map/nav_sign_badges.dart';
+import '../../map/nav_hazard_layer.dart';
+import '../../map/nav_traffic.dart';
+import '../../map/nav_traffic_line.dart';
 import '../../map/rider_arc.dart';
 import '../../map/route_fillet.dart';
 import '../../map/route_follower.dart';
@@ -911,6 +914,18 @@ class DriverNavViewState extends State<DriverNavView>
   SpeedLimits _limits = SpeedLimits.empty;
   int? _speedLimitMph;
 
+  // ── Traffic on the line, railway crossings and road works (owner
+  //    2026-12-15, "como Google/Lyft"): the congestion colours ride the
+  //    gold line (same trim, same curve); the crossbuck and the cone are
+  //    the signs' badge family on their own manager. From the route answer
+  //    ([RouteResult.traffic]) and, for the badges, the map's own tiles. ──
+  NavRouteTraffic _routeTraffic = NavRouteTraffic.empty;
+  late final NavTrafficLine _traffic = NavTrafficLine(width: _routeLine.width);
+  late final NavHazardLayer _hazards = NavHazardLayer(
+    pixelRatio: () => mounted ? _signPixelRatio : 3.0,
+    minZoom: _kSignsMinZoom,
+  );
+
   // ── Incidents on the route and "Evitar" (owner 2026-12-14, drawings
   //    https://claude.ai/artifact/UGbzFQrRvTbcPANofmB7e7 — the panel turns
   //    into the accident card —, 6WHpcmTZgxWTJwFsyTaLet / Qe7fUpYhWSFffaWy7ttQtQ
@@ -1337,6 +1352,8 @@ class DriverNavViewState extends State<DriverNavView>
         _incidentLayerState = null;
         _incidentDrawnSig = '';
         _altLine.forget();
+        _traffic.forget();
+        _hazards.forget();
         setState(() => _mapMounted = false);
         await surfaceRemoved();
       },
@@ -1442,6 +1459,9 @@ class DriverNavViewState extends State<DriverNavView>
     widget.onMapReady?.call();
     // The incidents ahead, on a new surface too.
     unawaited(_drawIncidents());
+    // Railway crossings and road works: their own layer, over the signs
+    // and under the incident badges and the car.
+    unawaited(_hazards.attach(ctrl, below: _incidentMgr?.id ?? _carMgr?.id));
   }
 
   /// The incidents' own annotation layer (rule 17: a full redraw is
@@ -2388,6 +2408,7 @@ class DriverNavViewState extends State<DriverNavView>
     // plan dropped any question and old route above.
     _setRouteIncidents(result.incidents,
         sameLine: identical(_routePts, result.points));
+    _setRouteTraffic(result.traffic);
   }
 
   /// A dead network is two different problems: with a line on the map the
@@ -2471,6 +2492,7 @@ class DriverNavViewState extends State<DriverNavView>
     // …and its incidents, the question and the old route kept for it.
     _evitarNewPlan();
     _setRouteIncidents(const [], sameLine: true);
+    _setRouteTraffic(NavRouteTraffic.empty);
     unawaited(_clearRouteAnnotation());
     unawaited(_drawDestPin());
     _recomputeNavPhase();
@@ -2505,6 +2527,7 @@ class DriverNavViewState extends State<DriverNavView>
         }
         _setRouteFurniture(nr.furniture, crossings: nr.crossings);
         _setRouteIncidents(nr.incidents, sameLine: true);
+        _setRouteTraffic(nr.traffic);
       }
     }
     _drawOnNext = true;
@@ -2593,6 +2616,7 @@ class DriverNavViewState extends State<DriverNavView>
         }
       }
     }
+    _hazards.trimTo(pts, _trimS);
   }
 
   /// Geometry-only rewrite of the drawn line (native annotation or web).
@@ -2616,6 +2640,7 @@ class DriverNavViewState extends State<DriverNavView>
       return;
     }
     await _routeLine.set(m, pts);
+    unawaited(_syncTraffic());
   }
 
   /// Swap the traffic-light / stop-sign set for the current route: each
@@ -2841,9 +2866,11 @@ class DriverNavViewState extends State<DriverNavView>
     final m = _map;
     if (m == null) {
       _routeLine.forget();
+      _traffic.forget();
       return;
     }
     await _routeLine.hide(m);
+    await _traffic.clear(m);
   }
 
   Future<void> _drawRoute() async {
@@ -2871,6 +2898,7 @@ class DriverNavViewState extends State<DriverNavView>
     if (pts.length < 2) return;
     // False before the style has loaded: onStyleLoaded draws it again.
     await _routeLine.set(m, pts);
+    unawaited(_syncTraffic(force: true));
   }
 
   /// The route as drawn: its corners rounded on the very curve the arrow
@@ -3447,6 +3475,8 @@ class DriverNavViewState extends State<DriverNavView>
         const Duration(seconds: 3)) {
       unawaited(_mergeTileSigns());
     }
+    // …and their level crossings and roads under works (self-throttled).
+    unawaited(_hazards.readTiles(_routePts, incidents: _incidents));
     _updateDriverAnnotation();
   }
 
@@ -4229,6 +4259,7 @@ class DriverNavViewState extends State<DriverNavView>
     final mgr = _signMgr;
     if (kIsWeb || map == null || mgr == null) return;
     final show = !_overview;
+    unawaited(_hazards.setShown(show));
     if (_signsShown == show) return;
     _signsShown = show;
     try {
@@ -4267,6 +4298,58 @@ class DriverNavViewState extends State<DriverNavView>
     if (_camState == _CamState.freeLook) return;
     setState(() => _camState = _CamState.freeLook);
     _syncArrowOwner();
+  }
+
+  // ─────────────────────────────────────────────
+  //  Traffic colours, railway crossings, road works (owner 2026-12-15)
+  // ─────────────────────────────────────────────
+
+  /// [t] (one answer's traffic) on the line drawn now. Called right after
+  /// [_setRouteIncidents]: its placed incidents carry the works notices.
+  void _setRouteTraffic(NavRouteTraffic t) {
+    _routeTraffic = t;
+    final route = _routePts;
+    try {
+      _traffic.setRuns(route, t.congestion.placeOn(route));
+    } catch (e) {
+      debugPrint('[NavTraffic] placing failed: $e');
+      _traffic.setRuns(route, const []);
+    }
+    if (route.length >= 2) {
+      _hazards.setRoute(route,
+          rails: t.railCrossings, incidents: _incidents, trimS: _trimS);
+    } else {
+      _hazards.clear();
+    }
+    unawaited(_syncTraffic(force: true));
+  }
+
+  /// The colours on what the gold line shows now — from the erase cursor
+  /// to its end, cut from the drawn curve ([_drawnSlice]). None while the
+  /// line draws itself on: they would sit on a line not there yet.
+  Future<void> _syncTraffic({bool force = false}) async {
+    final m = _map;
+    if (kIsWeb || m == null) return;
+    try {
+      final drawOn = _drawOnUntil;
+      if (!_routeLine.isShown ||
+          _routePts.length < 2 ||
+          (drawOn != null && DateTime.now().isBefore(drawOn))) {
+        await _traffic.clear(m);
+        return;
+      }
+      await _traffic.sync(
+        m,
+        route: _routePts,
+        from: _trimS,
+        to: _drawEndS,
+        slice: _drawnSlice,
+        aboveLayerId: _routeLine.layerId,
+        force: force,
+      );
+    } catch (e) {
+      debugPrint('[NavTraffic] sync failed: $e');
+    }
   }
 
   // ─────────────────────────────────────────────
@@ -4809,6 +4892,7 @@ class DriverNavViewState extends State<DriverNavView>
         furniture: [for (final e in _furniture) e.f],
         crossings: _routeCrossings,
         incidents: _incidents,
+        traffic: _routeTraffic,
         etaSecs: _remainSecs > 0 ? _remainSecs : null,
       );
 
@@ -4850,6 +4934,7 @@ class DriverNavViewState extends State<DriverNavView>
     _placeArrowOnRoute();
     _updateManeuvers(car);
     _setRouteIncidents(b.incidents, sameLine: true, car: car);
+    _setRouteTraffic(b.traffic);
     _reportNavRoute(etaSeconds: _remainSecs > 0 ? _remainSecs : b.etaSecs);
     _recomputeNavPhase();
     if (mounted) setState(() {});
@@ -4955,7 +5040,9 @@ class DriverNavViewState extends State<DriverNavView>
     final parts = <String>[
       if (i.lanesBlocked != null && i.lanesBlocked! > 0)
         s.navLanesClosed(i.lanesBlocked!),
-      if (i.closed && i.kind != NavIncidentKind.roadClosure)
+      if (i.closed &&
+          i.kind != NavIncidentKind.roadClosure &&
+          i.kind != NavIncidentKind.constructionClosure)
         s.navRoadClosedShort,
       if (i.lengthM != null && i.lengthM! >= 160)
         s.navIncidentFor(_distLabel(i.lengthM!)),
@@ -6173,6 +6260,7 @@ class _RouteBundle {
     required this.furniture,
     required this.crossings,
     required this.incidents,
+    this.traffic = NavRouteTraffic.empty,
     this.etaSecs,
   });
 
@@ -6184,6 +6272,7 @@ class _RouteBundle {
         furniture = r.furniture,
         crossings = r.crossings,
         incidents = r.incidents,
+        traffic = r.traffic,
         etaSecs = r.durationSeconds;
 
   final List<LatLng> points;
@@ -6193,5 +6282,6 @@ class _RouteBundle {
   final List<NavFurniture> furniture;
   final List<LatLng> crossings;
   final List<NavIncident> incidents;
+  final NavRouteTraffic traffic;
   final int? etaSecs;
 }

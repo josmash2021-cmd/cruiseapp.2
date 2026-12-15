@@ -35,7 +35,10 @@ class NavIncidentBadge {
   static const double _border = 2;
 
   static Color colorOf(NavIncidentKind kind) => switch (kind) {
-        NavIncidentKind.accident || NavIncidentKind.roadClosure => red,
+        NavIncidentKind.accident ||
+        NavIncidentKind.roadClosure ||
+        NavIncidentKind.constructionClosure =>
+          red,
         NavIncidentKind.laneRestriction ||
         NavIncidentKind.disabledVehicle =>
           orange,
@@ -46,6 +49,10 @@ class NavIncidentBadge {
         NavIncidentKind.roadClosure => Icons.block_rounded,
         NavIncidentKind.laneRestriction => Icons.warning_amber_rounded,
         NavIncidentKind.disabledVehicle => Icons.directions_car_filled_rounded,
+        // Closed BY road works (owner 2026-12-15): red like every closure,
+        // the works glyph instead of the bar — never mistaken for the
+        // plain closure.
+        NavIncidentKind.constructionClosure => Icons.construction_rounded,
       };
 
   /// Paints the badge in a [width] × [height] box at the canvas origin.

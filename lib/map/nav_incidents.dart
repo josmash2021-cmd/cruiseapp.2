@@ -6,8 +6,21 @@ import '../utils/route_splice.dart';
 /// https://claude.ai/artifact/UGbzFQrRvTbcPANofmB7e7): the ones that stop
 /// or slow the car where it drives. Congestion, construction notices,
 /// weather and the rest still ride the route ([NavIncident.kind] null) but
-/// get no badge and no card.
-enum NavIncidentKind { accident, roadClosure, laneRestriction, disabledVehicle }
+/// get no badge and no card — an open construction notice is drawn as the
+/// cone of the sign family instead ([NavIncident.construction], owner
+/// 2026-12-15, lib/map/nav_hazards.dart).
+///
+/// [constructionClosure] (owner 2026-12-15): the road is closed BY works —
+/// a `road_closure` whose sub-type or text says construction, or a
+/// `construction` notice with `closed: true`. It stops the car like any
+/// closure (card, "Evitar"), with its own red works badge.
+enum NavIncidentKind {
+  accident,
+  roadClosure,
+  laneRestriction,
+  disabledVehicle,
+  constructionClosure,
+}
 
 /// One Mapbox incident on the route, placed along it.
 ///
@@ -30,6 +43,7 @@ class NavIncident {
     this.closed = false,
     this.lengthM,
     this.roadName = '',
+    this.construction = false,
   });
 
   final String id;
@@ -63,6 +77,11 @@ class NavIncident {
   /// The first `affected_road_names` entry ("I 95 North"), or ''.
   final String roadName;
 
+  /// Road works cause it: type `construction`, or a sub-type / text that
+  /// says so (Mapbox answers a works lane closure as `lane_restriction`
+  /// with `sub_type: CONSTRUCTION`, live 2026-12-15).
+  final bool construction;
+
   /// It gets a badge on the map and a card in the panel.
   bool get shown => kind != null;
 
@@ -81,6 +100,7 @@ class NavIncident {
         closed: closed,
         lengthM: lengthM,
         roadName: roadName,
+        construction: construction,
       );
 }
 
@@ -104,6 +124,42 @@ class NavIncidents {
         'disabled_vehicle' => NavIncidentKind.disabledVehicle,
         _ => null,
       };
+
+  /// [kindOf] with the works rule: a closure caused by construction, or a
+  /// construction notice that closes the road, is [constructionClosure].
+  /// An open construction notice stays null (the cone, not a card).
+  static NavIncidentKind? kindFor(String type,
+      {bool closed = false, bool construction = false}) {
+    if (type == 'road_closure' && construction) {
+      return NavIncidentKind.constructionClosure;
+    }
+    if (type == 'construction' && closed) {
+      return NavIncidentKind.constructionClosure;
+    }
+    return kindOf(type);
+  }
+
+  static final RegExp _worksWords =
+      RegExp(r'construction|road ?works?|work zone|obras', caseSensitive: false);
+
+  /// Road works cause the incident ([NavIncident.construction]).
+  static bool isConstruction(Map raw) {
+    final type = (raw['type'] ?? '').toString();
+    if (type == 'construction') return true;
+    for (final k in const ['sub_type', 'sub_type_description']) {
+      final v = raw[k];
+      if (v is String && _worksWords.hasMatch(v)) return true;
+    }
+    // Only a closure reads its text: a lane restriction or an accident
+    // "near the construction" is not caused by it.
+    if (type == 'road_closure') {
+      for (final k in const ['description', 'long_description']) {
+        final v = raw[k];
+        if (v is String && _worksWords.hasMatch(v)) return true;
+      }
+    }
+    return false;
+  }
 
   /// Every incident of one Mapbox route object (`geometries=geojson`,
   /// `overview=full`), with its place along the route's overview line —
@@ -195,19 +251,22 @@ class NavIncidents {
     }
     final names = raw['affected_road_names'];
     final len = raw['length'];
+    final closed = raw['closed'] == true;
+    final works = isConstruction(raw);
     return NavIncident(
       id: id.isEmpty ? '$type@${at.latitude},${at.longitude}' : id,
       type: type,
-      kind: kindOf(type),
+      kind: kindFor(type, closed: closed, construction: works),
       at: at,
       s: cum[i0],
       endS: cum[i1],
       description: (raw['description'] ?? '').toString(),
       impact: (raw['impact'] ?? '').toString(),
       lanesBlocked: lanes,
-      closed: raw['closed'] == true,
+      closed: closed,
       lengthM: len is num && len > 0 ? len.toDouble() : null,
       roadName: names is List && names.isNotEmpty ? names.first.toString() : '',
+      construction: works,
     );
   }
 

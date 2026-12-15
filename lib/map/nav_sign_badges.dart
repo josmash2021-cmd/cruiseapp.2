@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'nav_hazards.dart';
+
 /// The traffic lights and stop signs of the driver's navigation, as one
 /// family of round badges (owner 2026-12-14, drawings
 /// https://claude.ai/artifact/6WHpcmTZgxWTJwFsyTaLet and
@@ -16,6 +18,10 @@ import 'package:flutter/material.dart';
 /// device's own pixel ratio, so at `iconSize` 1 the annotation is exactly
 /// [width] × [height] points and sharp. Anchor BOTTOM: the point's tip sits
 /// on the crossing.
+///
+/// The same family carries the route's hazards (owner 2026-12-15,
+/// [paintHazard]): a railroad crossbuck on its post where the route
+/// crosses rails, and an orange traffic cone at road works.
 class NavSignBadge {
   NavSignBadge._();
 
@@ -39,6 +45,27 @@ class NavSignBadge {
   /// [stopTextStyle] is the face of the word STOP (Inter 900 in the app);
   /// without it the platform's black weight.
   static void paint(Canvas canvas, {required bool stop, TextStyle? stopTextStyle}) {
+    _paintDisc(canvas);
+    if (stop) {
+      _paintStop(canvas, stopTextStyle);
+    } else {
+      _paintLight(canvas);
+    }
+  }
+
+  /// A hazard on the route in the same badge: the crossbuck or the cone.
+  static void paintHazard(Canvas canvas, NavHazardKind kind) {
+    _paintDisc(canvas);
+    switch (kind) {
+      case NavHazardKind.railCrossing:
+        _paintCrossbuck(canvas);
+      case NavHazardKind.construction:
+        _paintCone(canvas);
+    }
+  }
+
+  /// The point, the shadow, the white ring and the navy face.
+  static void _paintDisc(Canvas canvas) {
     // The point under the disc, its tip at the bottom edge of the box.
     final tip = Path()
       ..moveTo(_c.dx - 5, _c.dy + _r - 3)
@@ -62,11 +89,95 @@ class NavSignBadge {
     );
     canvas.drawCircle(_c, _r, Paint()..color = Colors.white);
     canvas.drawCircle(_c, _r - _border, Paint()..color = navy);
-    if (stop) {
-      _paintStop(canvas, stopTextStyle);
-    } else {
-      _paintLight(canvas);
+  }
+
+  static const Color coneOrange = Color(0xFFFF8A1F);
+  static const Color coneShade = Color(0xFFD96A0B);
+
+  /// The US railroad crossbuck: two white blades crossed in an X on a
+  /// short white post, each blade edged dark with a dashed line for its
+  /// lettering — a sign, never read as a plain "X / closed".
+  static void _paintCrossbuck(Canvas canvas) {
+    final centre = _c + const Offset(0, -1.5);
+    // The post, from the crossing of the blades down.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTRB(_c.dx - 1.1, centre.dy, _c.dx + 1.1, _c.dy + 11.5),
+        const Radius.circular(1.1),
+      ),
+      Paint()..color = Colors.white,
+    );
+    const half = 9.0; // half a blade
+    const thick = 4.4;
+    for (final angle in const [-0.70, 0.70]) {
+      canvas.save();
+      canvas.translate(centre.dx, centre.dy);
+      canvas.rotate(angle);
+      final blade = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset.zero, width: half * 2, height: thick),
+        const Radius.circular(0.9),
+      );
+      canvas.drawRRect(blade, Paint()..color = Colors.white);
+      // The dark edge: where the second blade crosses the first, the edge
+      // shows the overlap like the real sign.
+      canvas.drawRRect(
+        blade.deflate(0.35),
+        Paint()
+          ..color = const Color(0xFF1C2233)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.6,
+      );
+      // The lettering, as short dashes either side of the crossing.
+      final ink = Paint()
+        ..color = const Color(0xFF1C2233)
+        ..strokeWidth = 0.9
+        ..strokeCap = StrokeCap.round;
+      for (final x in const [-7.0, -5.2, -3.4, 3.4, 5.2, 7.0]) {
+        canvas.drawLine(Offset(x - 0.55, 0), Offset(x + 0.55, 0), ink);
+      }
+      canvas.restore();
     }
+  }
+
+  /// An orange traffic cone on its base, two white reflective bands, the
+  /// right side a shade darker so it reads round.
+  static void _paintCone(Canvas canvas) {
+    const top = 7.6, bottom = 26.0;
+    const topHalf = 2.1, bottomHalf = 7.0;
+    final cone = Path()
+      ..moveTo(_c.dx - topHalf, top + 1.2)
+      ..quadraticBezierTo(_c.dx, top - 0.8, _c.dx + topHalf, top + 1.2)
+      ..lineTo(_c.dx + bottomHalf, bottom)
+      ..lineTo(_c.dx - bottomHalf, bottom)
+      ..close();
+    // The base plate, under the cone.
+    final base = RRect.fromRectAndRadius(
+      Rect.fromLTRB(_c.dx - 8.2, bottom - 0.6, _c.dx + 8.2, bottom + 2.4),
+      const Radius.circular(1.2),
+    );
+    canvas.drawRRect(base, Paint()..color = coneShade);
+    canvas.drawPath(cone, Paint()..color = coneOrange);
+    canvas.save();
+    canvas.clipPath(cone);
+    // The shaded right half.
+    canvas.drawRect(
+      Rect.fromLTRB(_c.dx + 0.6, top - 2, _c.dx + bottomHalf + 1, bottom),
+      Paint()..color = Colors.black.withValues(alpha: 0.14),
+    );
+    // Two reflective bands.
+    final band = Paint()..color = Colors.white;
+    canvas.drawRect(Rect.fromLTRB(0, 12.6, NavSignBadge.width, 15.2), band);
+    canvas.drawRect(Rect.fromLTRB(0, 18.6, NavSignBadge.width, 21.4), band);
+    canvas.restore();
+    // A thin light edge on the lit side.
+    canvas.drawLine(
+      Offset(_c.dx - topHalf + 0.3, top + 1.6),
+      Offset(_c.dx - bottomHalf + 0.9, bottom - 0.6),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.35)
+        ..strokeWidth = 0.7
+        ..strokeCap = StrokeCap.round,
+    );
   }
 
   static void _paintLight(Canvas canvas) {
@@ -155,14 +266,26 @@ class NavSignBadge {
     required bool stop,
     required double pixelRatio,
     TextStyle? stopTextStyle,
-  }) async {
+  }) =>
+      _rasterize(pixelRatio,
+          (c) => paint(c, stop: stop, stopTextStyle: stopTextStyle));
+
+  /// A hazard badge ([paintHazard]) as a PNG, same box, same anchor.
+  static Future<Uint8List?> rasterizeHazard({
+    required NavHazardKind kind,
+    required double pixelRatio,
+  }) =>
+      _rasterize(pixelRatio, (c) => paintHazard(c, kind));
+
+  static Future<Uint8List?> _rasterize(
+      double pixelRatio, void Function(Canvas canvas) draw) async {
     final ratio = pixelRatio.isFinite ? pixelRatio.clamp(1.0, 4.0) : 3.0;
     try {
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder,
           Rect.fromLTWH(0, 0, width * ratio, height * ratio));
       canvas.scale(ratio);
-      paint(canvas, stop: stop, stopTextStyle: stopTextStyle);
+      draw(canvas);
       final img = await recorder
           .endRecording()
           .toImage((width * ratio).round(), (height * ratio).round());

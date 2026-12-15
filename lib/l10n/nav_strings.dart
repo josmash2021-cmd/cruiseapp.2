@@ -24,6 +24,7 @@ extension NavStrings on S {
         NavIncidentKind.roadClosure => 'Calle cerrada a $dist',
         NavIncidentKind.laneRestriction => 'Carril cerrado a $dist',
         NavIncidentKind.disabledVehicle => 'Carro detenido a $dist',
+        NavIncidentKind.constructionClosure => 'Cerrada por obras a $dist',
       };
     }
     return switch (kind) {
@@ -31,6 +32,8 @@ extension NavStrings on S {
       NavIncidentKind.roadClosure => 'Road closed in $dist',
       NavIncidentKind.laneRestriction => 'Lane closed in $dist',
       NavIncidentKind.disabledVehicle => 'Stalled car in $dist',
+      NavIncidentKind.constructionClosure =>
+        'Closed for construction in $dist',
     };
   }
 
@@ -63,6 +66,7 @@ extension NavStrings on S {
         NavIncidentKind.roadClosure => 'evita la calle cerrada',
         NavIncidentKind.laneRestriction => 'evita el carril cerrado',
         NavIncidentKind.disabledVehicle => 'evita el carro detenido',
+        NavIncidentKind.constructionClosure => 'evita las obras',
       };
     }
     return switch (kind) {
@@ -70,6 +74,7 @@ extension NavStrings on S {
       NavIncidentKind.roadClosure => 'avoids the closed road',
       NavIncidentKind.laneRestriction => 'avoids the closed lane',
       NavIncidentKind.disabledVehicle => 'avoids the stalled car',
+      NavIncidentKind.constructionClosure => 'avoids the construction',
     };
   }
 

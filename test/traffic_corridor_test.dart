@@ -60,7 +60,7 @@ void main() {
       final before = 'https://api.mapbox.com/directions/v5/mapbox/driving-traffic/'
           '${origin.longitude},${origin.latitude};${stop.longitude},${stop.latitude};'
           '${dest.longitude},${dest.latitude}'
-          '?geometries=geojson&overview=full&steps=true&annotations=maxspeed'
+          '?geometries=geojson&overview=full&steps=true&annotations=maxspeed,congestion'
           '&language=es'
           '${DirectionsService.mapboxBearingsParam(90, 3)}'
           '&access_token=tok';

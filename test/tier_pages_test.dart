@@ -343,4 +343,52 @@ void main() {
       expect(find.text('−\$10'), findsOneWidget);
     });
   });
+
+  // Owner 2026-12-15, "el mapa pega del carro": VIP's top-view SUV hangs
+  // below the specs; the map has to start past its rear, never over it.
+  for (final w in const [360.0, 390.0, 430.0]) {
+    testWidgets('VIP page: the map starts below the SUV at $w', (t) async {
+      t.view.physicalSize = Size(w * 3, (w == 360 ? 800 : 844) * 3);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      final s = S(const Locale('es'));
+      final o = _option('suburban');
+      const mapKey = Key('vip-map');
+      await t.pumpWidget(MaterialApp(
+        locale: const Locale('es'),
+        localizationsDelegates: const [
+          S.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: const [Locale('es'), Locale('en')],
+        home: Scaffold(
+          body: TierShowcaseMorph(
+            t: 1,
+            origin: const Rect.fromLTWH(14, 400, 362, kTierBigCardHeight),
+            fromCard: true,
+            originContent: const SizedBox(),
+            car: const SizedBox(),
+            vip: true,
+            header: s.tierPageHeader('VIP'),
+            kicker: s.tierPageKicker('suburban'),
+            title: s.tierPageTitle('suburban'),
+            subtitle: s.tierPageSubtitle('suburban'),
+            specs: tierSpecs(s, 'suburban', o.capacity),
+            price: TierPriceBlock(price: TierPrice.of(o), freeLabel: s.free),
+            selectLabel: s.selectTierLabel('VIP'),
+            mapCard: const SizedBox.expand(key: mapKey),
+            interactive: true,
+          ),
+        ),
+      ));
+      await t.pump(const Duration(milliseconds: 50));
+      final car = t.getRect(find.byType(TierTopViewCar));
+      final map = t.getRect(find.byKey(mapKey));
+      expect(map.height, greaterThan(90));
+      expect(map.top - car.bottom, greaterThanOrEqualTo(12),
+          reason: 'car bottom ${car.bottom}, map top ${map.top}');
+    });
+  }
 }

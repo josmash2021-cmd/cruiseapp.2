@@ -763,6 +763,9 @@ List<TierSpec> tierSpecs(S s, String optionId, int capacity) {
 }
 
 /// The VIP's photo from above (only VIP has one): the Suburban in
+/// How far VIP's top-view SUV hangs below the specs on its page.
+const double _kVipCarOverhang = 24;
+
 /// suburban.png, cropped to the car. Takes the height it is given.
 class TierTopViewCar extends StatelessWidget {
   const TierTopViewCar({super.key});
@@ -1661,7 +1664,7 @@ class TierShowcaseMorph extends StatelessWidget {
                   Positioned(
                     right: -50 - 170 * (1 - carIn),
                     top: 0,
-                    bottom: -24,
+                    bottom: -_kVipCarOverhang,
                     child: Opacity(
                       opacity: carIn,
                       child: Transform.scale(
@@ -1686,7 +1689,10 @@ class TierShowcaseMorph extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              // The SUV hangs [_kVipCarOverhang] below the specs: the map
+              // starts past it, never over its rear (owner 2026-12-15, "el
+              // mapa pega del carro"). A short phone takes it from the map.
+              const SizedBox(height: _kVipCarOverhang + 18),
               Expanded(child: _mapArea(mapIn)),
               const SizedBox(height: 12),
               _bar(barIn),

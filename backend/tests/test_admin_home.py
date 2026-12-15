@@ -183,6 +183,51 @@ async def test_attention_chats_and_payouts(client, db, test_rider, test_driver):
 
 
 @pytest.mark.asyncio
+async def test_calm_home_extras(client, db, test_rider, test_driver, monkeypatch):
+    """The calm Inicio (owner 2026-12-15): real photos, free drivers near a
+    ride searching, when a reservation offers itself, and where riders are
+    most active — the nearest town of the hottest cell, never a position."""
+    rider, _ = test_rider
+    driver, _ = test_driver
+    rider.photo_url = "https://firebasestorage.googleapis.com/r.jpg"
+    driver.photo_url = "https://firebasestorage.googleapis.com/d.jpg"
+    driver.lat, driver.lng = 33.50, -86.82
+    driver.is_online = True
+    driver.last_active_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    searching = _trip(rider.id, None, "requested", created_at=now - timedelta(minutes=2))
+    soon = _trip(rider.id, None, "scheduled", created_at=now - timedelta(days=1),
+                 scheduled_at=now + timedelta(hours=2, minutes=30))
+    later = _trip(rider.id, None, "scheduled", created_at=now - timedelta(days=1),
+                  scheduled_at=now + timedelta(hours=9))
+    web = _trip(rider.id, driver.id, "scheduled_accepted", created_at=now - timedelta(days=1),
+                scheduled_at=now + timedelta(hours=5), guest_first_name="Ana")
+    db.add_all([searching, soon, later, web])
+    await db.commit()
+
+    async def hot_cells(_db):
+        return [{"lat": 26.01, "lng": -80.15, "w": 2.0, "market": "FL"},
+                {"lat": 26.20, "lng": -80.30, "w": 1.0, "market": "FL"}]
+    monkeypatch.setattr(admin_home, "_heat", hot_cells)
+
+    body = (await client.get("/admin/home", headers=_dispatch_headers())).json()
+    live = {t["id"]: t for t in body["live"]}
+    s = live[searching.id]
+    assert s["rider_photo"] == rider.photo_url and s["driver_photo"] is None
+    assert s["near"]["free"] == 1          # the online free driver ~3 km away
+    res = {r["id"]: r for r in body["reservations"]}
+    assert res[soon.id]["urgent"] is True and res[later.id]["urgent"] is False
+    # Booked a day ahead: the dispatcher offers it 2 h before.
+    assert res[soon.id]["offer_time"] and res[soon.id]["offer_time"].endswith(("CST", "CDT"))
+    assert res[soon.id]["pickup"] == {"lat": BIRMINGHAM[0], "lng": BIRMINGHAM[1]}
+    # A web booking never shows the system user's photo; its driver's does.
+    assert res[web.id]["rider_photo"] is None and res[web.id]["driver_photo"] == driver.photo_url
+    assert res[web.id]["urgent"] is False and res[web.id]["offer_time"] is None
+    assert body["busiest"]["FL"]["name"] and body["busiest"]["FL"]["w"] == 2.0
+    assert "lat" not in body["busiest"]["FL"]
+
+
+@pytest.mark.asyncio
 async def test_failed_charge_listed(client, db, test_rider):
     rider, _ = test_rider
     t = _trip(rider.id, None, "completed", payment_status="failed", fare=23.4)
@@ -248,6 +293,12 @@ def test_home_chunk_contract():
     assert "aA as useVerificationQueue" in home
     # Asks only while the tab is visible.
     assert 'document.visibilityState==="visible"' in home
+    # Calm Inicio (2026-12-15): every item of "Necesita atención" acts right
+    # there with the same reassign calls as Viajes / Reservas (#88/#96).
+    assert "apiPost(`/admin/trips/${t.id}/reassign`" in home
+    assert "apiGet(`/admin/reservations/${t.id}/drivers`" in home
+    # Red only for what is urgent; gold only for the actions and the hour now.
+    assert "CORAL" not in home and ".ch-hours i.now{background:${GOLD}}" in home
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
@@ -259,14 +310,15 @@ def test_chunks_parse(tmp_path):
         assert r.returncode == 0, r.stderr
 
 
-def test_quiet_driver_is_faded_not_grey():
-    """Grey read as "En viaje" (owner 2026-11-16): a driver whose app stopped
-    reporting keeps his own colour, faded, and the legend says "Sin señal"."""
-    from pathlib import Path
-    home = (Path(__file__).resolve().parents[1] / "dispatch_panel" / "assets" / "home-Cruise2026.js").read_text(encoding="utf-8")
-    assert ".ch-drv.stale path{fill:#8A8A94}" not in home
-    assert ".ch-drv.stale svg,.ch-drv.stale .ch-halo{opacity:.38}" in home
-    assert '"Sin señal")' in home and "function quietFor(iso)" in home
+def test_arrow_colors_by_state():
+    """Calm Inicio (owner 2026-12-15): state colours ONLY on the map arrows —
+    gold free, blue picking up, green on a trip, grey without signal (green
+    now says "En viaje", so grey no longer reads as it, unlike 2026-11-16)."""
+    home = (ASSETS / "home-Cruise2026.js").read_text(encoding="utf-8")
+    for css in (".ch-drv circle{fill:${GOLD}", ".ch-drv.pk circle{fill:${BLUE}",
+                ".ch-drv.ot circle{fill:${GREEN}", ".ch-drv.stale circle{fill:${GREY}"):
+        assert css in home, css
+    assert '[GREY,"Sin señal"]' in home and "function quietFor(iso)" in home
 
 
 def test_inicio_drivers_move_live():

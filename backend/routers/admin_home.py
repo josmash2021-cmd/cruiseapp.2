@@ -30,8 +30,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import Cashout, SupportChat, SupportMessage, Trip, User, get_db
 from services import booking_now, local_zone, pickup_eta, rider_heat, trip_nav_route
+from services.nearest_city import nearest_city
 from services.market_area import MARKET_ZONE, market_of
-from utils.helpers import ACTIVE_ACCOUNT_STATUSES, _resolve_rider_display, is_real_reservation
+from utils.helpers import (ACTIVE_ACCOUNT_STATUSES, _abs_photo_url, _haversine,
+                           _resolve_rider_display, is_real_reservation)
 from utils.security import _require_dispatch_auth
 
 router = APIRouter()
@@ -60,6 +62,8 @@ _ETA_TTL_S = 45.0
 _ETA_BUDGET_S = 3.5
 _HEAT_TTL_S = 10.0
 _TODAY_TTL_S = 30.0
+_NEAR_KM = 25.0                           # "N conductores libres cerca" of a ride searching
+_URGENT_RESERVATION = timedelta(hours=3)  # "sale en menos de 3 h" (the Reservas page's _SOON)
 
 _TIERS = {"sedan": "Sedan", "comfort": "Comfort", "premium": "Premium", "vip": "VIP",
           "suv": "SUV", "xl": "XL", "electric": "Electric"}
@@ -100,6 +104,23 @@ def _user_short(user: Optional[User]) -> str:
     if user is None:
         return ""
     return _short_name(f"{user.first_name or ''} {user.last_name or ''}")
+
+
+def _photo(user: Optional[User]) -> Optional[str]:
+    """The profile photo the page draws (initials when there is none)."""
+    if user is None or not user.photo_url:
+        return None
+    return _abs_photo_url(user.photo_url) or None
+
+
+def _is_guest(t: Trip) -> bool:
+    # A web booking shares one system user: its photo is nobody's.
+    return bool(t.guest_first_name or t.guest_last_name or t.guest_phone)
+
+
+def _is_stale(u: User, now: datetime) -> bool:
+    last = _aware(u.last_active_at)
+    return last is None or (now - last).total_seconds() > _STALE_DRIVER_S
 
 
 def _tier(vehicle_type: Optional[str]) -> str:
@@ -310,6 +331,8 @@ async def admin_home(db: AsyncSession = Depends(get_db)):
             "rider": _short_name(rider_name),
             "driver": _user_short(driver_user) or None,
             "driver_id": t.driver_id,
+            "rider_photo": None if _is_guest(t) else _photo(users.get(t.rider_id) if t.rider_id else None),
+            "driver_photo": _photo(driver_user),
             "tier": _tier(t.vehicle_type),
             "from": _place(t.pickup_address, t),
             "to": _place(t.dropoff_address, t),
@@ -318,7 +341,17 @@ async def admin_home(db: AsyncSession = Depends(get_db)):
             if sched is None:
                 continue
             day, clock = _day_time(sched, t.pickup_lat, t.pickup_lng, now)
-            reservations.append({**base, "at": _iso(sched), "day": day, "time": clock})
+            item = {**base, "at": _iso(sched), "day": day, "time": clock,
+                    "pickup": {"lat": t.pickup_lat, "lng": t.pickup_lng},
+                    "urgent": not t.driver_id and sched - now <= _URGENT_RESERVATION,
+                    "offer_time": None}
+            if not t.driver_id:
+                # When the server's own dispatcher offers it (the Reservas page's rule).
+                from routers.admin_reservations import _dispatch_at
+                when = _dispatch_at(t, sched)
+                if when > now:
+                    item["offer_time"] = _day_time(when, t.pickup_lat, t.pickup_lng, now)[1]
+            reservations.append(item)
             continue
         if t.status == "requested":
             kind, since = "search", t.created_at
@@ -341,9 +374,23 @@ async def admin_home(db: AsyncSession = Depends(get_db)):
                 to = (t.pickup_lat, t.pickup_lng) if kind == "pickup" else (t.dropoff_lat, t.dropoff_lng)
                 if _ok(*to):
                     jobs.append((t.id, kind, (driver_user.lat, driver_user.lng), to))
+    # A ride searching: how many free drivers are near, and the closest one's
+    # minutes by the streets (OSRM, free; display only — the dispatch decides).
+    free = [u for u in online if u.id not in busy and _ok(u.lat, u.lng) and not _is_stale(u, now)]
+    for item in live:
+        if item["kind"] != "search" or not _ok(item["pickup"]["lat"], item["pickup"]["lng"]):
+            continue
+        p = (float(item["pickup"]["lat"]), float(item["pickup"]["lng"]))
+        near = sorted((_haversine(float(u.lat), float(u.lng), *p), u.id, u) for u in free)
+        near = [x for x in near if x[0] <= _NEAR_KM]
+        item["near"] = {"free": len(near), "eta_min": None}
+        if near:
+            jobs.append((item["id"], "near", (float(near[0][2].lat), float(near[0][2].lng)), p))
     etas = await _etas(jobs)
     for item in live:
         item["eta_min"] = etas.get((item["id"], item["kind"]))
+        if "near" in item:
+            item["near"]["eta_min"] = etas.get((item["id"], "near"))
     # When the driver's own navigation line last changed (CLAUDE.md #127):
     # only the stamp, the panel asks /admin/trips/{id}/live for the line
     # when it changes (owner 2026-12-14, drawing 3yHLcHAqHwHpN2JNQfxamn).
@@ -373,7 +420,7 @@ async def admin_home(db: AsyncSession = Depends(get_db)):
             "market": market_of(u.lat, u.lng) or "other",
             "busy": u.id in busy,
             "trip_id": busy.get(u.id),
-            "stale": last is None or (now - last).total_seconds() > _STALE_DRIVER_S,
+            "stale": _is_stale(u, now),
             "last_seen": last.isoformat() if last else None,
         })
 
@@ -405,6 +452,7 @@ async def admin_home(db: AsyncSession = Depends(get_db)):
                 "user_id": u.id if u else None,
                 "name": _user_short(u) or "Un usuario",
                 "role": (u.role if u else None) or msg.sender_role,
+                "photo": _photo(u),
                 "since": _iso(at),
             })
         chats_out.sort(key=lambda c: c["since"])
@@ -452,6 +500,17 @@ async def admin_home(db: AsyncSession = Depends(get_db)):
     except Exception as e:
         logger.warning("[AdminHome] booking-now count unavailable: %s", e)
 
+    # Where riders are most active, per state: the hottest ~400 m cell's
+    # nearest town (offline table, never a rider's position — CLAUDE.md #67).
+    heat = await _heat(db)
+    busiest: dict[str, dict] = {}
+    for c in heat:  # hottest first
+        if c["market"] in busiest:
+            continue
+        town = nearest_city(c["lat"], c["lng"])
+        if town:
+            busiest[c["market"]] = {"name": town[1], "w": c["w"]}
+
     return {
         "now": _iso(now),
         "drivers": drivers,
@@ -459,7 +518,8 @@ async def admin_home(db: AsyncSession = Depends(get_db)):
         "reservations": reservations,
         "attention": {"chats": chats_out, "charges": charges, "payouts": payouts},
         "pidiendo": pidiendo,
-        "heat": await _heat(db),
+        "heat": heat,
+        "busiest": busiest,
         "today": await _today(db, now),
     }
 

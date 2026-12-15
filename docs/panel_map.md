@@ -1,0 +1,55 @@
+# Mapa del panel de despacho
+
+Dónde vive cada cosa del panel, para ir directo al archivo correcto sin
+buscar. Todo está en `backend/dispatch_panel/assets/`.
+
+El panel son chunks **escritos o parchados a mano**. No se reconstruyen
+desde React (regla 30 de CLAUDE.md). Los chunks `*-Cruise2026.js` están
+escritos a mano. Cada uno tiene la página de antes como respaldo si falla.
+
+**Antes de leer:** usa `grep -n` con una palabra de la sección y lee solo
+esas líneas (`sed -n A,Bp`). Nunca leas un chunk entero.
+
+## Rutas → archivo
+
+Todas las rutas se registran en `index-CuQT_62K.js`. Ese archivo también
+tiene el menú, el rol al arrancar, el warmup y los guard-pins. Exporta
+`W` = GET, `L` = POST y `a8` = PATCH.
+
+| Ruta | Página nueva (a mano) | Respaldo / viejo | Servidor |
+|---|---|---|---|
+| `/inicio` | home-Cruise2026.js (55K) | `kn` en index-CuQT | routers/admin_home.py |
+| `/viajes`, `/viajes/categoria/:c` | trips-board-Cruise2026.js (63K) | `Ln`/`Mn` | routers/admin_trips_board.py |
+| `/viajes/viaje/:tripId` | trip-page-Cruise2026.js (147K) + trip-route-map-Cruise2026.js | index-B68rRA9U.js (`TripDetailScreen`) | routers/admin_trip_page.py |
+| `/viajes/nuevo` | new-trip-Cruise2026.js (77K) + airline-picker-Cruise2026.js + local-zone-Cruise2026.js | `CreateTripClassic` | routers/admin_new_trip.py, admin.py `POST /admin/trips` |
+| `/mapa` | fleet-map-Cruise2026.js (84K) | index-OW_RZUQk.js (`Bn`) | routers/admin_fleet_map.py |
+| `/pidiendo-ahora` | booking-now-Cruise2026.js | — | services/booking_now.py |
+| `/reservas` | reservations-Cruise2026.js (56K) | `Vn` | routers/admin_reservations.py |
+| `/soporte…` | support-inbox-Cruise2026.js (77K) | `qn`/`si`/`ri` | routers/admin_support_inbox.py |
+| `/riders` | riders-list-Cruise2026.js | `Qe role=rider` | routers/admin_riders_list.py |
+| `/drivers` | drivers-list-Cruise2026.js + drivers-map-Cruise2026.js | `Qe role=driver` | routers/admin_drivers_list.py |
+| `/personas/:role/:id` (ficha) | user-profile-Cruise2026.js (45K) + rider-cards-Cruise2026.js | index-azyIyM-i.js (`PersonDetailScreen`) | routers/admin_user_profile.py |
+| `/verificacion` | verification-Cruise2026.js (105K) | `Wn` | admin.py `/admin/verifications`, admin_riders_no_id.py |
+| `/pagos`, `/precios`, `/promos`, `/zonas`, `/actualizacion` | — | index-BmdudzzQ.js (133K) | admin.py, system.py |
+| `/alertas`, `/reportes` | — | index-DLYEj9jX.js | admin.py |
+| ediciones de usuario (guardar ficha) | — | users-DWu98l86.js | admin.py `PATCH /admin/users/{id}` |
+| mutaciones de viaje (viejo) | — | trips-BkrykFxk.js | admin.py |
+
+## Piezas compartidas
+
+| Archivo | Qué hace |
+|---|---|
+| panel-pulse-Cruise2026.js | Números del menú, avisos agrupados y título de la pestaña (`/admin/panel/pulse`) |
+| live-motion-Cruise2026.js | Flechas de los conductores sobre la calle en Inicio y Mapa (regla 135) |
+| rider-zones-Cruise2026.js | Zonas de calor |
+| index-C5JQni4U.js | Sectores y zonas, ubicaciones de conductores |
+| index-jhlVlbS1.js | Usuarios, selfies pendientes |
+| vendor-*.js | Librerías (Mapbox, Firebase, React, date-fns). **No tocar.** |
+
+## Pruebas después de tocar un chunk
+
+- `node --check` sobre una copia `.mjs`.
+- `tests/test_dispatch_panel_bundle_guard.py`.
+- `tests/test_panel_asset_cache.py`.
+- `tests/test_panel_fast_load_guard.py`.
+- Más la prueba de la página que se tocó (está en la tabla de arriba como router; se llama `test_<router>.py`).

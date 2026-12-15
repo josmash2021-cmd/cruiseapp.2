@@ -7,6 +7,7 @@ import '../map/nav_incidents.dart';
 import '../map/speed_limits.dart';
 import '../models/lat_lng.dart';
 import '../config/mapbox_config.dart';
+import 'api_service.dart';
 
 class RouteResult {
   final List<LatLng> points;
@@ -195,9 +196,291 @@ class DistanceEstimate {
   const DistanceEstimate({required this.miles, required this.durationText});
 }
 
+/// One point of Google's traffic corridor (owner 2026-12-15): a place on
+/// Google's fastest-with-traffic route, with the direction of travel there
+/// ([bearing], so Mapbox never snaps it to the opposite carriageway) and
+/// the [leg] it belongs to (0 = origin → first stop).
+class CorridorVia {
+  final LatLng at;
+  final int? bearing;
+  final int leg;
+  const CorridorVia(this.at, {this.bearing, this.leg = 0});
+}
+
+/// Google's road choice for a driver navigation route, from
+/// `POST /routing/traffic-corridor`: Mapbox draws the route through [via]
+/// as SILENT waypoints. [distanceMeters]/[durationSeconds] are Google's,
+/// used only to reject a Mapbox answer that went somewhere else.
+class TrafficCorridor {
+  final List<CorridorVia> via;
+  final int? distanceMeters;
+  final int? durationSeconds;
+  const TrafficCorridor(
+      {required this.via, this.distanceMeters, this.durationSeconds});
+
+  /// The server's answer, or null when it is not usable.
+  static TrafficCorridor? fromJson(Map<String, dynamic>? m) {
+    if (m == null || m['available'] != true) return null;
+    final raw = m['via'];
+    if (raw is! List) return null;
+    num? n(Object? x) => x is num && x.isFinite ? x : null;
+    final via = <CorridorVia>[];
+    for (final v in raw) {
+      if (v is! Map) continue;
+      final lat = n(v['lat'])?.toDouble();
+      final lng = n(v['lng'])?.toDouble();
+      if (lat == null || lng == null) continue;
+      if (lat.abs() > 90 || lng.abs() > 180) continue;
+      final leg = n(v['leg'])?.toInt() ?? 0;
+      if (leg < 0) continue;
+      via.add(CorridorVia(LatLng(lat, lng),
+          bearing: n(v['bearing'])?.round(), leg: leg));
+    }
+    return TrafficCorridor(
+      via: via,
+      distanceMeters: n(m['distance_m'])?.toInt(),
+      durationSeconds: n(m['duration_s'])?.toInt(),
+    );
+  }
+}
+
 class DirectionsService {
   final String apiKey;
   DirectionsService(this.apiKey);
+
+  // ── Google traffic corridor (owner 2026-12-15) ─────────────────────────
+  // Google's live traffic in Miami picks better roads than Mapbox's; Mapbox
+  // keeps drawing the route (steps/voice, maxspeed, lights/stops,
+  // incidents). Only the driver navigation opts in (getRoute
+  // trafficCorridor: true) — one server call per route computation, never
+  // for rider quotes. Until the owner enables the API on the server key the
+  // server answers `available: false` and this stays off for 10 minutes.
+
+  /// The server call (replaced in tests). Null = no answer in time.
+  static Future<Map<String, dynamic>?> Function(Map<String, dynamic> body)
+      corridorRequest = ApiService.trafficCorridor;
+
+  static const corridorTimeout = Duration(milliseconds: 2500);
+
+  /// Mapbox snaps a via point only to a road within this many metres
+  /// (farther = NoSegment and the plain route instead).
+  static const corridorViaRadiusM = 25;
+
+  static DateTime? _corridorOffUntil;
+
+  /// Tests: forget a remembered "off".
+  @visibleForTesting
+  static void resetCorridor() => _corridorOffUntil = null;
+
+  /// Google's corridor from origin to destination (through [waypoints], the
+  /// rider's stops), or null — unavailable, denied, slow or no via points.
+  static Future<TrafficCorridor?> fetchTrafficCorridor({
+    required LatLng origin,
+    required LatLng destination,
+    List<LatLng>? waypoints,
+    double? headingDeg,
+  }) async {
+    final now = DateTime.now();
+    final off = _corridorOffUntil;
+    if (off != null && now.isBefore(off)) return null;
+    Map<String, dynamic> pt(LatLng p) => {'lat': p.latitude, 'lng': p.longitude};
+    Map<String, dynamic>? m;
+    try {
+      m = await corridorRequest({
+        'origin': pt(origin),
+        'destination': pt(destination),
+        if (waypoints != null && waypoints.isNotEmpty)
+          'waypoints': [for (final w in waypoints) pt(w)],
+        if (headingDeg != null && headingDeg.isFinite) 'heading': headingDeg,
+      }).timeout(corridorTimeout); // a late answer = TimeoutException → null
+    } catch (_) {
+      m = null;
+    }
+    if (m == null) {
+      // A slow or unreachable server: a minute of plain Mapbox routes, so
+      // the next reroutes never wait 2.5 s for nothing.
+      _corridorOffUntil = now.add(const Duration(minutes: 1));
+      return null;
+    }
+    if (m['available'] != true) {
+      final reason = m['reason'];
+      if (reason == 'denied' || reason == 'no_key') {
+        _corridorOffUntil = now.add(const Duration(minutes: 10));
+      } else if (reason == 'rate_limited' || reason == 'throttled') {
+        _corridorOffUntil = now.add(const Duration(minutes: 1));
+      }
+      return null;
+    }
+    final c = TrafficCorridor.fromJson(m);
+    return (c == null || c.via.isEmpty) ? null : c;
+  }
+
+  /// The Mapbox coordinate chain with Google's via points in route order:
+  /// origin, leg-0 vias, stop 1, leg-1 vias, …, destination. [stopIdx] are
+  /// the indices of the REAL points (origin, stops, destination) — the
+  /// Mapbox `waypoints` list; every other coordinate is silent (no leg, no
+  /// arrival step). [viaBearing] has one entry per coordinate (null for a
+  /// real point).
+  static ({List<LatLng> coords, List<int> stopIdx, List<int?> viaBearing})
+      corridorChain({
+    required LatLng origin,
+    required LatLng destination,
+    List<LatLng>? waypoints,
+    required List<CorridorVia> via,
+  }) {
+    final stops = waypoints ?? const <LatLng>[];
+    final coords = <LatLng>[origin];
+    final stopIdx = <int>[0];
+    final bearing = <int?>[null];
+    for (var leg = 0; leg <= stops.length; leg++) {
+      for (final v in via) {
+        if (v.leg != leg) continue;
+        coords.add(v.at);
+        bearing.add(v.bearing);
+      }
+      coords.add(leg < stops.length ? stops[leg] : destination);
+      stopIdx.add(coords.length - 1);
+      bearing.add(null);
+    }
+    return (coords: coords, stopIdx: stopIdx, viaBearing: bearing);
+  }
+
+  /// `&waypoints=…&bearings=…&radiuses=…` for a corridor chain — every list
+  /// as long as Mapbox requires: `waypoints` = the real points only,
+  /// `bearings` and `radiuses` = one entry per coordinate. The origin keeps
+  /// its own heading (±45°) when the car is moving; via points carry
+  /// Google's direction of travel (±45°) and a 25 m snap radius.
+  static String mapboxSilentViaParams(
+    ({List<LatLng> coords, List<int> stopIdx, List<int?> viaBearing}) chain, {
+    double? originHeadingDeg,
+  }) {
+    final n = chain.coords.length;
+    final real = chain.stopIdx.toSet();
+    final bearings = <String>[];
+    final radiuses = <String>[];
+    for (var i = 0; i < n; i++) {
+      if (i == 0 && originHeadingDeg != null && originHeadingDeg.isFinite) {
+        bearings.add('${((originHeadingDeg % 360) + 360).round() % 360},45');
+      } else if (!real.contains(i) && chain.viaBearing[i] != null) {
+        bearings.add('${((chain.viaBearing[i]! % 360) + 360) % 360},45');
+      } else {
+        bearings.add('');
+      }
+      radiuses.add(real.contains(i) ? 'unlimited' : '$corridorViaRadiusM');
+    }
+    final hasBearing = bearings.any((b) => b.isNotEmpty);
+    return '&waypoints=${chain.stopIdx.join(';')}'
+        '${hasBearing ? '&bearings=${bearings.join(';')}' : ''}'
+        '&radiuses=${radiuses.join(';')}';
+  }
+
+  /// A Mapbox route drawn through Google's corridor is only used when it
+  /// really is Google's road: no longer than Google's by more than 15 % +
+  /// 300 m, not 50 % + 2 min slower, and no extra arrival (a via that
+  /// became a stop). A via snapped onto the wrong road shows up as a loop —
+  /// the plain Mapbox route then, as before.
+  static bool corridorRouteAcceptable(RouteResult r, TrafficCorridor c,
+      {int stops = 0}) {
+    if (r.points.length < 2) return false;
+    final gm = c.distanceMeters;
+    if (gm != null && gm > 0 && r.distanceMeters > gm * 1.15 + 300) {
+      return false;
+    }
+    final gs = c.durationSeconds;
+    final ms = r.durationSeconds;
+    if (gs != null && gs > 0 && ms != null && ms > gs * 1.5 + 120) {
+      return false;
+    }
+    final arrivals = r.steps.where((s) => s.maneuverType == 'arrive').length;
+    return arrivals <= stops + 1;
+  }
+
+  /// Mapbox through Google's corridor, or null (no corridor, Mapbox failed,
+  /// or its answer went somewhere else) — the caller then does exactly what
+  /// it did before the corridor existed.
+  Future<RouteResult?> _corridorRoute({
+    required LatLng origin,
+    required LatLng destination,
+    String? language,
+    List<LatLng>? waypoints,
+    double? originHeadingDeg,
+    required Duration mapboxTimeout,
+  }) async {
+    final c = await fetchTrafficCorridor(
+        origin: origin,
+        destination: destination,
+        waypoints: waypoints,
+        headingDeg: originHeadingDeg);
+    if (c == null) return null;
+    // Mapbox takes 25 coordinates at most.
+    if (2 + (waypoints?.length ?? 0) + c.via.length > 25) return null;
+    final r = await _requestMapboxRoute(
+            origin: origin,
+            destination: destination,
+            language: language,
+            waypoints: waypoints,
+            originHeadingDeg: originHeadingDeg,
+            via: c.via)
+        .timeout(mapboxTimeout, onTimeout: () => null);
+    if (r == null) {
+      debugPrint('[Route] corridor: Mapbox gave no route — plain route');
+      return null;
+    }
+    if (!corridorRouteAcceptable(r, c, stops: waypoints?.length ?? 0)) {
+      debugPrint('[Route] corridor: Mapbox ${r.distanceMeters} m / '
+          '${r.durationSeconds} s vs Google ${c.distanceMeters} m / '
+          '${c.durationSeconds} s — plain route');
+      return null;
+    }
+    debugPrint('[Route] corridor: Google road, Mapbox drawn '
+        '(${c.via.length} via, ${r.points.length} points)');
+    return r;
+  }
+
+  /// True when [next] leaves [current]'s line anywhere by more than
+  /// [toleranceM] — the same length does not mean the same road (a fresh
+  /// plan on a parallel street must replace the drawn line, or its steps
+  /// would name streets the line does not take).
+  static bool routesDiverge(List<LatLng> current, List<LatLng> next,
+      {double toleranceM = 40}) {
+    if (current.length < 2 || next.length < 2) return true;
+    const mLat = 110540.0;
+    final mLng = 111320.0 * math.cos(current.first.latitude * math.pi / 180);
+    // ≤ 200 samples of [next], about every 50 m.
+    final samples = <LatLng>[];
+    var acc = 0.0;
+    samples.add(next.first);
+    for (var i = 1; i < next.length; i++) {
+      acc += _haversineMeters(next[i - 1], next[i]);
+      if (acc >= 50) {
+        samples.add(next[i]);
+        acc = 0;
+      }
+    }
+    samples.add(next.last);
+    final stride = (samples.length / 200).ceil().clamp(1, 1 << 20);
+    for (var k = 0; k < samples.length; k += stride) {
+      final p = samples[k];
+      var best = double.infinity;
+      for (var i = 0; i + 1 < current.length && best > toleranceM; i++) {
+        final ax = (current[i].longitude - p.longitude) * mLng;
+        final ay = (current[i].latitude - p.latitude) * mLat;
+        final bx = (current[i + 1].longitude - p.longitude) * mLng;
+        final by = (current[i + 1].latitude - p.latitude) * mLat;
+        final dx = bx - ax;
+        final dy = by - ay;
+        final len2 = dx * dx + dy * dy;
+        var t = len2 < 1e-9 ? 0.0 : -(ax * dx + ay * dy) / len2;
+        t = t.clamp(0.0, 1.0);
+        final x = ax + dx * t;
+        final y = ay + dy * t;
+        final d = math.sqrt(x * x + y * y);
+        if (d < best) best = d;
+      }
+      if (best > toleranceM) return true;
+    }
+    return false;
+  }
 
   // In-memory route cache: same origin+destination = instant hit
   // LRU eviction: max 50 entries; oldest accessed entry is removed when full.
@@ -403,12 +686,21 @@ class DirectionsService {
     // line could leave from BEHIND the car (a U-turn it never asked for)
     // and the driver was off route again at once. Mapbox only.
     double? originHeadingDeg,
+    // Google's road choice with live traffic, drawn by Mapbox (owner
+    // 2026-12-15). ONLY the driver navigation passes true — it costs a
+    // Google call on the server. Without a corridor (API off, slow, or a
+    // Mapbox answer that left it) everything below runs exactly as before.
+    bool trafficCorridor = false,
   }) async {
+    final useCorridor = trafficCorridor && profile == 'driving';
     // Check route cache first (instant return)
     final key = _cacheKey(origin, destination, profile, language, waypoints) +
         (originHeadingDeg == null || !originHeadingDeg.isFinite
             ? ''
-            : '_h${((originHeadingDeg % 360) / 45).round() % 8}');
+            : '_h${((originHeadingDeg % 360) / 45).round() % 8}') +
+        // A corridor route is a different route: never served to (or
+        // from) a plain request.
+        (useCorridor ? '_tc' : '');
     if (_routeCache.containsKey(key) && _isCacheValid(key)) {
       debugPrint('[Route] Cache hit for $key');
       _cacheAccessTimes[key] = DateTime.now(); // LRU: mark as recently used
@@ -418,6 +710,26 @@ class DirectionsService {
     // Clean up old cache entries periodically (10% chance on each call)
     if (math.Random().nextDouble() < 0.1) {
       cleanupOldCache();
+    }
+
+    if (useCorridor) {
+      final r = await _corridorRoute(
+          origin: origin,
+          destination: destination,
+          language: language,
+          waypoints: waypoints,
+          originHeadingDeg: originHeadingDeg,
+          mapboxTimeout: Duration(seconds: fast ? 5 : 6));
+      if (r != null) {
+        if (_routeCache.length >= _cacheMaxSize &&
+            !_routeCache.containsKey(key)) {
+          _evictOldestCacheEntry();
+        }
+        _routeCache[key] = r;
+        _cacheTimes[key] = DateTime.now();
+        _cacheAccessTimes[key] = DateTime.now();
+        return r;
+      }
     }
 
     if (fast) {
@@ -718,6 +1030,9 @@ class DirectionsService {
     List<LatLng>? waypoints,
     double? originHeadingDeg,
     List<LatLng> avoid = const [],
+    // Google's corridor (owner 2026-12-15): silent via points between the
+    // real points. Empty = the request is exactly the one before.
+    List<CorridorVia> via = const [],
   }) async {
     try {
       // driving-traffic (user spec 2026-09-17): the plain 'driving' profile
@@ -727,20 +1042,17 @@ class DirectionsService {
       // pickup approach, on-trip) is real with or without traffic. maxspeed
       // stays a driving-only annotation — walking rejects it.
       final mbxProfile = profile == 'driving' ? 'driving-traffic' : profile;
-      final chain = [
-        origin,
-        ...?waypoints,
-        destination,
-      ].map((p) => '${p.longitude},${p.latitude}').join(';');
-      final url = Uri.parse(
-        'https://api.mapbox.com/directions/v5/mapbox/$mbxProfile/'
-        '$chain'
-        '?geometries=geojson&overview=full&steps=true'
-        '${profile == 'driving' ? '&annotations=maxspeed' : ''}'
-        '${language != null ? '&language=$language' : ''}'
-        '${mapboxBearingsParam(originHeadingDeg, 2 + (waypoints?.length ?? 0))}'
-        '${mapboxExcludeParam(avoid)}'
-        '&access_token=${MapboxConfig.accessToken}',
+      final url = mapboxRouteUri(
+        mbxProfile: mbxProfile,
+        origin: origin,
+        destination: destination,
+        waypoints: waypoints,
+        language: language,
+        maxspeed: profile == 'driving',
+        originHeadingDeg: originHeadingDeg,
+        avoid: avoid,
+        via: via,
+        token: MapboxConfig.accessToken,
       );
       debugPrint('[Route] Mapbox request URL: $url');
       final res = await http.get(url).timeout(const Duration(seconds: 8));
@@ -803,6 +1115,44 @@ class DirectionsService {
     } catch (_) {
       return null;
     }
+  }
+
+  /// The Mapbox Directions request. Without [via] it is byte for byte the
+  /// request the app always sent; with it the via points ride between the
+  /// real points as silent waypoints ([mapboxSilentViaParams]) — no extra
+  /// legs, so each leg's incidents/annotations keep their indices (#130).
+  static Uri mapboxRouteUri({
+    required String mbxProfile,
+    required LatLng origin,
+    required LatLng destination,
+    List<LatLng>? waypoints,
+    String? language,
+    bool maxspeed = true,
+    double? originHeadingDeg,
+    List<LatLng> avoid = const [],
+    List<CorridorVia> via = const [],
+    required String token,
+  }) {
+    final corridor = via.isEmpty
+        ? null
+        : corridorChain(
+            origin: origin,
+            destination: destination,
+            waypoints: waypoints,
+            via: via);
+    final points = corridor?.coords ?? [origin, ...?waypoints, destination];
+    final chain =
+        points.map((p) => '${p.longitude},${p.latitude}').join(';');
+    return Uri.parse(
+      'https://api.mapbox.com/directions/v5/mapbox/$mbxProfile/'
+      '$chain'
+      '?geometries=geojson&overview=full&steps=true'
+      '${maxspeed ? '&annotations=maxspeed' : ''}'
+      '${language != null ? '&language=$language' : ''}'
+      '${corridor == null ? mapboxBearingsParam(originHeadingDeg, points.length) : mapboxSilentViaParams(corridor, originHeadingDeg: originHeadingDeg)}'
+      '${mapboxExcludeParam(avoid)}'
+      '&access_token=$token',
+    );
   }
 
   /// Mapbox `exclude` for points the route must not pass ("point(lng lat)",

@@ -2261,13 +2261,25 @@ class DriverNavViewState extends State<DriverNavView>
                 _speedMps >= NavOffRoute.minSpeedMps
             ? _courseDeg
             : null,
+        // Google's road choice with live traffic, drawn by Mapbox (owner
+        // 2026-12-15). Trips only: a zone drive never pays a Google call.
+        trafficCorridor: !_zone,
       );
       if (!mounted || seq != _rerouteSeq) return;
       if (result == null || result.points.length < 2) {
         _onRouteFetchFailed();
         return;
       }
-      await _onRouteFetchSucceeded(kind, result, o);
+      // A background fill that takes ANOTHER road (Google's corridor,
+      // 2026-12-15) replaces the line like a fresh plan — kept, the line
+      // would show one street and the steps name another.
+      await _onRouteFetchSucceeded(
+          kind == _RouteFetchKind.backgroundFill &&
+                  DirectionsService.routesDiverge(_routePts, result.points)
+              ? _RouteFetchKind.retry
+              : kind,
+          result,
+          o);
     } catch (e) {
       debugPrint('[Nav] route fetch failed: $e');
       if (!mounted || seq != _rerouteSeq) return;

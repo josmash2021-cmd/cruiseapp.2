@@ -3091,6 +3091,38 @@ class ApiService {
     return (status: res.statusCode, stored: stored);
   }
 
+  /// Google's fastest-with-traffic corridor for the driver navigation (owner
+  /// 2026-12-15): `POST /routing/traffic-corridor` → the server's JSON
+  /// (`available`, `via`, `duration_s`, `distance_m` or `reason`), null when
+  /// no answer came within [timeout]. Same breaker rule as [postNavRoute]:
+  /// respects an open breaker, never feeds it — a navigation extra must not
+  /// open the breaker that status, location and accept go through.
+  static Future<Map<String, dynamic>?> trafficCorridor(
+    Map<String, dynamic> body, {
+    Duration timeout = const Duration(milliseconds: 2500),
+  }) async {
+    try {
+      if (!_breaker.allowRequest()) return null;
+      final h = await _authHeaders();
+      h['Content-Type'] = 'application/json';
+      final res = await _client
+          .post(
+            Uri.parse('$_baseUrl/routing/traffic-corridor'),
+            headers: h,
+            body: jsonEncode(body),
+          )
+          .timeout(timeout);
+      if (res.statusCode != 200) {
+        _signal401(res);
+        return null;
+      }
+      final m = jsonDecode(res.body);
+      return m is Map<String, dynamic> ? m : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Update driver's location and online status.
   ///
   /// [explicit] marks the driver's OWN GO tap (owner spec 2026-10-29): it is

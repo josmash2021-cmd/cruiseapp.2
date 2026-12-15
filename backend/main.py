@@ -2134,6 +2134,9 @@ class CoreGatewayMiddleware:
 
         # ── Layers 0/1/2: crash guard + security headers + timing ──
         t0 = time.perf_counter()
+        # Request start for endpoints that time their own stages
+        # (PATCH /drivers/{id}/location: auth + body before the handler).
+        scope.setdefault("state", {})["req_t0"] = t0
         headers_sent = False
         sec_hdrs = _security_headers_for(path, method)
 

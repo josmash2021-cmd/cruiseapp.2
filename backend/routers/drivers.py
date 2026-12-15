@@ -294,7 +294,8 @@ _stale_fix_logged: dict[int, float] = {}
 
 
 @router.patch("/drivers/{driver_id}/location", dependencies=[Depends(_verify_api_key)])
-async def update_driver_location(driver_id: int, body: DriverLocationIn, user: User = Depends(_get_current_user), db: AsyncSession = Depends(get_db)):
+async def update_driver_location(driver_id: int, body: DriverLocationIn, request: Request, user: User = Depends(_get_current_user), db: AsyncSession = Depends(get_db)):
+    _lt = _LocTimer(request)
     # Ownership check: only the driver themselves can update their location
     if user.id != driver_id:
         raise HTTPException(403, "Not authorized to update this driver's location")
@@ -395,6 +396,7 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
             _driver_locations.pop(driver_id, None)
             raise HTTPException(403, "zone_disabled")
 
+    _lt.mark("gates")
     # A phone that keeps sending the SAME old reading (GPS paused in the
     # background, Google Maps in front...) looks "fresh" to every map because
     # the heartbeat itself is fresh (owner 2026-11-17: "Yohender me sigue
@@ -418,6 +420,7 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
         from services.driver_live_fix import fresher_live_fix
         _skip_pos = await fresher_live_fix(driver_id, body.captured_at)
 
+    _lt.mark("livefix")
     # Update in-memory location cache FIRST (instant for nearby reads)
     _now = time.monotonic()
     _driver_locations[driver_id] = {
@@ -461,6 +464,7 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
             trip_row = active_trip.scalar_one_or_none()
             _driver_active_trip[driver_id] = (_now, trip_row)
 
+    _lt.mark("trip")
     # Update DB (lightweight - no SELECT needed, use the authenticated user object)
     # Throttle DB writes: persist at most every 3s per driver (in-memory is always fresh)
     #
@@ -502,6 +506,7 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
             _safe_create_task(notify_waiting_riders(body.lat, body.lng),
                               name=f"demand_notify_{driver_id}")
 
+    _lt.mark("write")
     # Going offline retires every pending offer immediately — an offline
     # driver cannot accept, and leaving them "pending" lets a late-tapped
     # push raise a dead offer card (see expire_pending_offers_for_driver).
@@ -511,6 +516,7 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
         if _retired:
             await db.commit()
 
+    _lt.mark("offers")
     # Invalidate nearby cache cells near this driver's new position
     _stale = [k for k in _nearby_cache if abs(k[0] - round(body.lat, 3)) < 0.01 and abs(k[1] - round(body.lng, 3)) < 0.01]
     for k in _stale:
@@ -588,6 +594,7 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
     except Exception as _redis_err:
         logger.warning("Redis geo update failed for driver %s: %s", driver_id, _redis_err)
 
+    _lt.mark("redis")
     # Sync driver location to Firestore (non-blocking).
     # Always sync, even when going offline, so Dispatch shows the real state.
     # sync_driver_location keeps lat/lng untouched on offline updates to avoid
@@ -600,6 +607,7 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
                 logging.error("Firestore sync on driver location failed: %s", e)
         asyncio.get_event_loop().run_in_executor(None, _sync_fs)
 
+    _lt.done(driver_id)
     return {"status": "ok", "lat": body.lat, "lng": body.lng, "is_online": body.is_online}
 
 
@@ -610,6 +618,45 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
 # offers — it never blocks or re-routes anyone else's. The filter clears
 # itself when the TTL lapses or the driver arrives (utils/helpers.py
 # _active_destination), so nothing here has to run on a timer.
+
+class _LocTimer:
+    """Where a slow location heartbeat spends its time (2026-12-15: 1.2-1.5 s
+    [SLOW] heartbeats on a local, pooled database). `pre` = from the request
+    reaching the app to the handler starting (auth, body, dependencies);
+    each mark = time since the previous one. Logs one line, only when the
+    whole request took >= _LOC_SLOW_MS. Never raises."""
+
+    __slots__ = ("_t0", "_last", "_parts")
+
+    def __init__(self, request: Request):
+        now = time.perf_counter()
+        try:
+            t0 = float(request.scope.get("state", {}).get("req_t0") or now)
+        except Exception:
+            t0 = now
+        self._t0 = t0
+        self._last = now
+        self._parts = [("pre", now - t0)]
+
+    def mark(self, name: str) -> None:
+        now = time.perf_counter()
+        self._parts.append((name, now - self._last))
+        self._last = now
+
+    def done(self, driver_id: int) -> None:
+        try:
+            now = time.perf_counter()
+            self._parts.append(("rest", now - self._last))
+            total_ms = (now - self._t0) * 1000
+            if total_ms >= _LOC_SLOW_MS:
+                logger.warning("[LocTime] driver %s total=%.0f %s", driver_id, total_ms,
+                               " ".join(f"{n}={v * 1000:.0f}" for n, v in self._parts))
+        except Exception:
+            pass
+
+
+_LOC_SLOW_MS = 800.0
+
 
 @router.post("/drivers/destination", dependencies=[Depends(_verify_api_key)])
 async def set_driver_destination(body: DriverDestinationIn, user: User = Depends(_get_current_user), db: AsyncSession = Depends(get_db)):

@@ -270,6 +270,20 @@ html.fm-full main>.max-w-\\[1400px\\]{max-width:none;padding:0}
  .fm-sheet .fm-d{width:100%;margin:0}
  .fm-sheet .fm-w{margin:0 0 6px}
 }
+/* Touch screens below the desktop shell (no sidebar under 1024 px): 40 px controls. Desktop untouched. */
+@media (max-width:1023px){
+ .fm-seg button{min-height:40px}
+ .fm-search{height:42px}
+ .fm-search input{align-self:stretch}
+ .fm-ico{width:40px;height:40px}
+ .fm-btn{min-height:40px}
+ .fm-x{width:40px;height:40px}
+}
+@container fm (max-width:760px){
+ .fm-zoom{top:136px}
+ .fm-grab{border:solid transparent;border-width:18px 26px;margin:-15px 0 -13px;background-clip:padding-box;box-sizing:content-box}
+ .fm-sheet{padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+}
 `;
 function ensureCss(){
  if(typeof document==="undefined")return;

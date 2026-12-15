@@ -253,6 +253,14 @@ const TQ_CSS=`
 .tq-menu button:hover{background:#26262f}
 .tq-menu hr{border:0;border-top:1px solid #2a2a33;margin:4px 0}
 .tq-items{display:flex;flex-direction:column;gap:2px;max-height:50vh;overflow:auto}
+/* Phones and tablets (the shell drops the sidebar below 1024 px): touch-size controls, dialogs that scroll. Desktop untouched. */
+@media(max-width:1023px){.tq-btn{min-height:40px}.tq-back{width:40px;height:40px}.tq-zoom button{width:40px;height:40px}.tq-lnk,.tq-pct{position:relative}.tq-lnk::after,.tq-pct::after{content:"";position:absolute;inset:-11px -6px}}
+@media(max-width:760px){.tq-vipban{grid-template-columns:40px minmax(0,1fr) auto;gap:10px 12px}.tq-vipban .vt{grid-column:2/-1}.tq-vipban .vt small{white-space:normal}.tq-vipban .tq-vsl{grid-column:1/3}.tq-vsl span{white-space:nowrap}.tq-vsl input{height:32px}.tq-vipban>.tq-btn{grid-column:1/-1}}
+@media(max-width:640px){.tq-hrow{gap:10px;padding:12px 14px 9px}.tq-l1{flex-wrap:wrap;white-space:normal;row-gap:4px}.tq-l1 h1{font-size:22px}.tq-when{flex-basis:100%;margin-left:0}
+.tq-l3{display:grid;grid-template-columns:11px minmax(0,1fr) auto;gap:7px 8px}.tq-l3 b{max-width:none!important;white-space:nowrap}.tq-l3 .ar{display:none}
+.tq-st .lb{font-size:10.5px;white-space:normal;line-height:1.15}.tq-st .tm,.tq-dur{display:none}
+.tq-mtl{max-width:calc(100% - 76px)}.tq-legend{bottom:82px}
+.tq-more{position:static}.tq-menu{position:fixed;left:10px;right:10px;top:auto;bottom:calc(10px + env(safe-area-inset-bottom));min-width:0;z-index:70}.tq-items{max-height:60vh}.tq-menu button{min-height:44px}}
 `;
 
 export{TQ_CSS};

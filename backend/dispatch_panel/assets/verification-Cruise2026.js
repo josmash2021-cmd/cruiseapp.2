@@ -204,6 +204,21 @@ const CSS=`
 .vq-dlg-reasons{display:flex;gap:6px;flex-wrap:wrap}
 .vq-light{width:100%;max-height:70vh;object-fit:contain;border-radius:10px;background:#000;display:block}
 .up-btn.vq-red{color:#FF9496;border-color:rgba(229,72,77,.45)}
+/* phones and tablets (touch): finger-sized targets (40 px), same look */
+@media (hover:none),(max-width:759px){
+ .vq-seg button,.vq-btn,.vq-btn.sm,.vq-chip{height:40px}
+ .vq-search{height:44px}
+ .vq-search input{align-self:stretch}
+ .vq-ico{width:40px;height:40px;border-radius:11px}
+ .vq-vh .vq-btn.sm{width:40px;flex:none}
+ .vq-tools button,.vq-tools a{height:40px;min-width:32px}
+ .vq-page .vq-ck{padding:11px 10px}
+ .vq-reasons button{min-height:36px;padding:3px 10px}
+ .vq-pair,.vq-link{position:relative}
+ .vq-pair::after,.vq-link::after{content:"";position:absolute;inset:-10px -4px}
+}
+/* phone: the name keeps its line, the ficha / call / message buttons go under it */
+@container (max-width:420px){.vq-vh{flex-wrap:wrap;row-gap:10px}.vq-vh>div:nth-child(2){flex-basis:calc(100% - 80px)}}
 `;
 function vqCss(){if(typeof document==="undefined"||document.getElementById("vq-css2"))return;const s=document.createElement("style");s.id="vq-css2";s.textContent=CSS;document.head.appendChild(s)}
 

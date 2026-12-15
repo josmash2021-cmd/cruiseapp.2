@@ -217,6 +217,30 @@ textarea.si-field{min-height:96px;resize:vertical}
  .si-grp{max-width:92%}
  .si-who,.si-meta{padding:0 42px}
  .si-ctx{width:min(320px,100%)}
+ .si-composer{padding-bottom:max(14px,env(safe-area-inset-bottom))}
+ .si-closedbar{padding-bottom:max(14px,env(safe-area-inset-bottom))}
+ .si-ctx{padding-bottom:max(20px,env(safe-area-inset-bottom))}
+ .si-page .si-ctx{box-sizing:border-box;width:100%;top:176px;bottom:0;border-radius:18px 18px 0 0;border-top:1px solid rgba(255,255,255,.1);box-shadow:0 -18px 40px rgba(0,0,0,.55)}
+ .si-tabsrow button{min-width:44px;min-height:44px}
+}
+/* Phones and tablets (no sidebar below 1024 px): 40 px touch targets. Desktop untouched. */
+@media (max-width:1023px){
+ .si-btn,.si-hbtns .si-btn{height:40px}
+ .si-btn.sm{height:40px;padding:0 14px;font-size:12.5px}
+ .si-hbtns .si-btn.icon{width:40px}
+ .si-role-chip{height:40px}
+ .si-search{height:44px}
+ .si-tab{height:40px;padding:0 14px}
+ .si-q{height:40px;padding:0 13px}
+ .si-aschip{height:40px}
+ .si-ppsave{height:40px}
+ .si-ppo{min-height:44px}
+ input.si-field{min-height:44px}
+ .si-search input{align-self:stretch}
+ .si-menu button{min-height:44px}
+ .si-kv.click{min-height:40px;align-items:center}
+ .si-ctx{top:136px;border-top:1px solid rgba(255,255,255,.1);border-radius:18px 0 0 0}
+ .si-link{min-height:40px}
 }
 `;
 function ensureCss(){if(typeof document==="undefined"||document.getElementById("si-css"))return;const s=document.createElement("style");s.id="si-css";s.textContent=CSS;document.head.appendChild(s)}

@@ -246,7 +246,8 @@ def test_inicio_map_markers_are_absolute():
     lands 30 px under the one before and drivers 'move' when zooming
     (owner 2026-11-16)."""
     home = (ASSETS / "home-Cruise2026.js").read_text(encoding="utf-8")
-    for sel in (".ch-drv{", ".ch-ring{"):
+    # Calm Inicio (2026-12-15): drivers are .ch-drv, unassigned trips .ch-pin.
+    for sel in (".ch-drv{", ".ch-pin{"):
         rule = next(line for line in home.splitlines() if line.startswith(sel))
         assert "position:absolute" in rule and "position:relative" not in rule, rule
 

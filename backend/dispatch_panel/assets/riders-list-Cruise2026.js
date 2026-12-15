@@ -145,7 +145,7 @@ button.rl-vchip:hover,button.rl-vchip:focus-visible{box-shadow:0 0 0 1px rgba(23
 .rl-mi.gold{color:#E8C547}
 .rl-mi:disabled{opacity:.4;cursor:default}
 .rl-mhr{height:1px;background:rgba(255,255,255,.08);margin:4px 6px}
-.rl-toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:70;background:#1E1E26;border:1px solid rgba(255,255,255,.12);color:#F4F4F5;padding:12px 18px;border-radius:14px;font-size:13.5px;box-shadow:0 12px 30px rgba(0,0,0,.4);max-width:min(560px,calc(100vw - 32px))}
+.rl-toast{position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:70;background:#1E1E26;border:1px solid rgba(255,255,255,.12);color:#F4F4F5;padding:12px 18px;border-radius:14px;font-size:13.5px;box-shadow:0 12px 30px rgba(0,0,0,.4);max-width:min(560px,calc(100vw - 32px))}
 .rl-form{display:flex;flex-direction:column;gap:12px}
 .rl-form label{display:flex;flex-direction:column;gap:6px;font-size:12.5px;font-weight:600;color:#A1A1AA}
 .rl-in{height:40px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:#1C1C24;color:#F4F4F5;font-family:inherit;font-size:14px;outline:0}
@@ -173,8 +173,8 @@ button.rl-vchip:hover,button.rl-vchip:focus-visible{box-shadow:0 0 0 1px rgba(23
  .rl-th,.rl-tr{grid-template-columns:minmax(150px,2.14fr) minmax(104px,1.48fr) minmax(120px,1.88fr) minmax(92px,1.24fr) minmax(96px,1.34fr) 166px}
  .c-act{display:none}.rl-x.act{display:inline}
 }
-/* phone: one card per rider */
-@container rl (max-width:760px){
+/* phone and tablet: one card per rider (the 6-column table no longer fits under ~880 px) */
+@container rl (max-width:880px){
  .rl-search{width:100%}.rl-tools{width:100%}.rl-search{flex:1 1 200px}
  .rl-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
  .rl-kpis>*,.rl-kpis>:nth-child(n+4){grid-column:span 1}.rl-kpis>:first-child{grid-column:span 2}
@@ -186,6 +186,26 @@ button.rl-vchip:hover,button.rl-vchip:focus-visible{box-shadow:0 0 0 1px rgba(23
  .rl-trip{width:auto;padding:0 10px 0 8px}.rl-trip .lbl{display:inline}
  .rl-vchip .vl,.rl-lc .vl{display:inline}.rl-vchip .vs,.rl-lc .ci{display:none}
  .rl-dd select{font-size:16px}
+}
+/* tablet: the cards go two per row */
+@container rl (min-width:600px) and (max-width:880px){
+ .rl-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .rl-th,.rl-empty{grid-column:1/-1}
+ .rl-tr:nth-child(even){border-right:1px solid #1B1B22}
+ .rl-tr:nth-last-child(2):nth-child(even){border-bottom:0}
+}
+/* phone and tablet: finger-sized targets (40 px), same look */
+@container rl (max-width:880px){
+ .rl-ico{width:40px;height:40px;border-radius:11px}
+ .rl-more{width:40px;height:40px}
+ .rl-trip{height:40px;padding:0 12px 0 10px}
+ .rl-seg button{padding:11px 14px}
+ .rl-dd{padding:11px 12px}
+ .rl-search{height:44px}
+ .rl-lnk,button.rl-vchip,.rl-stack>button{position:relative}
+ .rl-lnk::after{content:"";position:absolute;inset:-12px -4px}
+ button.rl-vchip::after{content:"";position:absolute;inset:-9px -4px}
+ .rl-stack>button::after{content:"";position:absolute;inset:-7px}
 }
 `;
 function ensureCss(){if(typeof document==="undefined"||document.getElementById("rl-css-2"))return;const s=document.createElement("style");s.id="rl-css-2";s.textContent=CSS;document.head.appendChild(s)}

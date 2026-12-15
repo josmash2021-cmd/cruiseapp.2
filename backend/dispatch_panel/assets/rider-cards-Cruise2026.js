@@ -66,6 +66,7 @@ function ensureStyles(){
 .rc-sum{display:flex;flex-direction:column;gap:3px;background:rgba(232,197,71,.07);border:1px solid rgba(232,197,71,.25);border-radius:12px;padding:11px 14px}
 .rc-sum b{font-size:13.5px;color:${GOLD};font-weight:600}
 .rc-sum span{font-size:12.5px;color:#E6E6EA}
+@media(max-width:1023px){.rc-add{height:40px}.rc-x{width:40px;height:40px}}
 `;
  document.head.appendChild(st)}
 

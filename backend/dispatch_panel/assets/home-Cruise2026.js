@@ -203,6 +203,29 @@ button.ch-chip{cursor:pointer}
 .ch-merr{color:#FF7B72;font-size:12.5px;margin-top:8px}
 .ch-muted{color:#8b8b96;font-size:12.5px}
 .ch-toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:90;background:#1f1f27;border:1px solid #33333d;color:#fff;border-radius:12px;padding:10px 16px;font:600 13.5px Inter,system-ui,sans-serif;box-shadow:0 12px 30px #0009;max-width:min(560px,calc(100vw - 40px))}
+/* Teléfono y tableta (sin menú lateral, dedo en vez de mouse): toques de 40 px, nada se sale. */
+@media (max-width:1023px){
+.ch-seg{min-height:40px;padding-top:0;padding-bottom:0}
+.ch-segs.sm .ch-seg{min-height:36px}
+.ch-search{height:42px}
+.ch-search input{align-self:stretch}
+.ch-btn,.ch-btn.sm{min-height:40px}
+.ch-link{padding:12px 0;margin-top:-12px;margin-bottom:-12px}
+button.ch-chip{min-height:34px;position:relative}
+button.ch-chip::after,.ch-mfull::after{content:"";position:absolute;inset:-4px -2px}
+.ch-mfull{min-height:36px}
+.ch-toast{bottom:calc(26px + env(safe-area-inset-bottom,0px))}
+.ch-modal-bg{padding:max(12px,env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px))}
+}
+@media (max-width:640px){
+.ch-ch{flex-wrap:wrap;row-gap:8px}
+.ch-ch .ch-csub{display:none}
+.ch-mapwrap{min-height:380px}
+.ch-ov.bl{right:12px;bottom:30px;gap:4px}
+.ch-chip.leg{padding:3px 7px;font-size:10.5px;gap:5px}
+.ch-mfull{bottom:86px;right:10px}
+.ch-modal{padding:16px 14px 14px;max-height:calc(100vh - 24px)}
+}
 `;
 function injectCss(){if(typeof document==="undefined"||document.getElementById("ch-home-css"))return;const s=document.createElement("style");s.id="ch-home-css";s.textContent=CSS;document.head.appendChild(s)}
 

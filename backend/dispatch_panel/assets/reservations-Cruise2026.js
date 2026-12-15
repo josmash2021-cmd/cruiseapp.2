@@ -185,9 +185,10 @@ const CSS=`
 .rv-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .rv-two label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#A1A1AA;font-weight:600}
 .rv-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:80;background:#24242C;border:1px solid rgba(255,255,255,.1);border-radius:999px;padding:10px 18px;font-size:13.5px;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.45);max-width:calc(100vw - 32px);box-sizing:border-box}
-.rv-det.sheet{position:fixed;left:0;right:0;bottom:0;top:auto;max-width:none;max-height:86vh;z-index:70;border-radius:20px 20px 0 0;padding:16px max(16px,env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));box-shadow:0 -18px 40px rgba(0,0,0,.5)}
-.rv-shade{position:fixed;inset:0;z-index:69;background:rgba(0,0,0,.55)}
+.rv-det.sheet{position:fixed;left:0;right:0;bottom:0;top:auto;max-width:none;max-height:86vh;z-index:58;border-radius:20px 20px 0 0;padding:16px max(16px,env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));box-shadow:0 -18px 40px rgba(0,0,0,.5)}
+.rv-shade{position:fixed;inset:0;z-index:57;background:rgba(0,0,0,.55)}
 @container rv (max-width:640px){.rv-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.rv-search{width:100%}.rv-tools{width:100%}.rv-tools>.rv-seg{flex:1 1 auto}}
+@media (max-width:1023px){.rv-seg button{min-height:40px}.rv-search{height:42px}.rv-search input{align-self:stretch}.rv-btn{height:40px}.rv-ico{width:40px;height:40px}.rv-tdot::before{content:"";position:absolute;inset:-5px;border-radius:50%}}
 @container rvl (max-width:800px){
  .rv-card{grid-template-columns:136px minmax(0,1fr) 176px;gap:12px}
  .rv-cv{display:none}

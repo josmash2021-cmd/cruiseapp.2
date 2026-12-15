@@ -74,7 +74,7 @@ function ensureCss(){if(cssDone||typeof document==="undefined")return;cssDone=tr
 .dm-person{display:flex;align-items:center;gap:10px;padding:7px 8px;margin:0 -8px;border-radius:10px;border:0;background:transparent;color:#F4F4F5;font-family:inherit;font-size:13px;text-align:left;cursor:pointer}
 .dm-person:hover,.dm-person:focus-visible{background:rgba(255,255,255,.05);outline:0}
 .dm-err{padding:12px 14px;border-radius:12px;background:rgba(240,100,90,.1);color:#FFB4AC;font-size:13px}
-@media (max-width:640px){.dm-map{height:56vh}.dm-side{padding:16px}}
+@media (max-width:640px){.dm-map{height:56vh}.dm-side{padding:16px}.dm-chip{height:40px}}
 `;document.head.appendChild(s)}
 
 const ago=iso=>{if(!iso)return null;const t=Date.parse(iso);if(!isFinite(t))return null;const m=Math.max(0,Math.round((Date.now()-t)/6e4));if(m<2)return"ahora mismo";if(m<60)return`hace ${m} min`;const h=Math.round(m/60);if(h<48)return`hace ${h} h`;const d=Math.round(h/24);return d<60?`hace ${d} días`:`hace ${Math.round(d/30)} meses`};

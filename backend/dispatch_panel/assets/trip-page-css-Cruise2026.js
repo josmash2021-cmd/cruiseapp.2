@@ -28,6 +28,7 @@ const CSS=`
 .tp-col{display:flex;flex-direction:column;gap:12px;min-width:0}
 .tp-map{position:relative;height:430px;border-radius:18px;overflow:hidden;border:1px solid rgba(255,255,255,.08);background:#0f1626}
 @media(max-width:620px){.tp-map{height:320px}}
+@media(max-width:1023px){.tp-ov{overflow-y:auto;padding:24px 12px calc(16px + env(safe-area-inset-bottom))}}
 .tp-map>.tp-canvas{position:absolute;inset:0}
 .tp-pill{position:absolute;left:14px;top:14px;z-index:2;max-width:calc(100% - 90px);box-sizing:border-box;background:rgba(20,20,26,.92);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:9px 13px;display:flex;flex-direction:column;gap:2px;pointer-events:none}
 .tp-pill b{font:700 14.5px Inter,system-ui,sans-serif;color:#fff}

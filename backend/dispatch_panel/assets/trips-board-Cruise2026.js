@@ -174,6 +174,30 @@ const CSS=`
  .tb-line span.from{max-width:none}.tb-line .to{display:none}
 }
 @media (prefers-reduced-motion:reduce){.tb-card.flash,.tb-skel,.tb-thumb.load::after,.tb-pulse{animation:none}.tb-hint{transition:none}}
+/* Teléfono y tableta (dedo, sin menú lateral): toques de 40 px. */
+@media (max-width:1023px){
+.tb-seg button{min-height:40px}
+.tb-btn,.tb-btn.sm{min-height:40px}
+.tb-btn.sm{padding-left:12px;padding-right:12px}
+.tb-search{height:44px}
+.tb-search input{align-self:stretch}
+.tb-toast{bottom:calc(26px + env(safe-area-inset-bottom,0px))}
+.tb-modal-bg{padding:max(12px,env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px))}
+}
+/* Tablet: cinco números en una fila cortaban "Buscando conductor"; van 3 + 2. */
+@container tb (min-width:721px) and (max-width:840px){
+.tb-kpis{grid-template-columns:repeat(6,minmax(0,1fr))}
+.tb-kpis>.tb-kpi{grid-column:span 2}
+.tb-kpis>.tb-kpi:nth-child(n+4):nth-last-child(-n+2){grid-column:span 3}
+}
+/* Teléfono: los números de arriba de dos en dos (sin deslizar de lado) y la categoría cabe bajo el carro. */
+@container tb (max-width:720px){
+.tb-kpis{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:row;grid-auto-columns:auto;overflow:visible;margin-right:0}
+.tb-kpis>:last-child:nth-child(odd){grid-column:1/-1}
+.tb-cv{max-width:72px}
+.tb-tag{white-space:normal;text-align:center;line-height:1.2}
+.tb-modal{padding:16px 14px 14px}
+}
 `;
 function ensureCss(){if(typeof document==="undefined"||document.getElementById("tb-css"))return;const s=document.createElement("style");s.id="tb-css";s.textContent=CSS;document.head.appendChild(s)}
 

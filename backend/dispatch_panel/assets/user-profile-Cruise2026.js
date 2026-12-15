@@ -98,6 +98,38 @@ const CSS=`
 .up-skel{height:84px;border-radius:14px;background:linear-gradient(90deg,#1C1C24,#23232D,#1C1C24);background-size:200% 100%;animation:upsk 1.2s infinite}
 @keyframes upsk{to{background-position:-200% 0}}
 .up-phone{font-size:26px;font-weight:700;color:#fff;letter-spacing:.01em;user-select:all}
+
+/* Phones and tablets (no sidebar below 1024 px): 40 px touch targets, iPhone safe areas. Desktop untouched. */
+@media(max-width:1023px){
+.up-btn{height:40px}
+.up-btn.sm{height:40px;padding:0 14px}
+.up-filter{height:40px}
+.up-x{width:40px;height:40px}
+.up-link{padding:12px 10px;margin:-12px -10px}
+.up-tab{height:44px}
+.up-hero button[aria-label="Volver"]{min-width:40px;min-height:40px}
+.up-toast{bottom:max(28px,calc(env(safe-area-inset-bottom) + 16px))}
+.up-modal-bg{padding-bottom:max(40px,calc(env(safe-area-inset-bottom) + 16px))}
+}
+/* Phone: trip tables become one card per trip (date + amount, route, #/person/status); the row stays tappable. */
+@media(max-width:620px){
+.up-hero{padding:16px}
+.up-card{padding:14px 16px}
+.up-modal-bg{padding-top:16px;padding-left:10px;padding-right:10px}
+.up-modal{padding:16px}
+.up-scroll{overflow-x:visible}
+.up-table thead{display:none}
+.up-table,.up-table tbody{display:block;width:100%}
+.up-table tr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:12px 2px;border-top:1px solid rgba(255,255,255,.06)}
+.up-table tbody tr:first-child{border-top:0}
+.up-table td{display:block;padding:0;border-top:0;order:5}
+.up-table td[style*="nowrap"]{order:1;font-weight:600}
+.up-table td.r{order:2;margin-left:auto;font-weight:700}
+.up-table td.r:last-child{display:none}
+.up-table td.route{order:3;flex-basis:100%;max-width:none;white-space:normal;overflow:visible;color:rgba(255,255,255,.8);line-height:1.35}
+.up-table td.up-muted{order:4}
+.up-table td.up-muted::before{content:"#"}
+}
 `;
 function ensureCss(){if(typeof document==="undefined"||document.getElementById("up-css"))return;const s=document.createElement("style");s.id="up-css";s.textContent=CSS;document.head.appendChild(s)}
 

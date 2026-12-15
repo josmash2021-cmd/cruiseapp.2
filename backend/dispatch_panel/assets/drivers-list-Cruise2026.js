@@ -157,7 +157,7 @@ const CSS=`
 .dl-skel{height:46px;margin:7px 16px;border-radius:10px;background:linear-gradient(90deg,#1a1a21,#202029,#1a1a21);background-size:200% 100%;animation:dl-sk 1.2s infinite linear}
 @keyframes dl-sk{to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.dl-skel{animation:none}.dl-stg .bar b{transition:none}}
-.dl-toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:80;background:#F4F4F5;color:#14141A;font-size:13.5px;font-weight:600;padding:12px 18px;border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,.4);max-width:calc(100vw - 32px)}
+.dl-toast{position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:80;background:#F4F4F5;color:#14141A;font-size:13.5px;font-weight:600;padding:12px 18px;border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,.4);max-width:calc(100vw - 32px)}
 .dl-form{display:flex;flex-direction:column;gap:12px}
 .dl-form label{display:flex;flex-direction:column;gap:6px;font-size:12.5px;font-weight:600;color:rgba(255,255,255,.7)}
 .dl-in{height:40px;box-sizing:border-box;background:#14141A;border:1px solid rgba(255,255,255,.12);border-radius:12px;color:#fff;padding:0 12px;font-family:inherit;font-size:13.5px;outline:0}
@@ -191,6 +191,36 @@ const CSS=`
  .c-tiers,.c-app{display:none}
  .dl-act .dl-ico{display:grid}
  .dl-two{grid-template-columns:minmax(0,1fr)}
+}
+/* tablet: the cards go two per row */
+@container dl (min-width:600px) and (max-width:879px){
+ .dl-scroll>[role=table]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .dl-th,.dl-empty{grid-column:1/-1}
+ .dl-tr:nth-child(even){border-right:1px solid #1b1b22}
+ .dl-tr:nth-last-child(2):nth-child(even){border-bottom:0}
+}
+/* cards: the buttons get their own line under the week */
+@container dl (max-width:879px){
+ .dl-tr{grid-template-areas:"who who acc" "now now now" "car car car" "wk wk wk" "act act act"}
+ .c-act{justify-content:flex-start}
+}
+@container dl (max-width:599px){
+ .dl-stg .v{flex-wrap:wrap;row-gap:2px}
+ .dl-stg .v .dl-pill{white-space:normal}
+}
+/* phone and tablet: finger-sized targets (40 px), same look */
+@container dl (max-width:879px){
+ .dl-ico,.dl-dots{width:40px;height:40px;border-radius:11px}
+ .dl-btn{padding:10px 14px}
+ .dl-act .dl-btn{padding:10.5px 12px}
+ .dl-seg button{padding:11px 14px}
+ .dl-dd{padding:11px 12px}
+ .dl-search{height:44px}
+ .dl-search input{align-self:stretch}
+ .dl-maplink{padding:10px 0}
+ .dl-link,.dl-stack>button{position:relative}
+ .dl-link::after{content:"";position:absolute;inset:-12px -4px}
+ .dl-stack>button::after{content:"";position:absolute;inset:-3px}
 }
 `;
 function ensureCss(){if(typeof document==="undefined"||document.getElementById("dl-css"))return;const s=document.createElement("style");s.id="dl-css";s.textContent=CSS;document.head.appendChild(s)}

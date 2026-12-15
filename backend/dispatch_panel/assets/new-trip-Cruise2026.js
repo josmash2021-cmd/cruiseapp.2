@@ -188,6 +188,24 @@ const CSS=`
 .nt-dlg{width:min(480px,100%);background:#17171E;border:1px solid #2a2a33;border-radius:18px;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.6);max-height:90vh;overflow:auto}
 .nt-dlg h2{margin:0 0 12px;font:700 17px Inter,system-ui,sans-serif;color:#fff}
 .nt-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+/* Teléfono y tableta (dedo, sin menú lateral): toques de 40 px; el campo entero abre la dirección. */
+@media (max-width:1023px){
+.nt-back{width:40px;height:40px}
+.nt-seg button{min-height:40px;padding-top:0;padding-bottom:0}
+.nt-btn{min-height:40px}
+.nt-search{min-height:44px}
+.nt-chip.btn{min-height:40px;padding:0 14px}
+.nt-saved button,.nt-right,.nt-link{padding-top:13px;padding-bottom:13px;margin-top:-13px;margin-bottom:-13px}
+.nt-field .v::before{content:"";position:absolute;inset:0}
+.nt-field .l button{position:relative;z-index:1;padding:10px 0 10px 12px;margin:-10px 0}
+.nt-range{height:28px}
+.nt-ov{padding:max(12px,env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px))}
+}
+@media (max-width:640px){
+.nt-hd{flex-wrap:wrap;row-gap:4px}
+.nt-dlg{padding:16px 14px}
+.nt-foot{flex-wrap:wrap}
+}
 `;
 function ensureCss(){
  if(typeof document==="undefined")return;

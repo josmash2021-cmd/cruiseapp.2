@@ -420,6 +420,18 @@ async def admin_update_trip(trip_id: int, body: AdminUpdateTripIn, db: AsyncSess
     for key, value in update_data.items():
         setattr(trip, key, value)
 
+    # The panel moves a trip like the driver does, so it stamps the same
+    # times (2026-12-14: trips moved from the panel — "Conductor llegó",
+    # status changes — ended with arrived_at / started_at NULL; the wait
+    # charge, the no-show clock and the trip's duration all read them).
+    _stamp_now = datetime.now(timezone.utc)
+    if _new_status == "arrived" and not trip.arrived_at:
+        trip.arrived_at = _stamp_now
+    elif _new_status == "in_trip" and not trip.started_at:
+        trip.started_at = _stamp_now
+    if _new_status in ("arrived", "in_trip", "completed"):
+        trip.updated_at = _stamp_now
+
     # Dispatch-completing a trip runs the same money pipeline as the driver
     # finishing it: commission split + driver balances. A bare PATCH used to
     # leave platform_fee/driver_earnings null and the driver unpaid for a

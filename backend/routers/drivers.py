@@ -425,6 +425,42 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
         "is_online": body.is_online, "ts": _now,
     }
 
+    # Active trip, for the rider-facing pushes further down.
+    #
+    # Looked up HERE, before the location write commits (2026-12-14, hot-path
+    # review: 126 of 650 heartbeats were [SLOW], 0.9-2.1 s). After a commit
+    # the session hands its connection back, so the old spot (after the
+    # commit) checked out a SECOND connection for this one SELECT — on the
+    # Supabase engine (NullPool) a brand-new TLS connection plus BEGIN and the
+    # ROLLBACK at session close. Here it rides the connection auth already
+    # opened. Same query, same answer: nothing this request writes touches
+    # trips, and with autoflush off the pending users UPDATE is not sent yet.
+    #
+    # Only when its answer is used: the pushes below need an online
+    # heartbeat whose position is not superseded by the live relay
+    # (_skip_pos). An offline heartbeat or a stale reading used to run the
+    # query (and fill the cache) for nothing.
+    #
+    # No manual TTL check: _driver_active_trip is a TTLCache whose get()
+    # evicts anything past its 30s life before answering. The comparison
+    # that used to be here referenced _ACTIVE_TRIP_CACHE_TTL, which the
+    # move to bounded caches deleted — so every GPS heartbeat raised
+    # NameError and returned 500, and this endpoint fires every few
+    # seconds for every driver on shift.
+    trip_row = None
+    if body.is_online and not _skip_pos:
+        _cached_trip = _driver_active_trip.get(driver_id)
+        if _cached_trip:
+            trip_row = _cached_trip[1]
+        else:
+            active_trip = await db.execute(
+                select(Trip.id).where(
+                    and_(Trip.driver_id == driver_id, Trip.status.in_(["driver_en_route", "arrived", "in_trip"]))
+                ).limit(1)
+            )
+            trip_row = active_trip.scalar_one_or_none()
+            _driver_active_trip[driver_id] = (_now, trip_row)
+
     # Update DB (lightweight - no SELECT needed, use the authenticated user object)
     # Throttle DB writes: persist at most every 3s per driver (in-memory is always fresh)
     #
@@ -481,24 +517,7 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
         _nearby_cache.pop(k, None)
 
     # Push driver location to riders watching active trips via SSE (sub-second)
-    # Use cached active-trip lookup to avoid DB query on every location update
-    # No manual TTL check: _driver_active_trip is a TTLCache whose get()
-    # evicts anything past its 30s life before answering. The comparison
-    # that used to be here referenced _ACTIVE_TRIP_CACHE_TTL, which the
-    # move to bounded caches deleted — so every GPS heartbeat raised
-    # NameError and returned 500, and this endpoint fires every few
-    # seconds for every driver on shift.
-    _cached_trip = _driver_active_trip.get(driver_id)
-    if _cached_trip:
-        trip_row = _cached_trip[1]
-    else:
-        active_trip = await db.execute(
-            select(Trip.id).where(
-                and_(Trip.driver_id == driver_id, Trip.status.in_(["driver_en_route", "arrived", "in_trip"]))
-            ).limit(1)
-        )
-        trip_row = active_trip.scalar_one_or_none()
-        _driver_active_trip[driver_id] = (_now, trip_row)
+    # (trip_row was looked up above, on the request's first connection).
     # Only push real location to trip watchers when driver is online.
     # Skipping when is_online=False prevents corrupting the rider's map with (0,0).
     if trip_row and body.is_online and not _skip_pos:
@@ -545,17 +564,27 @@ async def update_driver_location(driver_id: int, body: DriverLocationIn, user: U
             name=f"dispatch_loc_{driver_id}",
         )
 
-    # Update Redis Geo for fast nearby queries
+    # Update Redis Geo for fast nearby queries.
+    #
+    # One pipelined round trip instead of three sequential ones (two when
+    # going offline), 2026-12-14: the same commands in the same order, no
+    # MULTI/EXEC (transaction=False — they never ran atomically before
+    # either). Kept inside the request rather than moved to a background
+    # task on purpose: "drivers:online" has no TTL, and a background zrem
+    # overtaken by an older heartbeat's geoadd still in flight would leave an
+    # offline driver "nearby" until his next offline write.
     try:
         redis = await _get_redis()
         if redis is not None:
-            if body.is_online:
-                await redis.geoadd("drivers:online", (body.lng, body.lat, str(driver_id)))
-                await redis.sadd("drivers:online:set", str(driver_id))
-                await redis.expire("drivers:online:set", 300)
-            else:
-                await redis.zrem("drivers:online", str(driver_id))
-                await redis.srem("drivers:online:set", str(driver_id))
+            async with redis.pipeline(transaction=False) as pipe:
+                if body.is_online:
+                    pipe.geoadd("drivers:online", (body.lng, body.lat, str(driver_id)))
+                    pipe.sadd("drivers:online:set", str(driver_id))
+                    pipe.expire("drivers:online:set", 300)
+                else:
+                    pipe.zrem("drivers:online", str(driver_id))
+                    pipe.srem("drivers:online:set", str(driver_id))
+                await pipe.execute()
     except Exception as _redis_err:
         logger.warning("Redis geo update failed for driver %s: %s", driver_id, _redis_err)
 

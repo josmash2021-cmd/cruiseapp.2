@@ -862,6 +862,16 @@ _SECTORS_VERSION_KEY = "fl_sectors_version"
 _SECTOR_IDS: frozenset = frozenset()
 _sector_demand_cache: tuple = ()  # (monotonic_ts, payload_dict)
 
+# The sector OFF switch is read by EVERY online heartbeat (PATCH
+# /drivers/{id}/location, the hottest endpoint: one DB round trip per
+# heartbeat for a row the panel changes by hand). Cached 5 s per worker, the
+# same window as the maintenance flag (2026-12-14). set_zone_demand clears it
+# in its own worker at once; the other workers see the change within 5 s,
+# and since every online heartbeat checks again, a driver who connected in
+# that window is refused on his next heartbeat (403 zone_disabled).
+_SECTOR_OFF_CACHE_TTL_S = 5.0
+_sector_off_cache: tuple = ()  # (monotonic_ts, parsed sector_demand dict)
+
 
 def _sectors_version_from(raw: Optional[str]) -> int:
     try:
@@ -1003,7 +1013,7 @@ async def set_zone_demand(req: ZoneDemandIn, request: Request,
     known = await _live_sector_ids(db)
     if known and req.sector_id not in known:
         raise HTTPException(400, f"unknown sector: {req.sector_id}")
-    global _sector_demand_cache
+    global _sector_demand_cache, _sector_off_cache
     r = await db.execute(
         select(AppConfig).where(AppConfig.key == _SECTOR_DEMAND_KEY))
     row = r.scalar_one_or_none()
@@ -1026,6 +1036,7 @@ async def set_zone_demand(req: ZoneDemandIn, request: Request,
                                      "{sector_id: {level, bonus}}"))
     await db.commit()
     _sector_demand_cache = ()  # bust the read cache this instant
+    _sector_off_cache = ()  # and the heartbeat's OFF gate (this worker)
     _security_audit_log(
         "zone_demand",
         request.client.host if request.client else "unknown",
@@ -1046,11 +1057,25 @@ async def sector_is_off(db, lat: float, lng: float) -> bool:
     sid = await sector_id_at(db, lat, lng)
     if not sid:
         return False
+    demand = await _sector_demand_for_gate(db)
+    return (demand.get(sid) or {}).get("off") is True
+
+
+async def _sector_demand_for_gate(db) -> dict:
+    """The parsed sector_demand row for the OFF gate, cached
+    _SECTOR_OFF_CACHE_TTL_S per worker (see _sector_off_cache). A failed read
+    raises exactly as the uncached read did and caches nothing."""
+    global _sector_off_cache
+    now = time.monotonic()
+    if (_sector_off_cache
+            and now - _sector_off_cache[0] < _SECTOR_OFF_CACHE_TTL_S):
+        return _sector_off_cache[1]
     from sqlalchemy import select
     r = await db.execute(
         select(AppConfig.value).where(AppConfig.key == _SECTOR_DEMAND_KEY))
     demand = _parse_sector_demand(r.scalar_one_or_none() or "")
-    return (demand.get(sid) or {}).get("off") is True
+    _sector_off_cache = (now, demand)
+    return demand
 
 
 # ═══════════════════════════════════════════════════════════════════════

@@ -127,6 +127,20 @@ def zone_gate_fail_open(monkeypatch):
                         "static/__definitely_not_here__.json")
     monkeypatch.setattr("services.zone_polygons._sectors", [])
     monkeypatch.setattr("services.zone_polygons._cache_ts", 0.0)
+    # The sector OFF gate's 5 s read cache and the 30 s /zones/demand cache
+    # (routers/system.py) must not carry one test's sectors into the next
+    # test's fresh database (test_zone_demand's PUT left sectors_version 1
+    # cached and test_zones_live then read 1 instead of 0).
+    monkeypatch.setattr("routers.system._sector_off_cache", ())
+    monkeypatch.setattr("routers.system._sector_demand_cache", ())
+    # Same for the maintenance flag's 5 s cache: test_maintenance_mode turns
+    # maintenance on, and the next file's heartbeat read the cached "on" and
+    # got 403 dispatch_offline (test_zone_gate after it failed on HEAD too).
+    monkeypatch.setattr("routers.system._maint_cache", None)
+    # ...and the presence latch's 5 s cache: maintenance latches every driver
+    # offline, and that cached latch answered the next file's heartbeat.
+    monkeypatch.setattr("services.presence_latch._cache", None)
+    monkeypatch.setattr("services.presence_latch._cache_at", 0.0)
     yield
 
 

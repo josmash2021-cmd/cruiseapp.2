@@ -13,7 +13,7 @@ except ImportError:
     pass
 from fastapi import (
     APIRouter, Depends, HTTPException, Header, Request, Query, Body,
-    UploadFile, File,
+    UploadFile, File, Form,
 )
 from fastapi.responses import JSONResponse, FileResponse, Response
 from sqlalchemy import select, func, and_, or_, text, delete
@@ -109,19 +109,6 @@ _CANCEL_INTENT = [
     "quiero cancelar", "i want to cancel", "cancelar ahora", "cancel now",
     "no quiero el viaje", "don't want the ride", "detener el viaje", "stop the trip",
 ]
-
-
-def _realistic_typing_delay(message: str, is_first: bool = False) -> float:
-    """Simulate realistic human typing: ~40 chars/sec with variance + thinking time.
-    Agent 4: Tone Calibration — makes bot timing feel human, not mechanical.
-    Capped at 6 s (2026-10-22): the old 18 s cap left the user staring at a
-    dead chat after the settle, and widened the mid-generation race window.
-    """
-    char_count = len(message)
-    typing_time = char_count / 40.0
-    think_time = _rng.uniform(1.5, 3.0) if is_first else _rng.uniform(1.0, 2.0)
-    total = typing_time + think_time
-    return max(2.0, min(6.0, total))
 
 
 def _detect_frustration(text: str) -> bool:
@@ -1221,11 +1208,21 @@ EMERGENCY: {"Si esta en peligro inmediato, llame al 911 primero." if is_es else 
 # What the model reads when a chat row is an attachment. The stored text is
 # ||ATT||<s3 key> — a raw object key means nothing to a text model, so the
 # history swaps it for a plain-language note it can acknowledge and act on.
-def _attachment_note(text: str, lang: str) -> str:
+def _attachment_note(text: str, lang: str, voice: Optional[dict] = None) -> str:
     key = text[len(_ATTACH_PREFIX):].strip().split("?")[0].lower()
     es = (lang or "en").startswith("es")
     if key.endswith(".pdf"):
         return "[El usuario envió un documento PDF]" if es else "[User sent a PDF document]"
+    from services import support_meta
+    if support_meta.is_audio_key(key):
+        # A voice note reads like what was said (2026-12-14): the robot
+        # answers the transcript like any typed message.
+        said = ((voice or {}).get("transcript") or "").strip()
+        if said:
+            return (f"[Nota de voz del usuario]: {said}" if es
+                    else f"[User voice note]: {said}")
+        return ("[El usuario envió una nota de voz que no se pudo pasar a texto]" if es
+                else "[User sent a voice note that could not be transcribed]")
     return "[El usuario envió una foto]" if es else "[User sent a photo]"
 
 
@@ -1245,16 +1242,21 @@ def _strip_markdown(text: str) -> str:
 
 async def _get_chat_history(chat_id: int, db: AsyncSession, limit: int = 10, lang: str = "en") -> list[dict[str, str]]:
     """Fetch recent chat messages for Claude conversation context. Trimmed to 10 for cost."""
+    # id breaks created_at ties: rows written in one flush share a timestamp,
+    # and the batch logic reads the TAIL of this list (whose turn it is).
     result = await db.execute(
         select(SupportMessage).where(SupportMessage.chat_id == chat_id)
-        .order_by(SupportMessage.created_at.desc()).limit(limit)
+        .order_by(SupportMessage.created_at.desc(), SupportMessage.id.desc()).limit(limit)
     )
     messages = list(reversed(result.scalars().all()))
+    from services import support_meta
+    voices = await support_meta.voices(db, [
+        m.id for m in messages if support_meta.is_audio_key(m.message or "")])
     history = []
     for m in messages:
         content = m.message or ""
         if content.startswith(_ATTACH_PREFIX):
-            content = _attachment_note(content, lang)
+            content = _attachment_note(content, lang, voices.get(m.id))
         if m.sender_role in ("rider", "driver"):
             history.append({"role": "user", "content": content})
         elif m.sender_role == "bot":
@@ -1652,10 +1654,19 @@ async def _generate_ai_response(
             "role": h.get("role", "user"),
             "content": h.get("content", ""),
         })
-    # The current message is normally the last history row already (it is
-    # saved before the reply task starts) — only add it when it is not.
-    if not messages or messages[-1].get("content") != user_msg:
+    # The person's turn is normally the tail of the history already (every
+    # message is saved before the reply task starts) — only add it when the
+    # history ends on our side. Since 2026-12-14 the robot answers a BATCH
+    # (everything said since it last spoke), so user_msg is the batch joined
+    # and must not be appended on top of the rows it was built from.
+    trailing = 0
+    for h in reversed(messages):
+        if h.get("role") != "user":
+            break
+        trailing += 1
+    if trailing == 0:
         messages.append({"role": "user", "content": user_msg})
+        trailing = 1
 
     # Build user context
     ctx = await _get_user_context(chat.user_id, db, lang)
@@ -1666,6 +1677,16 @@ async def _generate_ai_response(
     # in English by the model and in Spanish by the fallback.
     ctx["lang"] = lang
     ctx["handoff"] = await _handoff_state(chat.id, db)
+    # Several messages in a row get ONE answer that covers all of them.
+    ctx["batch_count"] = trailing
+    # How the team solved similar cases (services/support_learning.py):
+    # examples of approach, never facts about this person.
+    from services import support_learning
+    _role = ((ctx.get("user") or {}).get("role") or "rider").lower()
+    ctx["learned"], _cases_n = await support_learning.learned_for(user_msg, _role, lang)
+    # Read by the writer in _background_bot_reply: the panel's chip under this
+    # reply ("Resuelto como lo hizo el equipo en N casos parecidos").
+    chat._learned_cases = _cases_n
 
     # Try the configured LLM first (Moonshot; OpenAI path dormant)
     try:
@@ -1691,6 +1712,10 @@ async def _generate_ai_response(
         # human is not a transfer; the model escalates via the tool).
         # When the escalate_to_human tool fired in the same turn, the action
         # below performs the handoff — don't do it twice.
+        if result.get("escalate"):
+            # A canned technical/fraud line, not an answer built on the
+            # team's cases: no chip under it.
+            chat._learned_cases = 0
         if (result.get("escalate")
                 and not any(a["type"] == "escalate_to_human" for a in actions)):
             await _hand_chat_to_dispatch(chat, user_name, "model escalation", db)
@@ -1701,6 +1726,7 @@ async def _generate_ai_response(
 
     except Exception as e:
         logging.warning("[Support] LLM failed, falling back to rule-based: %s", e)
+        chat._learned_cases = 0
 
     # -- Fallback: Rule-based system (original code) --
     intent, confidence = detect_intent(user_msg)
@@ -1895,7 +1921,6 @@ async def _generate_bot_replies(chat, user_msg: str, user_name: str, db: AsyncSe
 
     if phase == "awaiting_cancel_confirm":
         agent = chat.agent_name or "Agente"
-        await asyncio.sleep(_rng.uniform(1.5, 3.0))
         t_lower = user_msg.lower().strip()
         # Split into tokens so "si" doesn't match "siento", "ok" doesn't match
         # "okay broken clock", and "cancel" doesn't match a sentence like
@@ -1947,19 +1972,9 @@ async def _generate_bot_replies(chat, user_msg: str, user_name: str, db: AsyncSe
 
     elif phase == "agent_active":
         agent = chat.agent_name or "Agente"
-
-        # Variable reading pause - feels like agent is reading the message.
-        # Kept short (2026-10-22): the 10 s settle already provides the
-        # natural beat, and every extra second here widens the window where
-        # a follow-up message arrives mid-generation.
-        msg_len = len(user_msg)
-        if msg_len < 30:
-            read_delay = _rng.uniform(1.0, 2.0)    # short message
-        elif msg_len < 120:
-            read_delay = _rng.uniform(1.5, 3.0)    # medium
-        else:
-            read_delay = _rng.uniform(2.0, 3.5)    # long message
-        await asyncio.sleep(read_delay)
+        # No reading pause any more (2026-12-14): the robot already waited
+        # for the person to finish writing (_wait_until_done_writing) — the
+        # wait is real now, an extra artificial one only made it slower.
 
         # Gather user context for smarter responses
         ctx = await _get_user_context(chat.user_id, db, lang)
@@ -2088,9 +2103,6 @@ async def _generate_bot_replies(chat, user_msg: str, user_name: str, db: AsyncSe
         else:
             resp, actions = await _generate_ai_response(chat, user_msg, user_name, agent, db)
 
-            # Agent 4 (Tone Calibration): realistic typing delay before AI reply
-            await asyncio.sleep(_realistic_typing_delay(resp or ""))
-
             # Process any action requests from Claude
             for act in actions:
                 try:
@@ -2132,7 +2144,7 @@ async def _generate_bot_replies(chat, user_msg: str, user_name: str, db: AsyncSe
                     try:
                         firestore_sync.sync_dispatch_notification(
                             chat.id, user_name, "refund_request",
-                            f"ðŸ'° {user_name} solicito reembolso via chat de soporte"
+                            f"💰 {user_name} solicito reembolso via chat de soporte"
                         )
                     except Exception:
                         pass
@@ -2149,12 +2161,13 @@ async def _generate_bot_replies(chat, user_msg: str, user_name: str, db: AsyncSe
                     try:
                         firestore_sync.sync_dispatch_notification(
                             chat.id, user_name, "driver_report",
-                            f"âš ï¸ {user_name} reporto un conductor via chat"
+                            f"⚠️ {user_name} reporto un conductor via chat"
                         )
                     except Exception:
                         pass
 
-            replies.append({"role": "bot", "message": resp, "sender_name": agent})
+            replies.append({"role": "bot", "message": resp, "sender_name": agent,
+                            "cases": int(getattr(chat, "_learned_cases", 0) or 0)})
 
             # The model just handed the chat to a human this turn (escalate
             # flag or the escalate_to_human tool): say so IN the chat like
@@ -2240,19 +2253,28 @@ async def _followup_task(chat_id: int, user_id: int, lang: str) -> None:
         logging.warning("Follow-up task failed for chat %d: %s", chat_id, e)
 
 
-# Read-settle window (2026-10-17, user report: the bot answered a cut-off
-# "la" before the user finished typing "la foto es en físico"): the reply
-# task waits before generating — a fast follow-up message cancels this task
-# (the scheduler already does that) and the new one reads the WHOLE history:
-# one consolidated answer, never two artificial ones. Raised 4 s → 10 s
-# (2026-10-22, prod chat 134: people send follow-up parts 5-15 s apart, so
-# the 4 s window still fired mid-typing).
+# The robot waits for the person to finish (owner 2026-12-14, drawing
+# https://claude.ai/artifact/WScY7v9wH9VSBf8uEviVkE). The app used to say
+# "typing" only on the first keystroke, so 8 s later the robot believed the
+# person was done and answered on top of them — one answer per message. Now
+# the app refreshes "typing" every 3 s while the person writes, and the reply
+# waits until the person has been quiet AND not typing for
+# _BOT_READ_SETTLE_SECONDS, never longer than _BOT_MAX_WAIT_SECONDS after the
+# first message it has not answered, then ONE reply covers everything said
+# since support last spoke. The wait is real: no artificial delays on top.
+# Module constants so tests can shrink them.
 _BOT_READ_SETTLE_SECONDS = 10.0
-
-# Typing-respect steps (2026-10-22): after the settle, while the app still
-# reports the customer typing, the reply waits in these steps (×6 ≈ 15 s
-# extra max). A module constant so tests can shrink it.
+_BOT_MAX_WAIT_SECONDS = 60.0
+# How often the wait looks again while the person is typing.
 _BOT_TYPING_STEP_SECONDS = 2.5
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def _pause(seconds: float) -> None:
+    await asyncio.sleep(seconds)
 
 
 async def _bot_write_blocked(db: AsyncSession, chat_id: int,
@@ -2322,13 +2344,86 @@ def _user_still_typing(chat_id: int) -> bool:
         return False
 
 
+async def _pending_user_turn(db: AsyncSession, chat_id: int) -> list:
+    """The person's messages since support (the robot or a person) last
+    spoke, oldest first — what the next reply has to answer."""
+    last_reply = (await db.execute(
+        select(func.max(SupportMessage.id)).where(
+            SupportMessage.chat_id == chat_id,
+            SupportMessage.sender_role.in_(("bot", "dispatch")))
+    )).scalar_one_or_none() or 0
+    return list((await db.execute(
+        select(SupportMessage).where(
+            SupportMessage.chat_id == chat_id,
+            SupportMessage.sender_role.in_(_USER_MSG_ROLES),
+            SupportMessage.id > last_reply,
+        ).order_by(SupportMessage.id.asc())
+    )).scalars().all())
+
+
+async def _batch_text(db: AsyncSession, msgs: list, lang: str) -> str:
+    """The person's turn as one text for the reply: every message in order,
+    photos/PDFs as a note and voice notes as what was said."""
+    from services import support_meta
+    voices = await support_meta.voices(db, [
+        m.id for m in msgs if support_meta.is_audio_key(m.message or "")])
+    parts = []
+    for m in msgs:
+        t = (m.message or "").strip()
+        if t.startswith(_ATTACH_PREFIX):
+            t = _attachment_note(t, lang, voices.get(m.id))
+        if t:
+            parts.append(t)
+    return "\n".join(parts)
+
+
+async def _wait_until_done_writing(chat_id: int, anchor_msg_id: int | None) -> bool:
+    """Wait until the person is done (quiet and not typing for
+    _BOT_READ_SETTLE_SECONDS, at most _BOT_MAX_WAIT_SECONDS after the first
+    unanswered message). False = this task no longer owns the answer: a newer
+    message has its own task (maybe on another worker), support already
+    answered, the chat closed, or a person took it."""
+    seen_typing_at = None
+    while True:
+        async with SessionLocal() as db:
+            state = (await db.execute(
+                select(SupportChat.status, SupportChat.bot_phase)
+                .where(SupportChat.id == chat_id))).first()
+            if state is None or state[0] != "open" or (state[1] or "") in _HANDED_OVER_PHASES:
+                return False
+            pending = await _pending_user_turn(db, chat_id)
+        if not pending:
+            return anchor_msg_id is None
+        if anchor_msg_id is not None and pending[-1].id > anchor_msg_id:
+            return False
+        now = _utcnow()
+        try:
+            typing = await asyncio.to_thread(_user_still_typing, chat_id)
+        except Exception:
+            typing = False
+        if typing:
+            seen_typing_at = now
+        first_at = _aware(pending[0].created_at) or now
+        last_at = _aware(pending[-1].created_at) or now
+        activity = max(last_at, seen_typing_at) if seen_typing_at else last_at
+        quiet = (now - activity).total_seconds()
+        left = (first_at + timedelta(seconds=_BOT_MAX_WAIT_SECONDS) - now).total_seconds()
+        if quiet >= _BOT_READ_SETTLE_SECONDS or left <= 0:
+            return True
+        step = _BOT_READ_SETTLE_SECONDS - quiet
+        if typing:
+            step = min(step, _BOT_TYPING_STEP_SECONDS)
+        await _pause(max(0.01, min(step, left)))
+
+
 async def _background_bot_reply(chat_id: int, user_msg: str, user_name: str,
                                 bot_phase: str, anchor_msg_id: int | None = None):
-    """Run bot reply generation in the background so the HTTP response returns immediately.
-    Includes human-like timing: mid-typing pauses (15%), occasional slow responses (10%).
-    """
+    """Answer the person in the background so the HTTP response returns at
+    once: wait until they are done writing, then ONE reply for everything
+    they said since support last spoke (2026-12-14)."""
     try:
-        await asyncio.sleep(_BOT_READ_SETTLE_SECONDS)
+        if not await _wait_until_done_writing(chat_id, anchor_msg_id):
+            return
         async with SessionLocal() as db:
             chat_r = await db.execute(select(SupportChat).where(SupportChat.id == chat_id))
             chat = chat_r.scalar_one_or_none()
@@ -2340,20 +2435,13 @@ async def _background_bot_reply(chat_id: int, user_msg: str, user_name: str,
                     (chat.bot_phase or "") in ("escalated", "dispatch_takeover"):
                 return
 
-            # Respect "typing…" (2026-10-22, owner report: the bot answers
-            # before the customer finishes writing): after the settle, if the
-            # app says the user is STILL typing, wait in short steps — up to
-            # ~15 s extra — before generating.
-            for _ in range(6):
-                if not _user_still_typing(chat_id):
-                    break
-                await asyncio.sleep(_BOT_TYPING_STEP_SECONDS)
-
-            # ~10% chance of occasional slow response (agent multitasking)
-            is_slow = _rng.random() < 0.10
-            if is_slow:
-                extra_delay = _rng.uniform(5.0, 8.0)
-                await asyncio.sleep(extra_delay)
+            # The batch: every message since support last spoke, in order.
+            pending = await _pending_user_turn(db, chat_id)
+            if pending:
+                anchor_msg_id = pending[-1].id if anchor_msg_id is None else anchor_msg_id
+                batch = await _batch_text(db, pending, getattr(chat, "locale", "en") or "en")
+                if batch:
+                    user_msg = batch
 
             replies = await _generate_bot_replies(chat, user_msg, user_name, db)
             # NUNCA silencio (2026-10-14, user mandate: "si 50 o 100 personas
@@ -2388,26 +2476,13 @@ async def _background_bot_reply(chat_id: int, user_msg: str, user_name: str,
                 replies = [r for r in replies
                            if r["role"] != "bot" or id(r) in _keep]
             _first_write = True
-            for idx, r in enumerate(replies):
-                # Add human-like typing delay between messages (simulates agent typing)
-                # System messages (join/escalation notices) appear faster
-                if idx > 0:
-                    if r["role"] == "system":
-                        await asyncio.sleep(_rng.uniform(0.8, 1.5))
-                    else:
-                        msg_len = len(r["message"])
-                        typing_time = min(1.2 + msg_len * 0.02, 4.0)
-                        await asyncio.sleep(_rng.uniform(typing_time * 0.75, typing_time))
-
-                # ~15% chance of mid-typing pause (agent stops to think/research)
-                if r["role"] == "bot" and _rng.random() < 0.15:
-                    await asyncio.sleep(_rng.uniform(1.0, 2.0))
-
-                # Split ||SPLIT|| markers into separate messages with typing
-                # delays — at most 2 parts (same anti-flood rule).
+            for r in replies:
+                # Split ||SPLIT|| markers into separate messages — at most 2
+                # parts (same anti-flood rule). No artificial typing pauses
+                # between them any more (2026-12-14): the wait was real.
                 parts = (r["message"].split("||SPLIT||")[:2]
                          if "||SPLIT||" in r["message"] else [r["message"]])
-                for pidx, part in enumerate(parts):
+                for part in parts:
                     part = _strip_markdown(part.strip())
                     if not part:
                         continue
@@ -2441,10 +2516,6 @@ async def _background_bot_reply(chat_id: int, user_msg: str, user_name: str,
                     if (_phase_now == "escalated" and r["role"] != "system"
                             and not _own_escalation):
                         continue
-                    if pidx > 0:
-                        part_len = len(part)
-                        typing_time = min(1.0 + part_len * 0.02, 3.5)
-                        await asyncio.sleep(_rng.uniform(typing_time * 0.75, typing_time))
                     bot_msg = SupportMessage(
                         chat_id=chat_id, sender_id=None,
                         sender_role=r["role"], message=part
@@ -2457,6 +2528,14 @@ async def _background_bot_reply(chat_id: int, user_msg: str, user_name: str,
                     # the app closed — the tap opens the chat ready).
                     if first_bot_preview is None and r["role"] == "bot":
                         first_bot_preview = part
+                        # The team's cases behind this answer (the panel's
+                        # chip "Resuelto como lo hizo el equipo en N casos").
+                        if int(r.get("cases") or 0) > 0:
+                            try:
+                                from services import support_meta
+                                await support_meta.add_case_ref(db, chat_id, bot_msg.id, int(r["cases"]))
+                            except Exception as e:
+                                logging.warning("[SupportBot] case mark for chat %d failed: %s", chat_id, e)
                     chat.updated_at = datetime.now(timezone.utc)
                     await db.commit()
                     # The first row is on the DB now — later parts of THIS
@@ -2468,10 +2547,14 @@ async def _background_bot_reply(chat_id: int, user_msg: str, user_name: str,
                             firestore_sync.sync_support_message(
                                 chat_id, bot_msg.id, 0, r["sender_name"], r["role"], part
                             )
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            logging.warning("[SupportBot] mirror of a reply in chat %d failed: %s", chat_id, e)
             if first_bot_preview:
                 await _push_support_message(db, chat)
+    except asyncio.CancelledError:
+        # Superseded by a newer message on this worker, or the chat closed /
+        # a person took it: the newer task (or the person) answers.
+        raise
     except Exception as e:
         logging.error("[SupportBot] reply task CRASHED for chat %d: %s",
                       chat_id, e, exc_info=True)
@@ -2544,10 +2627,13 @@ async def _check_chat_inactivity(chat_id: int):
                     _u_name = _u.first_name
             except Exception:
                 pass
+            # Clean Spanish, tú like the team writes (2026-12-14: the app
+            # showed broken characters where the accents and the ¿ go).
             proactive_msgs_es = [
-                f"Â¿Hay algo ms en que pueda ayudarle, {_u_name}?",
-                f"Â¿Necesita ayuda con algo ms?",
-                f"Quedo a su disposicion si necesita algo adicional.",
+                (f"¿Hay algo más en lo que pueda ayudarte, {_u_name}?"
+                 if _u_name != "estimado usuario" else "¿Hay algo más en lo que pueda ayudarte?"),
+                "¿Necesitas ayuda con algo más?",
+                "Aquí sigo si necesitas algo más.",
             ]
             proactive_msgs_en = [
                 f"Is there anything else I can help you with, {_u_name if _u_name != 'estimado usuario' else 'there'}?",
@@ -2592,7 +2678,7 @@ async def _check_chat_inactivity(chat_id: int):
                     pass
             agent = chat.agent_name or "Agente"
             lang = getattr(chat, "locale", "en") or "en"
-            still_text = "Â¿An sigue en lnea conmigo?" if lang.startswith("es") else "Are you still there with me?"
+            still_text = "¿Sigues en línea conmigo?" if lang.startswith("es") else "Are you still there with me?"
             still_msg = SupportMessage(chat_id=chat_id, sender_id=None, sender_role="bot", message=still_text)
             db.add(still_msg)
             chat.updated_at = datetime.now(timezone.utc)
@@ -2622,8 +2708,11 @@ async def _check_chat_inactivity(chat_id: int):
                     return  # User responded
             agent = chat.agent_name or "Agente"
             lang = getattr(chat, "locale", "en") or "en"
-            close_warn_es = "Por motivos de inactividad, cerrare este chat en 30 segundos. Si necesita ms ayuda, enve un mensaje."
-            close_warn_en = "Due to inactivity, I'll be closing this chat in 30 seconds. If you still need help, please send a message."
+            # "Cerraré este chat…" / "I'll be closing this chat…" — the same
+            # sentence in both languages (the app keys on the chat status;
+            # old builds still look for "cerraré este chat").
+            close_warn_es = "Cerraré este chat en 30 segundos por inactividad. Si todavía necesitas ayuda, envíame un mensaje."
+            close_warn_en = "I'll be closing this chat in 30 seconds due to inactivity. If you still need help, please send a message."
             close_text = close_warn_es if lang.startswith("es") else close_warn_en
             close_msg = SupportMessage(chat_id=chat_id, sender_id=None, sender_role="bot", message=close_text)
             db.add(close_msg)
@@ -2655,11 +2744,13 @@ async def _check_chat_inactivity(chat_id: int):
             chat.status = "closed"
             chat.updated_at = datetime.now(timezone.utc)
             await db.commit()
+            from services import support_meta
+            await support_meta.mark_closed(db, chat.id, "robot", chat.updated_at)
             if _HAS_FIRESTORE:
                 try:
                     firestore_sync.sync_support_chat(chat.id, chat.user_id, "", "", None, None, chat.subject, "closed")
-                except Exception:
-                    pass
+                except Exception as e:
+                    logging.warning("[Support] mirror of the inactivity close of chat %d failed: %s", chat_id, e)
     except asyncio.CancelledError:
         pass
     except Exception as e:
@@ -2719,6 +2810,21 @@ async def create_or_get_support_chat(request: Request, user: User = Depends(_get
 _HANDED_OVER_PHASES = ("escalated", "dispatch_takeover")
 
 
+async def _idle_since(db: AsyncSession, chat) -> Optional[datetime]:
+    """When the chat last had life: the person's last message (else its last
+    update or creation) — or the moment support reopened it, if that is
+    later. A chat the panel reopened days after it closed is a live
+    conversation again; without this the 6 h idle rules would close it the
+    moment the person opens support (2026-12-14)."""
+    base = _aware(chat.last_user_message_at or chat.updated_at or chat.created_at)
+    from services import support_meta
+    meta = (await support_meta.metas(db, [chat.id])).get(chat.id) or {}
+    reopened = support_meta.reopened_at(meta)
+    if reopened and (base is None or reopened > base):
+        return reopened
+    return base
+
+
 async def _get_or_create_support_chat(user: User, db: AsyncSession, subject: str = "", locale: str = "en", fresh: bool = False):
     """Create or return the user's open support chat. Shared with the web
     endpoint /auth/web/support/chat in routers/payments.py."""
@@ -2729,11 +2835,13 @@ async def _get_or_create_support_chat(user: User, db: AsyncSession, subject: str
     # chat never gets another bot reply (see bot_phase == "dispatch_takeover"
     # in send_support_message). That is why support went dead for drivers.
 
-    # Check for existing open chat
+    # Check for existing open chat (the newest, should two ever be open —
+    # scalar_one_or_none() raised on that and the support screen died).
     result = await db.execute(
         select(SupportChat).where(SupportChat.user_id == user.id, SupportChat.status == "open")
+        .order_by(SupportChat.id.desc()).limit(1)
     )
-    chat = result.scalar_one_or_none()
+    chat = result.scalars().first()
 
     # Resume rule (2026-10-14 user spec): an OPEN chat RESUMES with its full
     # transcript — a NEW conversation starts only after a close (by the
@@ -2775,15 +2883,17 @@ async def _get_or_create_support_chat(user: User, db: AsyncSession, subject: str
     # the container on every deploy, so anything open during a redeploy stays
     # open forever. This is the same rule, enforced where it cannot be lost.
     if chat and not fresh:
-        _idle_since = chat.last_user_message_at or chat.updated_at or chat.created_at
-        if _idle_since and (datetime.now(timezone.utc) - _aware(_idle_since)) > timedelta(hours=6):
-            logging.info("[support] chat %s idle since %s — starting a fresh one", chat.id, _idle_since)
+        _idle_at = await _idle_since(db, chat)
+        if _idle_at and (datetime.now(timezone.utc) - _idle_at) > timedelta(hours=6):
+            logging.info("[support] chat %s idle since %s — starting a fresh one", chat.id, _idle_at)
             fresh = True
 
     if chat and fresh:
         chat.status = "closed"
         chat.updated_at = datetime.now(timezone.utc)
         await db.commit()
+        from services import support_meta
+        await support_meta.mark_closed(db, chat.id, "auto", chat.updated_at)
         if _HAS_FIRESTORE:
             try:
                 firestore_sync.sync_support_chat(
@@ -2879,16 +2989,125 @@ async def _get_or_create_support_chat(user: User, db: AsyncSession, subject: str
             "bot_phase": chat.bot_phase or "welcome",
             "created_at": chat.created_at.isoformat() if chat.created_at else None}
 
+def _preview_of(text: str, es: bool) -> tuple[str, str]:
+    """(preview text, kind) of one message for a conversation list."""
+    raw = (text or "").strip()
+    if raw.startswith(_ATTACH_PREFIX):
+        from services import support_meta
+        key = raw[len(_ATTACH_PREFIX):].split("?")[0].lower()
+        if support_meta.is_audio_key(key):
+            return ("🎤 Nota de voz" if es else "🎤 Voice note"), "voice"
+        if key.endswith(".pdf"):
+            return ("📄 Documento" if es else "📄 Document"), "pdf"
+        return ("📷 Foto" if es else "📷 Photo"), "photo"
+    return " ".join(raw.split())[:160], "text"
+
+
 @router.get("/support/chats", dependencies=[Depends(_verify_api_key)])
 async def list_support_chats(user: User = Depends(_get_current_user), db: AsyncSession = Depends(get_db)):
-    """List support chats. Riders see their own, dispatch (via API key) sees all."""
-    result = await db.execute(
-        select(SupportChat).where(SupportChat.user_id == user.id).order_by(SupportChat.updated_at.desc())
-    )
-    chats = result.scalars().all()
-    return [{"id": c.id, "user_id": c.user_id, "status": c.status, "subject": c.subject,
-             "created_at": c.created_at.isoformat() if c.created_at else None,
-             "updated_at": c.updated_at.isoformat() if c.updated_at else None} for c in chats]
+    """The person's conversations, newest first — open and closed (owner
+    2026-12-14: "Tus conversaciones ya no se pierden"). Each one says what it
+    was about (`title`, in the person's language), its last message (never
+    the raw attachment key) and who wrote it (`last_sender`: you / support /
+    bot). A closed one can be read but not written to; only support reopens
+    it."""
+    from services import support_meta
+    chats = (await db.execute(
+        select(SupportChat).where(SupportChat.user_id == user.id)
+        .order_by(SupportChat.updated_at.desc(), SupportChat.id.desc())
+        .limit(100)
+    )).scalars().all()
+    if not chats:
+        return []
+    ids = [c.id for c in chats]
+    # The newest message of each chat that is not a system line (a reopened
+    # chat ends on "Soporte reabrió…"; that is the fallback, not the preview).
+    last_ids = select(func.max(SupportMessage.id)).where(
+        SupportMessage.chat_id.in_(ids), SupportMessage.sender_role != "system"
+    ).group_by(SupportMessage.chat_id)
+    last = {m.chat_id: m for m in (await db.execute(
+        select(SupportMessage).where(SupportMessage.id.in_(last_ids)))).scalars().all()}
+    sys_ids = select(func.max(SupportMessage.id)).where(
+        SupportMessage.chat_id.in_([c for c in ids if c not in last])
+    ).group_by(SupportMessage.chat_id)
+    for m in (await db.execute(
+            select(SupportMessage).where(SupportMessage.id.in_(sys_ids)))).scalars().all():
+        last.setdefault(m.chat_id, m)
+    unread = dict((await db.execute(
+        select(SupportMessage.chat_id, func.count(SupportMessage.id)).where(
+            SupportMessage.chat_id.in_(ids),
+            SupportMessage.is_read == False,  # noqa: E712
+            SupportMessage.sender_role.in_(("bot", "dispatch")),
+        ).group_by(SupportMessage.chat_id))).all())
+    meta = await support_meta.metas(db, ids)
+    titles = await support_meta.titles(db, ids, meta)
+    # The trip an open conversation is about (shown on top of the chat in the
+    # app, owner 2026-12-14): the one in progress, else the newest that
+    # started before the chat opened (≤ 2 h after it, ≤ 30 days before).
+    my_trips = (await db.execute(
+        select(Trip).where(or_(Trip.rider_id == user.id, Trip.driver_id == user.id))
+        .order_by(Trip.created_at.desc()).limit(10)
+    )).scalars().all()
+
+    def _trip_of(c) -> Optional[dict]:
+        if (c.status or "open") == "closed":
+            return None
+        live = next((t for t in my_trips if (t.status or "") not in
+                     ("completed", "cancelled", "canceled")), None)
+        opened = _aware(c.created_at)
+        t = live
+        if t is None and opened is not None:
+            t = next((x for x in my_trips if _aware(x.created_at) is not None
+                      and _aware(x.created_at) <= opened + timedelta(hours=2)
+                      and opened - _aware(x.created_at) <= timedelta(days=30)), None)
+        if t is None:
+            return None
+        when = _aware(t.scheduled_at or t.created_at)
+        return {"id": t.id, "status": t.status,
+                "pickup_address": t.pickup_address or "",
+                "dropoff_address": t.dropoff_address or "",
+                "at": when.isoformat() if when else None}
+
+    out = []
+    for c in chats:
+        lang = (c.locale or getattr(user, "locale", None) or "es")
+        es = lang.lower().startswith("es")
+        m = last.get(c.id)
+        preview, kind = _preview_of(m.message if m else "", es)
+        if m is None:
+            sender, sender_name = None, None
+        elif m.sender_role in _USER_MSG_ROLES:
+            sender, sender_name = "you", ("Tú" if es else "You")
+        elif m.sender_role == "bot":
+            sender, sender_name = "bot", (c.agent_name or ("Soporte Cruise" if es else "Cruise Support"))
+        elif m.sender_role == "dispatch":
+            sender, sender_name = "support", _dispatch_persona_label(c, "es" if es else "en")
+        else:
+            sender, sender_name = "support", ("Soporte Cruise" if es else "Cruise Support")
+        closed_at = None
+        if (c.status or "open") == "closed":
+            closed_at = (meta.get(c.id) or {}).get("closed_at") or (
+                _aware(c.updated_at).isoformat() if c.updated_at else None)
+        out.append({
+            "id": c.id,
+            "user_id": c.user_id,
+            "status": "closed" if (c.status or "open") == "closed" else "open",
+            "subject": c.subject,
+            "title": support_meta.title_for(titles, c.id, lang),
+            "last_message": preview,
+            "last_kind": kind,
+            "last_sender": sender,
+            # "Laura: el reembolso ya salió" — the name the app shows before it.
+            "last_sender_name": sender_name,
+            "agent_name": c.agent_name,
+            "bot_phase": c.bot_phase,
+            "trip": _trip_of(c),
+            "unread": int(unread.get(c.id, 0)),
+            "created_at": _aware(c.created_at).isoformat() if c.created_at else None,
+            "updated_at": _aware(c.updated_at).isoformat() if c.updated_at else None,
+            "closed_at": closed_at,
+        })
+    return out
 
 @router.get("/support/unread", dependencies=[Depends(_verify_api_key)])
 async def support_unread(user: User = Depends(_get_current_user), db: AsyncSession = Depends(get_db)):
@@ -3147,6 +3366,8 @@ async def send_support_attachment(
     chat = chat_r.scalar_one_or_none()
     if not chat or chat.user_id != user.id:
         raise HTTPException(status_code=403, detail="Not your chat")
+    if (chat.status or "open") == "closed":
+        raise HTTPException(status_code=409, detail="chat_closed")
 
     data = await file.read()
     if not data:
@@ -3235,21 +3456,160 @@ async def send_support_attachment(
 
 
 @router.get("/support/chats/{chat_id}/attachment-url", dependencies=[Depends(_require_dispatch_auth)])
-async def get_support_attachment_url(chat_id: int, key: str = Query(...)):
+async def get_support_attachment_url(chat_id: int, key: str = Query(...),
+                                     db: AsyncSession = Depends(get_db)):
     """Fresh signed URL for a chat attachment (dispatch panel).
 
     The Firestore mirror only carries the durable S3 key, so the panel asks
     here when it needs to render one. The key is pinned to this chat's
     folder — without that check this would sign reads of ANY object in the
-    bucket.
+    bucket. A voice note also brings its length and transcript (`voice`).
     """
     safe_key = support_attachment_key(chat_id, key)
     if safe_key is None:
         raise HTTPException(status_code=400, detail="Invalid attachment key")
     try:
-        return {"signed_url": await get_signed_url(safe_key)}
+        out: dict = {"signed_url": await get_signed_url(safe_key)}
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
+    from services import support_meta
+    if support_meta.is_audio_key(safe_key):
+        msg_id = (await db.execute(
+            select(SupportMessage.id).where(
+                SupportMessage.chat_id == chat_id,
+                SupportMessage.message == f"{_ATTACH_PREFIX}{safe_key}").limit(1)
+        )).scalar_one_or_none()
+        meta = (await support_meta.voices(db, [msg_id])).get(msg_id) if msg_id else None
+        out["voice"] = {"duration": (meta or {}).get("duration"),
+                        "transcript": (meta or {}).get("transcript") or ""}
+    return out
+
+
+def _voice_payload(message: str, meta: dict) -> dict:
+    """What the app reads for a voice note: the playable URL (signed now),
+    its length in seconds and what was said."""
+    url = message[len(_ATTACH_PREFIX):] if (message or "").startswith(_ATTACH_PREFIX) else ""
+    return {"url": url or None, "duration": meta.get("duration"),
+            "duration_s": meta.get("duration"), "transcript": meta.get("transcript") or ""}
+
+
+def _add_voice(d: dict, payload: dict) -> dict:
+    """A message dict carries its voice note as `voice` and, the same data,
+    as `attachment` {kind: "voice", …} (the app's parser reads either)."""
+    d["kind"] = "voice"
+    d["voice"] = payload
+    d["attachment"] = {"kind": "voice", **payload}
+    return d
+
+
+async def _voice_upload(chat_id: int, user: User, db: AsyncSession, file: UploadFile,
+                        duration: Optional[float]):
+    """Shared checks of the two voice endpoints: your own OPEN chat, and a
+    real, short audio file. Returns (chat, data, kind, seconds, lang)."""
+    from services import support_voice
+    chat = (await db.execute(select(SupportChat).where(SupportChat.id == chat_id))).scalar_one_or_none()
+    if not chat or chat.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Not your chat")
+    if (chat.status or "open") == "closed":
+        raise HTTPException(status_code=409, detail="chat_closed")
+    data = await file.read(support_voice.MAX_BYTES + 1)
+    try:
+        kind, seconds = support_voice.check(data, duration)
+    except support_voice.VoiceError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    lang = (getattr(chat, "locale", None) or getattr(user, "locale", None) or "es")
+    return chat, data, kind, seconds, lang
+
+
+@router.post("/support/chats/{chat_id}/voice", dependencies=[Depends(_verify_api_key)])
+async def send_support_voice(
+    chat_id: int,
+    file: UploadFile = File(...),
+    duration: Optional[float] = Form(None),
+    user: User = Depends(_get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """A voice note from the person (owner 2026-12-14). m4a/aac/mp3/wav,
+    at most 5 MB and 120 s, stored like a chat photo (same bucket and folder,
+    UUID name); the transcript is written with OpenAI in the chat's language
+    and kept next to it, so support listens AND reads it and the robot
+    answers it like a typed message. The message row is ||ATT||<key>, like
+    any attachment; the app reads `voice` {url, duration, transcript}."""
+    from services import support_meta, support_voice
+    from services.storage import upload_audio
+    chat, data, kind, seconds, lang = await _voice_upload(chat_id, user, db, file, duration)
+    ctype, ext = support_voice.KINDS[kind]
+    try:
+        result = await upload_audio(data, folder=f"support/{chat_id}", content_type=ctype, extension=ext)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    stored_key = support_attachment_key(chat_id, result.get("key"))
+    if stored_key is None:
+        logging.error("[support] storage returned an invalid voice key for chat %s", chat_id)
+        raise HTTPException(status_code=502, detail="Invalid attachment storage key")
+    transcript = await support_voice.transcribe(data, kind, lang)
+
+    row = SupportMessage(chat_id=chat_id, sender_id=user.id,
+                         sender_role=(user.role or "rider"),
+                         message=f"{_ATTACH_PREFIX}{stored_key}")
+    db.add(row)
+    chat.updated_at = datetime.now(timezone.utc)
+    chat.last_user_message_at = datetime.now(timezone.utc)
+    await db.flush()
+    await support_meta.save_voice(db, row.id, seconds, transcript, lang[:2])
+    await db.commit()
+    await db.refresh(row)
+
+    user_full = f"{user.first_name} {user.last_name}".strip()
+    es = lang.lower().startswith("es")
+    if _HAS_FIRESTORE:
+        try:
+            firestore_sync.sync_support_message(
+                chat_id, row.id, user.id, f"{user.first_name or ''}".strip(),
+                row.sender_role, row.message)
+            firestore_sync.sync_dispatch_notification(
+                chat_id, user_full, "new_message",
+                f"{user_full}: {'🎤 nota de voz' if es else '🎤 voice note'}")
+        except Exception as e:
+            logging.warning("[support] voice note mirror failed for chat %s: %s", chat_id, e)
+
+    # The robot answers what was said, with everything else in the turn.
+    if (chat.bot_phase or "") != "dispatch_takeover":
+        note = _attachment_note(row.message, lang, {"transcript": transcript})
+        _old = _reply_tasks.pop(chat_id, None)
+        if _old is not None and not _old.done():
+            _old.cancel()
+        _reply_task_started[chat_id] = time.monotonic()
+        _reply_tasks[chat_id] = _safe_create_task(
+            _background_bot_reply(chat_id, note, user.first_name or "Cliente",
+                                  chat.bot_phase, anchor_msg_id=row.id))
+    old_task = _inactivity_tasks.pop(chat_id, None)
+    if old_task and not old_task.done():
+        old_task.cancel()
+    _inactivity_tasks[chat_id] = _safe_create_task(_check_chat_inactivity(chat_id))
+
+    out = _support_msg_dict(row, user_full)
+    out["message"] = f"{_ATTACH_PREFIX}{result.get('signed_url', '')}"
+    return _add_voice(out, _voice_payload(out["message"], {"duration": seconds, "transcript": transcript}))
+
+
+@router.post("/support/chats/{chat_id}/voice/transcribe", dependencies=[Depends(_verify_api_key)])
+async def transcribe_support_voice(
+    chat_id: int,
+    file: UploadFile = File(...),
+    duration: Optional[float] = Form(None),
+    user: User = Depends(_get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """"Pasar a texto": the same checks as a voice note, but nothing is
+    stored and nothing is sent — the app puts the text in the box for the
+    person to fix before sending it as a normal message."""
+    from services import support_voice
+    _chat, data, kind, seconds, lang = await _voice_upload(chat_id, user, db, file, duration)
+    transcript = await support_voice.transcribe(data, kind, lang)
+    return {"transcript": transcript, "duration": seconds}
 
 
 @router.get("/support/chats/{chat_id}/messages", dependencies=[Depends(_verify_api_key)])
@@ -3291,6 +3651,10 @@ async def get_support_messages(chat_id: int, user: User = Depends(_get_current_u
             select(User.id, User.first_name, User.last_name)
             .where(User.id.in_(sender_ids)))).all()
         sender_names = {r[0]: f"{r[1]} {r[2]}".strip() for r in rows}
+    # Voice notes carry their length and transcript (services/support_meta).
+    from services import support_meta
+    voices = await support_meta.voices(db, [
+        m.id for m in messages if support_meta.is_audio_key(m.message or "")])
     # Build output with proper names for bot/system messages
     output = []
     _chat_lang = getattr(chat, "locale", "en") or "en"
@@ -3327,6 +3691,8 @@ async def get_support_messages(chat_id: int, user: User = Depends(_get_current_u
                     )
                     # Marker with no URL renders "unavailable", never raw text.
                     d["message"] = _ATTACH_PREFIX
+            if m.id in voices:
+                _add_voice(d, _voice_payload(d["message"], voices[m.id]))
         output.append(d)
     return output
 
@@ -3366,6 +3732,12 @@ async def get_support_messages_dispatch(chat_id: int, db: AsyncSession = Depends
             select(User.id, User.first_name, User.last_name)
             .where(User.id.in_(sender_ids)))).all()
         sender_names = {r[0]: f"{r[1]} {r[2]}".strip() for r in rows}
+    from services import support_meta
+    voices = await support_meta.voices(db, [
+        m.id for m in messages if support_meta.is_audio_key(m.message or "")])
+    # How many of the team's past cases were behind each robot reply
+    # ("Resuelto como lo hizo el equipo en N casos parecidos").
+    case_refs = await support_meta.case_refs(db, chat_id)
     output = []
     _chat_lang = getattr(chat, "locale", "en") or "en"
     for m in messages:
@@ -3387,6 +3759,12 @@ async def get_support_messages_dispatch(chat_id: int, db: AsyncSession = Depends
         if (raw.startswith(_ATTACH_PREFIX)
                 and support_attachment_key(chat_id, raw[len(_ATTACH_PREFIX):]) is None):
             d["message"] = _ATTACH_PREFIX
+        if m.id in voices:
+            d["kind"] = "voice"
+            d["voice"] = {"duration": voices[m.id].get("duration"),
+                          "transcript": voices[m.id].get("transcript") or ""}
+        if case_refs.get(m.id):
+            d["team_cases"] = case_refs[m.id]
         output.append(d)
     return output
 
@@ -3416,6 +3794,10 @@ async def send_support_message(chat_id: int, request: Request, user: User = Depe
         raise HTTPException(404, "Chat not found")
     if chat.user_id != user.id:
         raise HTTPException(403, "Not your chat")
+    # A closed chat is read-only for the person (2026-12-14): only support
+    # reopens it; the app starts a new conversation instead.
+    if (chat.status or "open") == "closed":
+        raise HTTPException(409, "chat_closed")
 
     msg = SupportMessage(chat_id=chat_id, sender_id=user.id, sender_role=user.role or "rider", message=msg_text)
     db.add(msg)
@@ -3444,13 +3826,14 @@ async def send_support_message(chat_id: int, request: Request, user: User = Depe
     )
     last_bot_msg = last_bot_r.scalar_one_or_none()
     last_msg_text = (last_bot_msg.message or "").lower() if last_bot_msg else ""
-    is_still_online_prompt = "sigues en l" in last_msg_text or "still there" in last_msg_text
+    is_still_online_prompt = ("sigues en l" in last_msg_text or "sigue en l" in last_msg_text
+                              or "still there" in last_msg_text)
     if (last_bot_msg and is_still_online_prompt
             and (chat.bot_phase or "") not in ("escalated", "dispatch_takeover")):
         agent = chat.agent_name or "Agente"
         lang = getattr(chat, "locale", "en") or "en"
         if lang.startswith("es"):
-            confirm_text = "Gracias por dejarme saber, solo queria confirmar. En que mas puedo ayudarte?"
+            confirm_text = "Gracias por avisarme, solo quería confirmar. ¿En qué más puedo ayudarte?"
         else:
             confirm_text = "Thanks for letting me know, just wanted to confirm. What else can I help you with?"
         confirm_msg = SupportMessage(chat_id=chat_id, sender_id=None, sender_role="bot",
@@ -3588,18 +3971,28 @@ async def submit_bug_report(body: "BugReportBody", user: User = Depends(_get_cur
 
 
 @router.post("/support/chats/{chat_id}/typing", dependencies=[Depends(_verify_api_key)])
-async def set_typing_status(chat_id: int, request: Request, user: User = Depends(_get_current_user)):
-    """Set user typing status in Firestore for inactivity detection."""
+async def set_typing_status(chat_id: int, request: Request, user: User = Depends(_get_current_user),
+                            db: AsyncSession = Depends(get_db)):
+    """The person is typing (or stopped). Since 2026-12-14 the app repeats
+    {"typing": true} every 3 s while the person writes: the robot waits for
+    them to finish (_wait_until_done_writing) and the panel shows "Escribiendo
+    · el robot espera". Only on your own chat — anyone could otherwise hold
+    the robot of any chat."""
+    owner = (await db.execute(
+        select(SupportChat.user_id).where(SupportChat.id == chat_id))).scalar_one_or_none()
+    if owner is None or owner != user.id:
+        raise HTTPException(status_code=403, detail="Not your chat")
     body = await request.json()
     typing = bool(body.get("typing", False))
     if _HAS_FIRESTORE:
         try:
-            firestore_sync._fs_db.collection("support_chats").document(str(chat_id)).set(
+            await asyncio.to_thread(
+                firestore_sync._fs_db.collection("support_chats").document(str(chat_id)).set,
                 {"user_typing": typing, "typing_updated_at": datetime.now(timezone.utc).isoformat()},
                 merge=True,
             )
-        except Exception:
-            pass
+        except Exception as e:
+            logging.warning("[Support] typing flag for chat %s not written: %s", chat_id, e)
     return {"ok": True}
 
 
@@ -3773,6 +4166,11 @@ async def _send_dispatch_message(db, chat, msg_text: str) -> dict:
     # When dispatch sends a message, take over from bot
     if chat.bot_phase != "dispatch_takeover":
         chat.bot_phase = "dispatch_takeover"
+    # "Si escribes tú, el robot se detiene": a reply still waiting for the
+    # person to finish dies here (other workers stop at their phase check).
+    _pending_reply = _reply_tasks.pop(chat.id, None)
+    if _pending_reply is not None and not _pending_reply.done():
+        _pending_reply.cancel()
 
     msg = SupportMessage(chat_id=chat.id, sender_id=None, sender_role="dispatch", message=msg_text)
     db.add(msg)
@@ -3814,8 +4212,8 @@ async def find_support_chat_for_user(user_id: int, db: AsyncSession = Depends(ge
         .limit(1)
     )).scalars().first()
     if chat is not None:
-        idle_since = chat.last_user_message_at or chat.updated_at or chat.created_at
-        if idle_since and datetime.now(timezone.utc) - _aware(idle_since) > _SUPPORT_CHAT_IDLE_RESTART:
+        idle_since = await _idle_since(db, chat)
+        if idle_since and datetime.now(timezone.utc) - idle_since > _SUPPORT_CHAT_IDLE_RESTART:
             chat = None
     return {"chat_id": chat.id if chat is not None else None}
 
@@ -3847,11 +4245,13 @@ async def open_support_chat_for_user(user_id: int, request: Request, db: AsyncSe
         .limit(1)
     )).scalars().first()
     if chat is not None:
-        idle_since = chat.last_user_message_at or chat.updated_at or chat.created_at
-        if idle_since and datetime.now(timezone.utc) - _aware(idle_since) > _SUPPORT_CHAT_IDLE_RESTART:
+        idle_since = await _idle_since(db, chat)
+        if idle_since and datetime.now(timezone.utc) - idle_since > _SUPPORT_CHAT_IDLE_RESTART:
             chat.status = "closed"
             chat.updated_at = datetime.now(timezone.utc)
             await db.commit()
+            from services import support_meta
+            await support_meta.mark_closed(db, chat.id, "auto", chat.updated_at)
             if _HAS_FIRESTORE:
                 try:
                     firestore_sync.sync_support_chat(
@@ -4040,6 +4440,8 @@ async def close_support_chat(chat_id: int, db: AsyncSession = Depends(get_db)):
     chat.status = "closed"
     chat.updated_at = datetime.now(timezone.utc)
     await db.commit()
+    from services import support_meta
+    await support_meta.mark_closed(db, chat.id, "support", chat.updated_at)
 
     # A closed chat is silent: kill the reply being composed and the
     # inactivity chain (2026-10-22, user report: "siguió contestando y el
@@ -4222,6 +4624,8 @@ async def close_support_chat_user(chat_id: int, user: User = Depends(_get_curren
     chat.status = "closed"
     chat.updated_at = datetime.now(timezone.utc)
     await db.commit()
+    from services import support_meta
+    await support_meta.mark_closed(db, chat.id, "user", chat.updated_at)
 
     # Same silence rule as the dispatch close: no reply in flight, no
     # inactivity chain survives the close.

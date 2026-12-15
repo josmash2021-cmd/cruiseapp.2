@@ -8,6 +8,10 @@ the person's context side by side.
                                                trips, past chats and the notes
   GET  /admin/support/chats/{id}/notes       → the team's internal notes
   POST /admin/support/chats/{id}/notes       → add one
+  POST /admin/support/chats/{id}/reopen      → reopen a closed chat (only the
+                                               panel can; 2026-12-14)
+  POST /admin/support/chats/{id}/take        → a person takes the chat from
+                                               the robot ("Tomar el chat")
 
 The messages themselves still come from Firestore + /support/chats/{id}/
 messages/dispatch, and a reply still goes through /messages/dispatch (push,
@@ -32,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import AppConfig, SupportChat, SupportMessage, User, get_db
 from routers.admin_user_profile import admin_user_profile
-from services import photo_face, support_persona
+from services import photo_face, support_meta, support_persona
 from utils.security import _require_dispatch_auth, _security_audit_log
 
 router = APIRouter()
@@ -123,11 +127,15 @@ async def support_inbox(db: AsyncSession = Depends(get_db)):
             .group_by(SupportMessage.chat_id)
         )).all())
 
+    meta = await support_meta.metas(db, ids)
+    titles = await support_meta.titles(db, ids, meta)
     out = []
     waiting_ids = []
     for chat, user in rows:
         m = last.get(chat.id)
         person = _with_person(chat)
+        cmeta = meta.get(chat.id) or {}
+        closed = (chat.status or "open") == "closed"
         last_role = m.sender_role if m else None
         waiting = chat.status == "open" and person and last_role in _USER_ROLES
         if waiting:
@@ -145,6 +153,14 @@ async def support_inbox(db: AsyncSession = Depends(get_db)):
             "bot_phase": chat.bot_phase,
             "with_person": person,
             "persona": support_persona.describe(chat),
+            # What the chat is about ("Cobro de cancelación") and the robot's
+            # name in it (header "Con el robot (Sofía)"), 2026-12-14.
+            "title": support_meta.title_for(titles, chat.id, "es"),
+            "title_en": support_meta.title_for(titles, chat.id, "en"),
+            "agent_name": chat.agent_name,
+            "locale": chat.locale,
+            "closed_at": ((cmeta.get("closed_at") or _iso(chat.updated_at)) if closed else None),
+            "closed_by": (cmeta.get("closed_by") if closed else None),
             "waiting": waiting,
             "waiting_since": None,
             "unread": int(unread.get(chat.id, 0)),
@@ -284,20 +300,47 @@ async def support_chat_context(chat_id: int, db: AsyncSession = Depends(get_db))
         select(SupportChat).where(SupportChat.user_id == chat.user_id, SupportChat.id != chat.id)
         .order_by(SupportChat.id.desc()).limit(_PAST_CHATS)
     )).scalars().all()
+    meta = await support_meta.metas(db, [chat.id] + [c.id for c in past])
+    titles = await support_meta.titles(db, [chat.id] + [c.id for c in past], meta)
+    cmeta = meta.get(chat.id) or {}
+    closed = (chat.status or "open") == "closed"
+    owner = (await db.execute(select(User.role).where(User.id == chat.user_id))).scalar_one_or_none()
+    # "Cómo lo resolvió el equipo antes": the team's playbook for chats like
+    # this one (services/support_learning.py), from what the person wrote.
+    said = " ".join(t for t in (await db.execute(
+        select(SupportMessage.message).where(
+            SupportMessage.chat_id == chat.id, SupportMessage.sender_role.in_(_USER_ROLES))
+        .order_by(SupportMessage.id.asc()).limit(8)
+    )).scalars().all() if t and not t.startswith("||ATT||"))
+    team = None
+    if said:
+        try:
+            from services import support_learning
+            team = await support_learning.team_hint(said, owner)
+        except Exception as e:
+            logging.warning("[SupportInbox] team hint for chat %s failed: %s", chat.id, e)
     base = {
         "chat": {"id": chat.id, "status": chat.status, "bot_phase": chat.bot_phase,
                  "with_person": _with_person(chat), "locale": chat.locale,
                  "persona": support_persona.describe(chat),
+                 "title": support_meta.title_for(titles, chat.id, "es"),
+                 "agent_name": chat.agent_name,
+                 "closed_at": (cmeta.get("closed_at") or _iso(chat.updated_at)) if closed else None,
+                 "closed_by": cmeta.get("closed_by") if closed else None,
+                 "reopened_at": cmeta.get("reopened_at"),
                  "created_at": _iso(chat.created_at)},
         "past_chats": [{"id": c.id, "status": c.status, "subject": c.subject or "",
+                        "title": support_meta.title_for(titles, c.id, "es"),
                         "created_at": _iso(c.created_at), "updated_at": _iso(c.updated_at)}
                        for c in past],
         "notes": notes,
+        "team": team,
     }
     try:
         profile = await admin_user_profile(user_id=chat.user_id, limit=8, db=db)
     except HTTPException:
-        return {**base, "person": None, "stats": {}, "current": None, "next": None, "recent": []}
+        return {**base, "person": None, "stats": {}, "current": None, "next": None, "recent": [],
+                "chat_trip": None}
 
     person = dict(profile["user"])
     person["rating"] = profile["stats"].get("rating")
@@ -310,6 +353,7 @@ async def support_chat_context(chat_id: int, db: AsyncSession = Depends(get_db))
     person["place"] = place
     person["photo_face"] = (await photo_face.faces_for(db, {person["id"]: person.get("photo_url")})).get(person["id"])
     upcoming = profile.get("upcoming") or []
+    person["trips_total"] = profile.get("trips_total")
     return {
         **base,
         "person": person,
@@ -317,7 +361,32 @@ async def support_chat_context(chat_id: int, db: AsyncSession = Depends(get_db))
         "current": profile.get("current"),
         "next": upcoming[0] if upcoming else None,
         "recent": [t for t in trips if t.get("status") in ("completed", "cancelled", "canceled")][:3],
+        "chat_trip": chat_trip_of(chat, profile.get("current"), trips),
     }
+
+
+def chat_trip_of(chat: SupportChat, current: Optional[dict], trips: list[dict]) -> Optional[dict]:
+    """"Viaje del chat": the trip the conversation is most likely about —
+    the one in progress, else the newest trip that started before the chat
+    (up to two hours after it opened, a trip asked about while booking)."""
+    if current:
+        return current
+    opened = _aware(chat.created_at)
+    if opened is None:
+        return trips[0] if trips else None
+    limit = opened + timedelta(hours=2)
+    best = None
+    for t in trips:
+        try:
+            at = datetime.fromisoformat(str(t.get("created_at")))
+        except (TypeError, ValueError):
+            continue
+        at = _aware(at)
+        if at is not None and at <= limit and (best is None or at > best[0]):
+            best = (at, t)
+    if best is None or opened - best[0] > timedelta(days=30):
+        return None
+    return best[1]
 
 
 @router.get("/admin/support/chats/{chat_id}/notes", dependencies=[Depends(_require_dispatch_auth)])
@@ -379,3 +448,143 @@ async def set_support_chat_persona(chat_id: int, body: SupportPersonaIn, db: Asy
     await _relabel_panel_messages(db, chat)
     _security_audit_log("ADMIN_SUPPORT_PERSONA", "admin", f"chat_id={chat_id} kind={body.kind}")
     return {"persona": support_persona.describe(chat)}
+
+
+_REOPEN_LINE = {"es": "Soporte reabrió tu conversación", "en": "Support reopened your conversation"}
+_REOPEN_PUSH = {
+    "es": ("Soporte Cruise", "Reabrimos tu conversación · Toca para verla"),
+    "en": ("Cruise Support", "We reopened your conversation · Tap to see it"),
+}
+_TAKE_LINE = {"es": "Una persona de soporte se ha conectado al chat.",
+              "en": "A support person has joined the chat."}
+
+
+def _lang_of(chat: SupportChat, user: Optional[User]) -> str:
+    loc = (chat.locale or (getattr(user, "locale", None) if user else None) or "es").lower()
+    return "es" if loc.startswith("es") else "en"
+
+
+async def _mirror_and_push(chat: SupportChat, user: Optional[User], sys_msg: SupportMessage,
+                           lang: str, push: Optional[tuple[str, str, dict]]) -> None:
+    from routers import support as _support
+    if _support._HAS_FIRESTORE:
+        try:
+            _support.firestore_sync.sync_support_chat(
+                chat.id, chat.user_id, user.first_name if user else "", user.last_name if user else "",
+                user.photo_url if user else None, user.role if user else None,
+                chat.subject, chat.status, needs_escalation=bool(chat.needs_escalation),
+                bot_phase=chat.bot_phase or "dispatch_takeover")
+            _support.firestore_sync.sync_support_message(
+                chat.id, sys_msg.id, 0, "Sistema" if lang == "es" else "System", "system", sys_msg.message)
+        except Exception as e:
+            logging.warning("[SupportInbox] mirror for chat %s failed: %s", chat.id, e)
+    if push is None:
+        return
+    if not user or not user.fcm_token:
+        logging.info("[SupportInbox] chat %s: no push token for its owner", chat.id)
+        return
+    title, body, data = push
+    try:
+        await _support._send_fcm_push_async(token=user.fcm_token, title=title, body=body, data=data)
+    except Exception as e:
+        logging.warning("[SupportInbox] push for chat %s failed: %s", chat.id, e)
+
+
+@router.post("/admin/support/chats/{chat_id}/reopen", dependencies=[Depends(_require_dispatch_auth)])
+async def reopen_support_chat(chat_id: int, db: AsyncSession = Depends(get_db)):
+    """Reopen a CLOSED chat — the same chat, with everything that was said
+    (owner 2026-12-14; only the panel can: the apps have no way to reopen).
+    A person reopened it, so the robot stays quiet (dispatch_takeover). The
+    person sees "Soporte reabrió tu conversación" in the chat and gets a push
+    that opens this conversation (type support_reopened + chat_id)."""
+    chat = (await db.execute(
+        select(SupportChat).where(SupportChat.id == chat_id).with_for_update()
+    )).scalar_one_or_none()
+    if chat is None:
+        raise HTTPException(404, "Chat not found")
+    if (chat.status or "open") != "closed":
+        raise HTTPException(409, "El chat ya está abierto")
+    user = (await db.execute(select(User).where(User.id == chat.user_id))).scalar_one_or_none()
+
+    # One open chat per person (the app opens THE open one). Another open
+    # chat with a real conversation wins; one holding only the robot's
+    # greeting is closed so this one can come back.
+    others = (await db.execute(
+        select(SupportChat).where(SupportChat.user_id == chat.user_id,
+                                  SupportChat.status == "open",
+                                  SupportChat.id != chat.id)
+    )).scalars().all()
+    for other in others:
+        talked = (await db.execute(
+            select(func.count(SupportMessage.id)).where(
+                SupportMessage.chat_id == other.id,
+                SupportMessage.sender_role.in_(_USER_ROLES + ("dispatch",)))
+        )).scalar() or 0
+        if talked:
+            raise HTTPException(409, f"Ya tiene otro chat abierto (#{other.id}). Escríbele ahí.")
+    now = datetime.now(timezone.utc)
+    for other in others:
+        other.status = "closed"
+        other.updated_at = now
+
+    lang = _lang_of(chat, user)
+    chat.status = "open"
+    chat.bot_phase = "dispatch_takeover"
+    chat.updated_at = now
+    sys_msg = SupportMessage(chat_id=chat.id, sender_id=None, sender_role="system",
+                             message=_REOPEN_LINE[lang])
+    db.add(sys_msg)
+    await support_meta.update_meta(db, chat.id, reopened_at=now.isoformat(),
+                                   closed_by=None, closed_at=None)
+    for other in others:
+        await support_meta.update_meta(db, other.id, closed_by="auto", closed_at=now.isoformat())
+    await db.commit()
+    await db.refresh(sys_msg)
+    from routers import support as _support
+    _support._cancel_chat_tasks(chat.id)
+    for other in others:
+        _support._cancel_chat_tasks(other.id)
+        if _support._HAS_FIRESTORE:
+            try:
+                _support.firestore_sync.sync_support_chat(
+                    other.id, other.user_id, "", "", None, None, other.subject, "closed")
+            except Exception as e:
+                logging.warning("[SupportInbox] mirror close of chat %s failed: %s", other.id, e)
+    title, body = _REOPEN_PUSH[lang]
+    await _mirror_and_push(chat, user, sys_msg, lang,
+                           (title, body, {"type": "support_reopened", "chat_id": str(chat.id)}))
+    _security_audit_log("ADMIN_SUPPORT_REOPEN", "admin", f"chat_id={chat.id}")
+    return {"status": "open", "chat_id": chat.id, "message_id": sys_msg.id,
+            "closed_other": [o.id for o in others]}
+
+
+@router.post("/admin/support/chats/{chat_id}/take", dependencies=[Depends(_require_dispatch_auth)])
+async def take_support_chat(chat_id: int, db: AsyncSession = Depends(get_db)):
+    """"Tomar el chat": a person takes it from the robot without changing the
+    name chosen in "Escribes como" (unlike connect-agent / -supervisor). The
+    person sees that someone from support joined and gets the usual push."""
+    chat = (await db.execute(select(SupportChat).where(SupportChat.id == chat_id))).scalar_one_or_none()
+    if chat is None:
+        raise HTTPException(404, "Chat not found")
+    if (chat.status or "open") == "closed":
+        raise HTTPException(409, "El chat está cerrado: reábrelo primero")
+    if (chat.bot_phase or "") == "dispatch_takeover":
+        return {"status": "taken", "message_id": None}
+    user = (await db.execute(select(User).where(User.id == chat.user_id))).scalar_one_or_none()
+    lang = _lang_of(chat, user)
+    chat.bot_phase = "dispatch_takeover"
+    chat.updated_at = datetime.now(timezone.utc)
+    sys_msg = SupportMessage(chat_id=chat.id, sender_id=None, sender_role="system",
+                             message=_TAKE_LINE[lang])
+    db.add(sys_msg)
+    await db.commit()
+    await db.refresh(sys_msg)
+    from routers import support as _support
+    _support._cancel_chat_tasks(chat.id)
+    await _mirror_and_push(chat, user, sys_msg, lang, None)
+    try:
+        await _support._push_support_message(db, chat)
+    except Exception as e:
+        logging.warning("[SupportInbox] take push for chat %s failed: %s", chat.id, e)
+    _security_audit_log("ADMIN_SUPPORT_TAKE", "admin", f"chat_id={chat.id}")
+    return {"status": "taken", "message_id": sys_msg.id}

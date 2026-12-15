@@ -1045,7 +1045,11 @@ async def test_reply_task_settles_before_reading_fast_messages():
     assert "_BOT_READ_SETTLE_SECONDS" in src
     fn = src.index("async def _background_bot_reply")
     region = src[fn:fn + 1000]
-    assert "await asyncio.sleep(_BOT_READ_SETTLE_SECONDS)" in region
+    # 2026-12-14: the wait is real now — quiet AND not typing for
+    # _BOT_READ_SETTLE_SECONDS (max _BOT_MAX_WAIT_SECONDS), then one reply.
+    assert "await _wait_until_done_writing(" in region
+    wait = src[src.index("async def _wait_until_done_writing"):fn]
+    assert "_BOT_READ_SETTLE_SECONDS" in wait and "_BOT_MAX_WAIT_SECONDS" in wait
 
 
 async def test_takeover_mid_flight_kills_the_rest_of_the_reply():

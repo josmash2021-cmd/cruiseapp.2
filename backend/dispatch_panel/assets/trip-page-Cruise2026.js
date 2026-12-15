@@ -7,6 +7,10 @@ import{m as getMapboxToken}from"./mapboxToken-DDoCRQix.js";
 import{W as apiGet,L as apiPost}from"./index-CuQT_62K.js";
 import{fetchStreetRoute,okPoint}from"./trip-route-map-Cruise2026.js";
 import{ZoneTime}from"./local-zone-Cruise2026.js";
+/*! guard-pin trip_waybill_upload: "Enviar al conductor" sube el PDF de la Waybill a su chat de soporte (mismo camino que el clip de Soporte) */
+import{al as apiBase,aY as authHeaders}from"./index-CuQT_62K.js";
+/*! guard-pin panel_cruise_port_edit: la tarjeta Ruta elige la naviera y la terminal cuando un extremo está en un puerto de cruceros (CruisePortEdit de airline-picker-Cruise2026.js, dueño 2026-12-14) - re-aplicar si se reescribe la página */
+import{CruisePortEdit}from"./airline-picker-Cruise2026.js";
 
 function el(type,props,...kids){
  const p=Object.assign({},props||{});const key=p.key;delete p.key;
@@ -449,8 +453,189 @@ function BoostDialog({page,onClose,onDone}){
     el("button",{type:"button",className:"tp-btn gold",disabled:busy||!ok,onClick:go},busy?"Guardando…":ok?`Subir ${money(amount)}`:"Subir"))));
 }
 
+// guard-pin trip_driver_share (owner 2026-12-14, drawing
+// https://claude.ai/artifact/37WViDaQheBzUET5cmvJie): «Cambiar %» on the
+// Dinero card — the driver's % of this trip, 50-100. The dialog asks the
+// server for the before → after (dry_run:true) and saves with POST
+// /admin/trips/{id}/driver-share (services/trip_driver_share.py). The rider
+// pays the same; a completed trip moves the driver's balance by the
+// difference and his next payout settles it, even if this trip was already
+// paid (m.share_lock says why not: cancelled, refunded, excluded, or a
+// payout of his in flight).
+const SHARE_CSS=`
+.tp-edit{margin-left:8px;border:1px solid rgba(232,197,71,.35);border-radius:999px;padding:1px 9px;background:transparent;color:${GOLD};font:600 12px Inter,system-ui,sans-serif;cursor:pointer;vertical-align:1px}
+.tp-edit:hover{background:rgba(232,197,71,.12)}
+.tp-pct{display:flex;align-items:baseline;gap:10px;margin-top:4px}
+.tp-pct b{font:800 30px Inter,system-ui,sans-serif;color:#fff}
+.tp-pct span{color:rgba(255,255,255,.55);font-size:13px}
+.tp-range{width:100%;margin:12px 0 6px;accent-color:${GOLD};cursor:pointer}
+.tp-pchips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 4px}
+.tp-pchip{background:#23232D;border:0;border-radius:999px;padding:5px 11px;font:700 12.5px Inter,system-ui,sans-serif;color:#ccc;cursor:pointer}
+.tp-pchip.on{background:${GOLD};color:#111}
+.tp-cmp{background:#121218;border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:8px 14px;margin-top:12px;min-height:40px}
+.tp-cmp .tp-kv{border-top:0;padding:5px 0}
+.tp-warn{margin-top:10px;background:rgba(232,197,71,.08);border:1px solid rgba(232,197,71,.25);border-radius:12px;padding:10px 12px;color:#e9d99a;font-size:12.5px;line-height:1.45}
+.tp-warn b{color:#fff}
+.tp-wbbtn{height:40px;padding:0 14px;border-radius:12px;border:1px solid rgba(232,197,71,.4);background:rgba(232,197,71,.14);color:${GOLD};font:600 13.5px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.tp-wbbtn:hover{background:rgba(232,197,71,.22)}
+.tp-wb{width:min(420px,100%);background:#F7F8F9;color:#333A44;border-radius:18px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.6);max-height:92vh;display:flex;flex-direction:column;font-family:Inter,system-ui,sans-serif}
+.tp-wb-bar{background:#fff;display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:2px solid #E6E8EB;gap:8px}
+.tp-wb-bar b{color:#B8901C;font-weight:800}
+.tp-wb-bar span{font-size:12px;color:#5E6670}
+.tp-wb-bar button{border:0;background:none;font-size:20px;line-height:1;color:#5E6670;cursor:pointer;padding:0 2px}
+.tp-wb-body{padding:16px 20px;overflow:auto}
+.tp-wb h5{margin:0;font:800 22px Inter,system-ui,sans-serif;color:#1F2328}
+.tp-wb-live{font-size:11.5px;color:#5E6670;margin:2px 0 12px;font-variant-numeric:tabular-nums}
+.tp-wb-f{margin-bottom:11px}
+.tp-wb-f .k{font-weight:700;font-size:13.5px;color:#333A44}
+.tp-wb-f .v{color:#5E6670;font-size:13.5px;overflow-wrap:anywhere}
+.tp-wb-btns{display:flex;gap:8px;padding:12px 20px 18px;background:#F7F8F9}
+.tp-wb-btns button{flex:1;border-radius:10px;padding:10px;font:700 13px Inter,system-ui,sans-serif;background:#fff;border:1px solid #E1E4E8;color:#333A44;cursor:pointer}
+.tp-wb-btns button.p{background:#1F2328;color:#fff;border-color:#1F2328}
+.tp-wb-btns button:disabled{opacity:.5;cursor:not-allowed}
+.tp-wb-msg{padding:0 20px 14px;font-size:12.5px;color:#5E6670}
+.tp-wb-msg.bad{color:#B3261E}
+`;
+function ensureShareCss(){if(typeof document==="undefined"||document.getElementById("tp-share-css"))return;const s=document.createElement("style");s.id="tp-share-css";s.textContent=SHARE_CSS;document.head.appendChild(s)}
+
+const SHARE_STEPS=[80,85,90,95,100];
+function ShareDialog({page,dFirst,rFirst,onClose,onDone}){
+ ensureShareCss();
+ const m=page.money,was=m.driver_rate?Math.round(m.driver_rate*100):90;
+ const[pct,setPct]=React.useState(was),[prev,setPrev]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(null);
+ React.useEffect(()=>{const k=e=>{if(e.key==="Escape"&&!busy)onClose()};window.addEventListener("keydown",k);return()=>window.removeEventListener("keydown",k)},[onClose,busy]);
+ React.useEffect(()=>{if(pct===was){setPrev(null);setError(null);return}let live=true;setPrev(null);
+  const t=setTimeout(()=>{apiPost(`/admin/trips/${page.id}/driver-share`,{percent:pct,dry_run:true},{retry:{maxAttempts:1}}).then(r=>{if(live){setPrev(r);setError(null)}}).catch(e=>{if(live)setError((e&&e.message)||"No se pudo calcular.")})},250);
+  return()=>{live=false;clearTimeout(t)}},[pct]);
+ const go=async()=>{if(pct===was||busy)return;setBusy(true);setError(null);
+  try{const r=await apiPost(`/admin/trips/${page.id}/driver-share`,{percent:pct},{retry:{maxAttempts:1}});const d=r&&typeof r.earnings_delta==="number"?r.earnings_delta:0;
+   onDone(`Listo: ${dFirst} gana el ${pct} % de este viaje.`+(d>0?` La diferencia (${money(d)}) se suma en su próximo pago.`:d<0?` La diferencia (${money(-d)}) se descuenta en su próximo pago.`:""))}
+  catch(e){setError((e&&e.message)||"No se pudo guardar. Reintenta.");setBusy(false)}};
+ const done=page.status==="completed";
+ const stateWord=done?"terminado":page.status==="cancelled"?"cancelado":page.reservation?"reserva":"sin terminar";
+ const b=prev&&prev.before,a=prev&&prev.after,delta=prev?prev.balance_delta:0;
+ const gap=(x)=>x?(x.cruise_puts>0?["Pone Cruise",x.cruise_puts]:x.cruise_keeps>0?["Queda a Cruise",x.cruise_keeps]:["Pone Cruise",0]):null;
+ const gb=gap(b),ga=gap(a);
+ return el("div",{className:"tp-ov",onMouseDown:e=>{if(e.target===e.currentTarget&&!busy)onClose()}},
+  el("div",{className:"tp-dlg",role:"dialog","aria-modal":"true","aria-label":`% para ${dFirst}`},
+   el("div",{className:"tp-dh"},el("div",null,el("h2",null,`% para ${dFirst}`),el("div",{className:"tp-muted",style:{marginTop:2}},`Viaje #${page.id} · ${stateWord} · tarifa ${money(m.original)}`)),el("button",{type:"button",className:"tp-x","aria-label":"Cerrar",disabled:busy,onClick:onClose},"×")),
+   el("div",{className:"tp-pct"},el("b",null,`${pct} %`),el("span",null,`antes ${was} %`)),
+   el("input",{type:"range",className:"tp-range",min:50,max:100,step:1,value:pct,disabled:busy,"aria-label":"% para el conductor",onChange:e=>setPct(Number(e.target.value))}),
+   el("div",{className:"tp-pchips"},SHARE_STEPS.map(v=>el("button",{key:v,type:"button",className:"tp-pchip"+(pct===v?" on":""),disabled:busy,onClick:()=>setPct(v)},`${v} %`))),
+   el("div",{className:"tp-cmp"},
+    pct===was?el("div",{className:"tp-muted"},"Mueve la barra o elige un %."):
+    !prev?el("div",{className:"tp-muted"},error?"":"Calculando…"):
+    J.jsxs(React.Fragment,{children:[
+     Row(`Gana ${dFirst}`,el("span",null,`${money(b.driver_gets)} → `,el("span",{style:{color:GOLD}},money(a.driver_gets)))),
+     Row(ga[0],`${money(gb[1])} → ${money(ga[1])}`),
+     Row(`Paga ${rFirst}`,`${money(b.rider_pays)} (no cambia)`)]})),
+   prev&&pct!==was?el("div",{className:"tp-warn"},
+    prev.completed?(delta>0?J.jsxs(React.Fragment,{children:["El viaje ya terminó: se le ",el("b",null,`suman ${money(delta)}`),` a su saldo. ${prev.paid_out?"Ya se le había pagado este viaje: l":"L"}a diferencia se suma en su próximo pago. Queda en el historial.`]}):
+     delta<0?J.jsxs(React.Fragment,{children:["El viaje ya terminó: se le ",el("b",null,`restan ${money(-delta)}`),` de su saldo. ${prev.paid_out?"Ya se le había pagado este viaje: l":"L"}a diferencia se descuenta en su próximo pago. Queda en el historial.`]}):"El viaje ya terminó; su saldo no cambia. Queda en el historial."):
+    `${page.reservation?"En una reserva":"En un viaje sin terminar"} solo cambia lo que va a ganar: la oferta y el cierre usan el % nuevo.${prev.boost>0?` La subida de ${money(prev.boost)} sigue igual.`:""} Al pasajero no se le cobra distinto ni se le avisa.`):null,
+   error?el("div",{className:"tp-note",style:{color:"#FF9A7A"}},error):null,
+   el("div",{className:"tp-row-end"},
+    el("button",{type:"button",className:"tp-btn",disabled:busy,onClick:onClose},"Cancelar"),
+    el("button",{type:"button",className:"tp-btn gold",disabled:busy||pct===was||!prev,onClick:go},busy?"Guardando…":`Guardar ${pct} %`))));
+}
+
+// guard-pin trip_waybill (owner 2026-12-14, drawing
+// https://claude.ai/artifact/37WViDaQheBzUET5cmvJie): every trip's Waybill,
+// Lyft style, the same fields and English labels as the driver's own
+// (CLAUDE.md #126). GET /admin/trips/{id}/waybill (routers/driver_waybill.py,
+// services/driver_waybill.waybill_for_trip — the panel's copy carries the
+// licence). "Descargar PDF" builds the PDF here (no library: one Letter page,
+// Helvetica); "Enviar al conductor" sends that same PDF to his support chat
+// (rule #86: the panel writes to a person only there).
+const WB_STATUS={completed:"Completed",cancelled:"Cancelled",in_progress:"In progress",upcoming:"Upcoming"};
+function wbFields(w){
+ const t=w.trip||{},lic=w.license;
+ const clockOf=s=>{const i=String(s||"").lastIndexOf(" · ");return i<0?String(s||""):String(s).slice(i+3)};
+ const status=(WB_STATUS[t.status]||String(t.status||"—"))+(t.status==="completed"&&t.completed_at?` · ${clockOf(t.completed_at)}`:"");
+ return[
+  ["Driver’s Name",w.driver_name||"No driver yet"],
+  ["Plate #",w.plate||"—"],
+  ["Drivers License",lic&&lic.number?`${lic.state?lic.state+" ":""}${lic.number}`:"Not on file"],
+  ["Vehicle",w.vehicle||"—"],
+  ["Requested Via",w.requested_via||"Cruiseinride, Inc."],
+  ["Passenger Name",t.passenger_name||"—"],
+  ["From",t.from||"—"],
+  ["To",t.to||"—"],
+  ["Requested At",t.requested_at||"—"],
+  ["Status",status],
+ ];
+}
+function wbIssued(d){try{return new Intl.DateTimeFormat("en-US",{weekday:"short",month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit",timeZoneName:"short"}).format(d).replace(/, (\d{4}), /,", $1 · ")}catch{return d.toString()}}
+// PDF text: WinAnsi bytes, the few typographic marks mapped, the rest "?".
+const WIN={0x2019:0x92,0x2018:0x91,0x201C:0x93,0x201D:0x94,0x2013:0x96,0x2014:0x97,0x2022:0x95,0x2026:0x85,0x20AC:0x80};
+function pdfStr(s){let o="";for(const ch of String(s)){const c=ch.codePointAt(0);const b=c<0x80||(c>=0xA0&&c<=0xFF)?c:(WIN[c]??0x3F);const x=String.fromCharCode(b);o+=x==="("||x===")"||x==="\\"?"\\"+x:x}return o}
+function pdfWrap(s,max){const out=[];let line="";for(const w of String(s).split(/\s+/)){if(!w)continue;if((line+" "+w).trim().length>max&&line){out.push(line);line=w}else line=(line+" "+w).trim()}if(line)out.push(line);return out.length?out:[""]}
+function waybillPdf(w,tripId,issued){
+ const ops=[];let y=742;
+ const text=(s,size,bold,rgb,x)=>{ops.push(`BT /${bold?"F2":"F1"} ${size} Tf ${rgb.join(" ")} rg ${x||56} ${y.toFixed(1)} Td (${pdfStr(s)}) Tj ET`)};
+ ops.push("1 1 1 rg 0 0 612 792 re f");
+ text("Cruise in Ride",14,true,[0.722,0.565,0.11]);text(`Trip #${tripId}`,10,false,[0.37,0.4,0.44],470);y-=14;
+ ops.push(`0.902 0.91 0.922 RG 1.5 w 56 ${y.toFixed(1)} m 556 ${y.toFixed(1)} l S`);y-=34;
+ text("Waybill",24,true,[0.12,0.14,0.16]);y-=18;
+ text(`Issued ${issued}`,9.5,false,[0.37,0.4,0.44]);y-=30;
+ for(const[k,v]of wbFields(w)){text(k,12,true,[0.2,0.227,0.267]);y-=16;for(const l of pdfWrap(v,82)){text(l,12,false,[0.37,0.4,0.44]);y-=15}y-=9}
+ const stream=ops.join("\n");
+ const objs=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+  "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>",
+  "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+  "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+  `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`];
+ let pdf="%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n";const offs=[];
+ objs.forEach((o,i)=>{offs.push(pdf.length);pdf+=`${i+1} 0 obj\n${o}\nendobj\n`});
+ const xref=pdf.length;
+ pdf+=`xref\n0 ${objs.length+1}\n0000000000 65535 f \n`+offs.map(o=>`${String(o).padStart(10,"0")} 00000 n \n`).join("")+`trailer\n<< /Size ${objs.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+ const bytes=new Uint8Array(pdf.length);for(let i=0;i<pdf.length;i++)bytes[i]=pdf.charCodeAt(i)&0xFF;
+ return new Blob([bytes],{type:"application/pdf"});
+}
+async function sendToSupportChat(driverId,tripId,blob){
+ const got=await apiGet(`/admin/users/${driverId}/support-chat`,{retry:{maxAttempts:1}});
+ let chatId=got&&got.chat_id;
+ if(!chatId){const r=await apiPost(`/admin/users/${driverId}/support-chat`,{message:`Tu Waybill del viaje #${tripId}.`},{retry:{maxAttempts:1}});chatId=r&&r.chat_id}
+ if(!chatId)throw new Error("No se pudo abrir su chat de soporte.");
+ const h=await authHeaders();delete h["Content-Type"];
+ const fd=new FormData();fd.append("file",new File([blob],`waybill-${tripId}.pdf`,{type:"application/pdf"}));
+ const res=await fetch(`${apiBase}/support/chats/${chatId}/attachments/dispatch`,{credentials:"same-origin",method:"POST",headers:h,body:fd});
+ if(res.status<200||res.status>=300){let d=null;try{d=await res.json()}catch{}throw new Error(d&&typeof d.detail==="string"?d.detail:`No se pudo enviar (${res.status})`)}
+ return chatId;
+}
+function WaybillDialog({tripId,driverId,onClose}){
+ ensureShareCss();
+ const[w,setW]=React.useState(null),[err,setErr]=React.useState(null),[now,setNow]=React.useState(()=>new Date()),[sending,setSending]=React.useState(false),[msg,setMsg]=React.useState(null);
+ React.useEffect(()=>{let live=true;apiGet(`/admin/trips/${tripId}/waybill`,{retry:{maxAttempts:2}}).then(r=>{if(live)setW(r)}).catch(e=>{if(live)setErr((e&&e.message)||"No se pudo cargar la Waybill.")});return()=>{live=false}},[tripId]);
+ React.useEffect(()=>{const t=setInterval(()=>setNow(new Date()),1000);return()=>clearInterval(t)},[]);
+ React.useEffect(()=>{const k=e=>{if(e.key==="Escape"&&!sending)onClose()};window.addEventListener("keydown",k);return()=>window.removeEventListener("keydown",k)},[onClose,sending]);
+ const download=()=>{if(!w)return;const url=URL.createObjectURL(waybillPdf(w,tripId,wbIssued(new Date())));const a=document.createElement("a");a.href=url;a.download=`waybill-${tripId}.pdf`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000)};
+ const send=async()=>{if(!w||!driverId||sending)return;setSending(true);setMsg(null);
+  try{await sendToSupportChat(driverId,tripId,waybillPdf(w,tripId,wbIssued(new Date())));setMsg({ok:true,text:"Enviada: está en su chat de soporte."})}catch(e){setMsg({ok:false,text:(e&&e.message)||"No se pudo enviar."})}finally{setSending(false)}};
+ return el("div",{className:"tp-ov",onMouseDown:e=>{if(e.target===e.currentTarget&&!sending)onClose()}},
+  el("div",{className:"tp-wb",role:"dialog","aria-modal":"true","aria-label":"Waybill"},
+   el("div",{className:"tp-wb-bar"},el("b",null,"Cruise in Ride"),el("span",null,`Viaje #${tripId}`),el("button",{type:"button","aria-label":"Cerrar",onClick:onClose},"×")),
+   el("div",{className:"tp-wb-body"},
+    el("h5",null,"Waybill"),
+    el("div",{className:"tp-wb-live"},`Issued ${wbIssued(now)}`),
+    err?el("div",{className:"tp-wb-msg bad",style:{padding:0}},err):!w?el("div",{className:"tp-wb-live"},"Cargando…"):
+    J.jsx(React.Fragment,{children:wbFields(w).map(([k,v])=>el("div",{key:k,className:"tp-wb-f"},el("div",{className:"k"},k),el("div",{className:"v"},v)))})),
+   el("div",{className:"tp-wb-btns"},
+    el("button",{type:"button",className:"p",disabled:!w,onClick:download},"Descargar PDF"),
+    el("button",{type:"button",disabled:!w||!driverId||sending,title:driverId?"":"Este viaje no tiene conductor",onClick:send},sending?"Enviando…":"Enviar al conductor")),
+   msg?el("div",{className:"tp-wb-msg"+(msg.ok?"":" bad")},msg.text):null));
+}
+function WaybillButton({tripId,driverId}){
+ const[open,setOpen]=React.useState(false);
+ ensureShareCss();
+ if(!(tripId>0))return null;
+ return J.jsxs(React.Fragment,{children:[
+  el("button",{type:"button",className:"tp-wbbtn",onClick:()=>setOpen(true)},"📄 Waybill"),
+  open?el(WaybillDialog,{tripId,driverId,onClose:()=>setOpen(false)}):null]});
+}
+
 function MoneyCard({page,onChanged}){
- const[ask,setAsk]=React.useState(false),[boostOpen,setBoostOpen]=React.useState(false),[msg,setMsg]=React.useState(null);
+ const[ask,setAsk]=React.useState(false),[boostOpen,setBoostOpen]=React.useState(false),[shareOpen,setShareOpen]=React.useState(false),[msg,setMsg]=React.useState(null);
  const m=page.money,tier=tierName(page.vehicle_type),rider=page.rider,driver=page.driver;
  const rFirst=firstName(rider&&rider.name)||"el pasajero",dFirst=firstName(driver&&driver.name)||"el conductor";
  const cancelled=page.status==="cancelled",done=page.status==="completed";
@@ -459,7 +644,8 @@ function MoneyCard({page,onChanged}){
  if(m.discount>0)rows.push(Row("Descuento",`−${money(m.discount)}`));
  if(m.cruise_cash>0)rows.push(Row("Cruise Cash",`−${money(m.cruise_cash)}`));
  rows.push(Row(`Paga ${rFirst}`,money(m.rider_pays),"tot"));
- if(driver||m.driver_gets)rows.push(Row(`Gana ${dFirst}${m.driver_rate&&!cancelled?` (${Math.round(m.driver_rate*100)}%)`:""}${!m.driver_final&&!cancelled?" · aprox.":""}`,money(m.driver_gets),"gold"));
+ const canShare=!cancelled&&!m.share_lock;
+ if(driver||m.driver_gets)rows.push(Row(J.jsxs(React.Fragment,{children:[`Gana ${dFirst}${m.driver_rate&&!cancelled?` (${Math.round(m.driver_rate*100)}%)`:""}${!m.driver_final&&!cancelled?" · aprox.":""}`,canShare?el("button",{key:"e",type:"button",className:"tp-edit",onClick:()=>setShareOpen(true)},"Cambiar %"):null]}),money(m.driver_gets),"gold"));
  if(m.boost>0)rows.push(Row("Subida (la paga Cruise)",`+${money(m.boost)}`,"gold"));
  if(m.cruise_puts>0)rows.push(Row("Pone Cruise",money(m.cruise_puts)));
  if(m.cruise_keeps>0)rows.push(Row("Queda a Cruise",money(m.cruise_keeps)));
@@ -478,7 +664,9 @@ function MoneyCard({page,onChanged}){
    m.can_boost?el("button",{type:"button",className:"tp-btn",onClick:()=>setBoostOpen(true)},"Subir precio"):null,
    m.can_cruise_pay?el("button",{type:"button",className:"tp-btn",onClick:()=>setAsk(true)},"Que pague Cruise"):null):null,
   ask?el(CruisePaysDialog,{page,rFirst,dFirst,onClose:()=>setAsk(false),onDone:t=>{setAsk(false);setMsg(t);onChanged&&onChanged()}}):null,
-  boostOpen?el(BoostDialog,{page,onClose:()=>setBoostOpen(false),onDone:t=>{setBoostOpen(false);setMsg(t);onChanged&&onChanged()}}):null);
+  done&&m.share_lock?el("div",{className:"tp-muted",style:{marginTop:8}},`El % ya no se puede cambiar: ${m.share_lock}`):null,
+  boostOpen?el(BoostDialog,{page,onClose:()=>setBoostOpen(false),onDone:t=>{setBoostOpen(false);setMsg(t);onChanged&&onChanged()}}):null,
+  shareOpen?el(ShareDialog,{page,dFirst,rFirst,onClose:()=>setShareOpen(false),onDone:t=>{setShareOpen(false);setMsg(t);onChanged&&onChanged()}}):null);
 }
 
 // The airport end (2026-11-16): the airport's name, the airline with its
@@ -549,6 +737,7 @@ function RouteCard({page,summary,tripId}){
   el("div",{className:"tp-rail"},
    el("div",{className:"tp-stop"},el("span",{className:"tp-small"},...pickLabel),...stopBody("pickup",p.pickup.address),pickBtn("pickup")),
    el("div",{className:"tp-stop end"},el("span",{className:"tp-small"},p.airport&&p.airport.end==="dropoff"?"Destino · Aeropuerto":"Destino"),...stopBody("dropoff",p.dropoff.address),pickBtn("dropoff"))),
+  el(CruisePortEdit,{tripId,refreshKey:`${p.pickup.address||""}|${p.dropoff.address||""}`,locked:over_,onSaved:r=>setOver({pickup_address:r.pickup_address,dropoff_address:r.dropoff_address,airport:r.airport})}),
   dlg?el(AirlineDialog,{tripId,end:dlg,point:dlg==="pickup"?p.pickup:p.dropoff,current:p.airport&&p.airport.end===dlg?p.airport.airline:null,onClose:()=>setDlg(null),onSaved:r=>{setOver({pickup_address:r.pickup_address,dropoff_address:r.dropoff_address,airport:r.airport});setDlg(null)}}):null);
 }
 
@@ -588,7 +777,8 @@ function TripPageShell(props){
  const goBack=backBtn&&backBtn.props&&typeof backBtn.props.onClick==="function"?backBtn.props.onClick:()=>navigate(-1);
 
  const map=el(LiveTripMap,{t,live,onLead:setLead,onRoute:setSummary});
- const buttons=actions.length||more.length?el("div",{className:"tp-actions"},actions.map((c,i)=>J.jsx(React.Fragment,{children:c},i)),el(MoreMenu,{items:more})):null;
+ const wbDriver=page&&page.driver&&page.driver.id?page.driver.id:(Number(String(t.driverId||"").replace(/\D/g,""))||null);
+ const buttons=el("div",{className:"tp-actions"},el(WaybillButton,{tripId:id,driverId:wbDriver}),actions.map((c,i)=>J.jsx(React.Fragment,{children:c},i)),el(MoreMenu,{items:more}));
 
  // Without the page data (an error, an older server) the old cards stay.
  if(!page){

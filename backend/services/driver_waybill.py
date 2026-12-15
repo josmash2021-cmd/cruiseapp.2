@@ -9,7 +9,10 @@ fields follow Lyft's own waybill, in its order, and stay in English: the
 page is read by the officer, not by the driver.
 
 Florida only for now (owner 2026-12-14): a driver who drives in Florida,
-is in Florida right now, or whose trip starts or ends there.
+is in Florida right now, or whose trip starts or ends there. That gate is
+the driver's "current trip" waybill (`waybill_for`); every trip also has
+its own (`waybill_for_trip`) in any state, for the driver, the rider
+(without the licence) and the panel.
 
 The driver's licence number lives in an AppConfig row
 (`driver_license:{id}` = {"number", "state"}), no schema change: the panel
@@ -26,9 +29,9 @@ from typing import Optional
 from sqlalchemy import select
 
 from models.database import AppConfig, Trip, User, Vehicle
-from services import local_zone
+from services import cruise_ports, local_zone
 from services.market_area import market_of
-from utils.helpers import _resolve_rider_display, vehicle_car_line
+from utils.helpers import _abs_photo_url, _resolve_rider_display, vehicle_car_line
 
 REQUESTED_VIA = "Cruiseinride, Inc."  # owner 2026-12-14
 
@@ -146,6 +149,90 @@ async def _trip_for(db, driver_id: int) -> tuple[Optional[Trip], bool]:
     return done, False
 
 
+def _short_driver_name(first, last) -> str:
+    """"Carlos M." — what the rider sees of the driver (never the surname)."""
+    first = (first or "").strip()
+    last = (last or "").strip()
+    if not first:
+        return f"{last[0].upper()}." if last else ""
+    return f"{first} {last[0].upper()}." if last else first
+
+
+def _trip_status_word(trip: Trip) -> str:
+    """The Status line of a trip's waybill, whatever state it is in."""
+    status = (trip.status or "").strip().lower()
+    if status == "completed":
+        return "completed"
+    if status.startswith("cancel"):
+        return "cancelled"
+    if status in LIVE_STATUSES:
+        return "in_progress"
+    return "upcoming"
+
+
+async def waybill_for_trip(db, trip: Trip, *, include_license: bool) -> dict:
+    """The waybill of ONE trip (owner 2026-12-14: "el waybill para todos los
+    viajes debe de existir en el panel y en la app también para los drivers
+    y riders"): any status, any state — no Florida gate here.
+
+    `include_license` is the driver's own copy and the panel's: the full
+    name and the licence on file. The rider's copy never carries the
+    licence and shows the driver as "Carlos M.".
+
+    The car is the driver's active vehicle (a trip does not keep which car
+    drove it).
+    """
+    from routers.drivers import _get_active_vehicle
+    from routers.trips import _plate_state
+
+    driver: Optional[User] = None
+    if trip.driver_id:
+        driver = (await db.execute(
+            select(User).where(User.id == trip.driver_id)
+        )).scalar_one_or_none()
+
+    veh: Optional[Vehicle] = await _get_active_vehicle(db, driver.id) if driver else None
+    plate = ""
+    plate_state = ""
+    if driver is not None:
+        plate = ((veh.plate if veh else None) or getattr(driver, "plate_number", None) or "").strip().upper()
+        plate_state = _plate_state(veh, driver)
+    lic = await get_license(db, driver.id) if (driver is not None and include_license) else None
+
+    if driver is None:
+        driver_name = ""
+    elif include_license:
+        driver_name = f"{driver.first_name or ''} {driver.last_name or ''}".strip()
+    else:
+        driver_name = _short_driver_name(driver.first_name, driver.last_name)
+
+    rider = None
+    if trip.rider_id:
+        rider = (await db.execute(
+            select(User).where(User.id == trip.rider_id)
+        )).scalar_one_or_none()
+    name, _phone = _resolve_rider_display(trip, rider)
+    status = _trip_status_word(trip)
+    return {
+        "enabled": True,
+        "driver_name": driver_name,
+        "driver_photo_url": (_abs_photo_url(driver.photo_url) or "") if driver is not None else "",
+        "plate": f"{plate_state} {plate}".strip() if plate else "",
+        "license": {"number": lic["number"], "state": lic["state"]} if lic else None,
+        "vehicle": vehicle_car_line(veh.make, veh.model, veh.color, "en") if veh else "",
+        "requested_via": REQUESTED_VIA,
+        "trip": {
+            "id": trip.id,
+            "status": status,
+            "passenger_name": _short_name(name),
+            "from": cruise_ports.waybill_text(trip.pickup_address),
+            "to": cruise_ports.waybill_text(trip.dropoff_address),
+            "requested_at": _when(trip, trip.created_at),
+            "completed_at": _when(trip, trip.completed_at) if status == "completed" else "",
+        },
+    }
+
+
 async def waybill_for(db, driver: User) -> dict:
     trip, live = await _trip_for(db, driver.id)
     if not _in_florida(driver, trip):
@@ -180,8 +267,8 @@ async def waybill_for(db, driver: User) -> dict:
             "id": trip.id,
             "status": "in_progress" if live else "completed",
             "passenger_name": _short_name(name),
-            "from": (trip.pickup_address or "").strip(),
-            "to": (trip.dropoff_address or "").strip(),
+            "from": cruise_ports.waybill_text(trip.pickup_address),
+            "to": cruise_ports.waybill_text(trip.dropoff_address),
             "requested_at": _when(trip, trip.created_at),
             "completed_at": "" if live else _when(trip, trip.completed_at),
         }

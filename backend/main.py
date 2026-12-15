@@ -1049,6 +1049,10 @@ async def _start_scheduler_agents() -> None:
     # Drivers on a trip, live from RTDB to the panel (2026-11-17, #833).
     from services.rtdb_live_fix import rtdb_live_fix_loop
     _spawn_background(rtdb_live_fix_loop(lambda: _is_scheduler_leader), "rtdb_live_fix")
+    # The support robot learns from how the team answered (2026-12-14):
+    # leader only, once a night, anonymized closed chats → playbook + cases.
+    from services.support_learning import learning_loop
+    _spawn_background(learning_loop(lambda: _is_scheduler_leader), "support_learning")
 
     # Driving-time dispatch learns from real pickups (owner 2026-11-01): every
     # worker reloads its own correction factors; the leader prunes old rows.
@@ -1590,6 +1594,7 @@ from routers.admin_rider_create import router as admin_rider_create_router
 from routers.admin_reschedule import router as admin_reschedule_router
 from routers.admin_drivers_list import router as admin_drivers_list_router
 from routers.trip_nav_route import router as trip_nav_route_router
+from routers.admin_new_trip import router as admin_new_trip_router
 from services.event_bus import event_bus
 
 app.include_router(auth_router)
@@ -1635,6 +1640,7 @@ app.include_router(admin_rider_create_router)
 app.include_router(admin_reschedule_router)
 app.include_router(admin_drivers_list_router)
 app.include_router(trip_nav_route_router)
+app.include_router(admin_new_trip_router)
 
 # Load-test auth exists only on staging: mounted AND self-gated by
 # LOAD_TEST=1 — production never includes it (the 404 double-check inside

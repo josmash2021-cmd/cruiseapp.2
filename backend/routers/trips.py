@@ -1761,7 +1761,7 @@ async def get_fare_breakdown(trip_id: int, user: User = Depends(_get_current_use
         built = fallback_receipt(trip)
     receipt = built["receipt"]
     legacy = built["legacy"]
-    return {
+    out = {
         "trip_id": trip.id,
         "receipt_number": receipt_number,
         "driver_first_name": driver_first_name,
@@ -1813,6 +1813,72 @@ async def get_fare_breakdown(trip_id: int, user: User = Depends(_get_current_use
         "dropoff_address": trip.dropoff_address,
         "completed_at": trip.completed_at.isoformat() if trip.completed_at else None,
     }
+    # The new receipt's map, hours, driver and car (2026-12-14) — extra keys
+    # only; each part fails on its own (services/trip_receipt_context.py).
+    from services.trip_receipt_context import receipt_context
+    out.update(await receipt_context(db, trip, user))
+    return out
+
+
+# ── The receipt as a PDF and by email (owner 2026-12-14, drawing
+# UYudYaqArtSnUrpsRJ3FRt): the rider's own trip, once it has ended; built
+# from the same fare-breakdown dict, so the lines add up to the total.
+
+async def _ended_trip_receipt(trip_id: int, user: User, db: AsyncSession) -> dict:
+    trip = (await db.execute(select(Trip).where(Trip.id == trip_id))).scalar_one_or_none()
+    if not trip:
+        raise HTTPException(404, "Trip not found")
+    if trip.rider_id != user.id:
+        raise HTTPException(403, "Not authorized")
+    status = (trip.status or "").lower()
+    if status != "completed" and not status.startswith("cancel"):
+        raise HTTPException(409, "The receipt is ready when the trip ends")
+    return await get_fare_breakdown(trip_id, user=user, db=db)
+
+
+def _receipt_lang(lang: Optional[str], user: User) -> str:
+    return lang if lang in ("es", "en") else user_lang(user)
+
+
+@router.get("/trips/{trip_id}/receipt.pdf", dependencies=[Depends(_verify_api_key)])
+async def download_trip_receipt(trip_id: int, lang: Optional[str] = Query(None),
+                                user: User = Depends(_get_current_user),
+                                db: AsyncSession = Depends(get_db)):
+    from services.trip_receipt_doc import receipt_pdf
+    breakdown = await _ended_trip_receipt(trip_id, user, db)
+    try:
+        pdf = await asyncio.to_thread(receipt_pdf, breakdown, _receipt_lang(lang, user))
+    except Exception:
+        logging.exception("[Receipt] PDF for trip %s failed", trip_id)
+        raise HTTPException(503, "The receipt PDF is not available right now")
+    return Response(content=pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="cruise_receipt_{trip_id}.pdf"'})
+
+
+@router.post("/trips/{trip_id}/receipt/email", dependencies=[Depends(_verify_api_key)])
+async def email_trip_receipt(trip_id: int, lang: Optional[str] = Query(None),
+                             user: User = Depends(_get_current_user),
+                             db: AsyncSession = Depends(get_db)):
+    """Sends the receipt to the account's own email — never another
+    address (the app cannot pick one)."""
+    from services.email_sms_service import _send_email
+    from services.trip_receipt_doc import mask_email, receipt_email
+    breakdown = await _ended_trip_receipt(trip_id, user, db)
+    email = (user.email or "").strip()
+    if "@" not in email:
+        raise HTTPException(409, "No email on file")
+    subject, html_body, text_body = receipt_email(breakdown, _receipt_lang(lang, user))
+    try:
+        sent = await asyncio.to_thread(_send_email, email, subject, html_body,
+                                       {"message": text_body}, True)
+    except Exception as exc:
+        logging.warning("[Receipt] email for trip %s to %s raised: %s", trip_id, mask_email(email), exc)
+        sent = False
+    if not sent:
+        logging.warning("[Receipt] email for trip %s to %s was not sent", trip_id, mask_email(email))
+        raise HTTPException(502, "The email could not be sent")
+    logging.info("[Receipt] trip %s receipt emailed to %s", trip_id, mask_email(email))
+    return {"sent": True, "to": mask_email(email)}
 
 
 # ── Pickup PIN handshake (2026-09-12) ────────────────────────────────────

@@ -13,6 +13,10 @@ driver while the trip is live.
   POST /admin/trips/{id}/cruise-pays → «Paga Cruise» on a trip the rider
                                was going to pay, before it is charged
                                (services/trip_cruise_pays.py, 2026-12-10)
+  POST /admin/trips/{id}/driver-share → the driver's % of this trip, 50-100
+                               ("Cambiar %", 2026-12-14); `dry_run` = the
+                               dialog's before → after, nothing written
+                               (services/trip_driver_share.py)
 
 The two GETs are read-only. The panel asks every few seconds only while the
 page is open and the trip is live; never the rider's position (CLAUDE.md #67:
@@ -22,6 +26,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -30,7 +35,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import DispatchOffer, RiderPaymentMethod, Trip, User, Vehicle, get_db
-from services import trip_boost, trip_nav_route, vehicle_tiers
+from services import trip_boost, trip_driver_share, trip_nav_route, vehicle_tiers
 from utils.helpers import _resolve_rider_display, _safe_create_task, is_real_reservation
 from utils.security import _require_dispatch_auth
 from routers.admin_airports import airport_block as _airport_block
@@ -289,6 +294,9 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
             # still be raised: nobody has taken the trip yet.
             "boost": (await trip_boost.boost_cents(db, trip.id)) / 100.0,
             "can_boost": trip_boost.can_boost(trip),
+            # "Cambiar %" (2026-12-14): why it can no longer change (None =
+            # it can), said before the operator opens the dialog.
+            "share_lock": await trip_driver_share.lock_reason(db, trip),
         },
     }
 
@@ -348,6 +356,59 @@ async def admin_trip_boost(trip_id: int, body: TripBoostIn,
             logging.warning("[TripBoost] re-notify failed for trip %s: %s", _trip_id, exc)
     _safe_create_task(_renotify(), name=f"trip_boost_{trip.id}")
     return {"ok": True, "boost": total / 100.0, "driver_gets": driver_now}
+
+
+class DriverShareIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    percent: int = Field(..., ge=trip_driver_share.MIN_PERCENT, le=trip_driver_share.MAX_PERCENT)
+    # The dialog's preview: what changes, nothing written.
+    dry_run: bool = False
+
+
+def _money_numbers(trip) -> dict:
+    m = _money_block(trip)
+    return {k: m[k] for k in ("driver_gets", "driver_rate", "cruise_puts", "cruise_keeps", "rider_pays")}
+
+
+@router.post("/admin/trips/{trip_id}/driver-share", dependencies=[Depends(_require_dispatch_auth)])
+async def admin_trip_driver_share(trip_id: int, body: DriverShareIn,
+                                  db: AsyncSession = Depends(get_db),
+                                  actor: dict = Depends(_require_dispatch_auth)):
+    """«Cambiar %» on the trip page (owner 2026-12-14): the driver's share
+    of this trip. The rider pays the same and is told nothing. A completed
+    trip moves the driver's balance by the difference; already paid out, his
+    next payout settles it (the balance may go negative). 409 while a payout
+    of his is in flight."""
+    who = str((actor or {}).get("sub") or (actor or {}).get("email")
+              or (actor or {}).get("type") or "dispatch")
+    try:
+        if not body.dry_run:
+            result = await trip_driver_share.change_driver_share(
+                db, trip_id, body.percent, actor=who)
+            trip = (await db.execute(
+                select(Trip).where(Trip.id == trip_id).execution_options(populate_existing=True)
+            )).scalar_one()
+            return {**result, "money": _money_numbers(trip)}
+        trip = (await db.execute(select(Trip).where(Trip.id == trip_id))).scalar_one_or_none()
+        if trip is None:
+            raise HTTPException(404, "Trip not found")
+        plan = await trip_driver_share.plan_share_change(db, trip, body.percent)
+    except trip_driver_share.ShareChangeError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    after = SimpleNamespace(**{c.key: getattr(trip, c.key) for c in Trip.__mapper__.column_attrs})
+    trip_driver_share.apply_to(after, plan)
+    return {
+        "trip_id": trip.id,
+        "status": trip.status,
+        "completed": plan.completed,
+        "percent_before": round(plan.old_rate * 100),
+        "percent": body.percent,
+        "before": _money_numbers(trip),
+        "after": _money_numbers(after),
+        "balance_delta": plan.earnings_delta,
+        "paid_out": plan.paid_out,
+        "boost": plan.boost_cents / 100.0,
+    }
 
 
 @router.post("/admin/trips/{trip_id}/cruise-pays", dependencies=[Depends(_require_dispatch_auth)])

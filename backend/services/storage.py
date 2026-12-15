@@ -166,6 +166,43 @@ async def upload_file(
     return {"key": key, "signed_url": signed_url}
 
 
+async def upload_audio(
+    file_data: bytes,
+    folder: str,
+    content_type: str,
+    extension: str,
+) -> dict:
+    """Upload a support-chat voice note (2026-12-14). Separate from
+    upload_file on purpose: that one only lets images and PDFs through, and
+    widening it would widen every document upload. The caller
+    (services/support_voice.check) has already sniffed the bytes and checked
+    the size and the length; this only re-checks the size and the type it was
+    handed, then stores it under a UUID name like every other upload."""
+    if len(file_data) > _MAX_FILE_SIZE:
+        raise ValueError(f"File too large: {len(file_data)} bytes (max {_MAX_FILE_SIZE})")
+    if content_type not in ("audio/mp4", "audio/aac", "audio/mpeg", "audio/wav") \
+            or extension not in (".m4a", ".aac", ".mp3", ".wav"):
+        raise ValueError(f"Unsupported file type: {content_type}")
+    folder = folder.strip("/")
+    if folder and not folder.endswith("/"):
+        folder += "/"
+    key = f"{folder}{uuid.uuid4().hex}{extension}"
+    async for client in _get_client():
+        await client.put_object(
+            Bucket=S3_BUCKET_NAME,
+            Key=key,
+            Body=file_data,
+            ContentType=content_type,
+            Metadata={
+                "uploaded-at": datetime.now(timezone.utc).isoformat(),
+                "original-content-type": content_type,
+            },
+        )
+        logger.info("[Storage] Uploaded %s (%d bytes, %s)", key, len(file_data), content_type)
+    signed_url = await get_signed_url(key, expiration=3600)
+    return {"key": key, "signed_url": signed_url}
+
+
 async def archive_bytes(
     data: bytes,
     key: str,

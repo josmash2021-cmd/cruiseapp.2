@@ -1,6 +1,10 @@
 """The driver's Waybill (services/driver_waybill.py).
 
   GET /driver-waybill/me                  the driver's own waybill
+  GET /trips/{trip_id}/waybill            one trip's waybill: its driver
+                                          (with the licence) or its rider
+                                          (without it); anyone else 403
+  GET /admin/trips/{trip_id}/waybill      one trip's waybill for the panel
   GET /admin/drivers/{driver_id}/license  the licence on file (panel)
   POST /admin/drivers/{driver_id}/license set it {number, state} (panel)
 
@@ -16,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import User, get_db
+from models.database import Trip, User, get_db
 from services import driver_waybill
 from utils.security import (_get_current_user, _require_dispatch_auth,
                             _security_audit_log, _verify_api_key)
@@ -32,6 +36,42 @@ async def my_waybill(user: User = Depends(_get_current_user), db: AsyncSession =
         return await driver_waybill.waybill_for(db, user)
     except Exception:
         logging.exception("[Waybill] driver %s waybill failed", user.id)
+        raise HTTPException(503, "Waybill is not available right now")
+
+
+async def _trip(db: AsyncSession, trip_id: int) -> Trip:
+    trip = (await db.execute(select(Trip).where(Trip.id == trip_id))).scalar_one_or_none()
+    if trip is None:
+        raise HTTPException(404, "Trip not found")
+    return trip
+
+
+@router.get("/trips/{trip_id}/waybill", dependencies=[Depends(_verify_api_key)])
+async def trip_waybill(trip_id: int, user: User = Depends(_get_current_user),
+                       db: AsyncSession = Depends(get_db)):
+    """Every trip has a waybill (owner 2026-12-14). The trip's driver gets
+    the licence on file; the trip's rider never does."""
+    trip = await _trip(db, trip_id)
+    if trip.driver_id is not None and trip.driver_id == user.id:
+        include_license = True
+    elif trip.rider_id is not None and trip.rider_id == user.id:
+        include_license = False
+    else:
+        raise HTTPException(403, "Not your trip")
+    try:
+        return await driver_waybill.waybill_for_trip(db, trip, include_license=include_license)
+    except Exception:
+        logging.exception("[Waybill] trip %s waybill failed for user %s", trip_id, user.id)
+        raise HTTPException(503, "Waybill is not available right now")
+
+
+@router.get("/admin/trips/{trip_id}/waybill", dependencies=[Depends(_require_dispatch_auth)])
+async def admin_trip_waybill(trip_id: int, db: AsyncSession = Depends(get_db)):
+    trip = await _trip(db, trip_id)
+    try:
+        return await driver_waybill.waybill_for_trip(db, trip, include_license=True)
+    except Exception:
+        logging.exception("[Waybill] panel waybill for trip %s failed", trip_id)
         raise HTTPException(503, "Waybill is not available right now")
 
 

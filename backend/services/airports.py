@@ -162,6 +162,14 @@ def apply_airline(fields: dict, *, end: str, airline: Optional[str],
     if end not in ("pickup", "dropoff"):
         raise ValueError("end must be pickup or dropoff")
     lat, lng = (pickup_lat, pickup_lng) if end == "pickup" else (dropoff_lat, dropoff_lng)
+    # A cruise port rides in the same slot (2026-12-14): the panel's picker
+    # sends "cruise:<line>:<terminal>" — words only, never airport_code.
+    from services import cruise_ports
+    choice = cruise_ports.parse_choice(airline)
+    if choice is not None:
+        return cruise_ports.apply_choice(
+            fields, end=end, line=choice[0], terminal=choice[1], lat=lat, lng=lng,
+            airport_trip=bool(fields.get("is_airport") or fields.get("airport_code")))
     code = airport_near(lat, lng)
     if code is None:
         raise ValueError("That end of the trip is not at an airport")

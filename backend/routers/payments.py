@@ -3949,7 +3949,10 @@ async def web_support_messages(chat_id: int, request: Request, db: AsyncSession 
             except Exception as e:
                 logging.warning("[web-support] mirror read-mark failed: %s", e)
     from routers.support import _ATTACH_PREFIX, support_attachment_key
+    from services import support_meta
     from services.storage import get_signed_url
+    voices = await support_meta.voices(db, [
+        m.id for m in messages if support_meta.is_audio_key(m.message or "")])
     out_messages = []
     for m in messages:
         d = {
@@ -3969,7 +3972,12 @@ async def web_support_messages(chat_id: int, request: Request, db: AsyncSession 
             key = support_attachment_key(chat_id, raw[len(_ATTACH_PREFIX):])
             if key is not None:
                 ext = key.rsplit(".", 1)[-1].lower() if "." in key else ""
-                d["attachment_type"] = "image" if ext in ("jpg", "jpeg", "png", "webp", "heic") else "pdf"
+                d["attachment_type"] = ("image" if ext in ("jpg", "jpeg", "png", "webp", "heic")
+                                        else "audio" if m.id in voices or support_meta.is_audio_key(key)
+                                        else "pdf")
+                if m.id in voices:
+                    d["voice"] = {"duration": voices[m.id].get("duration"),
+                                  "transcript": voices[m.id].get("transcript") or ""}
                 try:
                     d["attachment_url"] = await get_signed_url(key)
                 except Exception as e:
@@ -4037,10 +4045,20 @@ async def web_support_send(chat_id: int, request: Request, db: AsyncSession = De
         except Exception as e:
             logging.error("Firestore web support msg sync failed: %s", e)
 
-    # AI bot reply (24/7) unless real dispatch took over the chat
+    # AI bot reply (24/7) unless real dispatch took over the chat. Same
+    # debounce as the app (2026-12-14): the reply still waiting for the
+    # person to finish is superseded, and the new one is anchored to this
+    # message, so the whole turn gets ONE answer (before, every web message
+    # started its own unanchored reply and each one was answered apart).
     bot_phase_snapshot = chat.bot_phase
     if bot_phase_snapshot != "dispatch_takeover":
-        _safe_create_task(_support._background_bot_reply(chat_id, msg_text, user.first_name or "Cliente", bot_phase_snapshot))
+        _old = _support._reply_tasks.pop(chat_id, None)
+        if _old is not None and not _old.done():
+            _old.cancel()
+        _support._reply_task_started[chat_id] = time.monotonic()
+        _support._reply_tasks[chat_id] = _safe_create_task(_support._background_bot_reply(
+            chat_id, msg_text, user.first_name or "Cliente", bot_phase_snapshot,
+            anchor_msg_id=msg.id))
 
     # Start inactivity timer
     _support._inactivity_tasks[chat_id] = _safe_create_task(_support._check_chat_inactivity(chat_id))

@@ -12,6 +12,9 @@
          justify. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Support-chat voice notes (record plugin, build >= 762). The plugin
+         declares it too; stated here so the app's own manifest says it. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <!-- Declared so a ride offer can take over the screen like an incoming

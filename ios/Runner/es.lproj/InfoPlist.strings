@@ -5,4 +5,4 @@
 "NSFaceIDUsageDescription" = "Cruise usa Face ID para iniciar sesión de forma segura.";
 "NSPhotoLibraryUsageDescription" = "Cruise necesita acceso a tus fotos para tu foto de perfil.";
 "NSPhotoLibraryAddUsageDescription" = "Cruise necesita guardar fotos en tu galería.";
-"NSMicrophoneUsageDescription" = "Cruise necesita el micrófono para videos de perfil.";
+"NSMicrophoneUsageDescription" = "Cruise usa el micrófono para grabar las notas de voz que envías a soporte y para videos de perfil.";

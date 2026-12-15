@@ -163,6 +163,45 @@ extension SupportChatStrings on S {
       : 'Voice notes are coming with the next app version';
   String get supportGotIt => _sp ? 'Entendido' : 'Got it';
 
+  // ── Recording a voice note (build ≥ 762) ──
+  String get supportVoiceSlideToCancel =>
+      _sp ? 'Desliza para cancelar' : 'Slide to cancel';
+  String get supportVoiceCancel =>
+      _sp ? 'Cancelar nota de voz' : 'Cancel voice note';
+  String get supportVoiceRecording =>
+      _sp ? 'Grabando nota de voz' : 'Recording voice note';
+  String get supportVoiceToText => _sp ? 'Pasar a texto' : 'Convert to text';
+  String get supportVoiceSendAudio => _sp ? 'Enviar audio' : 'Send audio';
+  String get supportVoiceHoldToRecord => _sp
+      ? 'Mantén presionado el micrófono para grabar.'
+      : 'Hold the mic to record.';
+  String get supportVoiceMicReady => _sp
+      ? 'Listo. Mantén presionado el micrófono para grabar.'
+      : 'All set. Hold the mic to record.';
+  String get supportVoiceMaxReached => _sp
+      ? 'Las notas de voz duran hasta 2 minutos.'
+      : 'Voice notes can be up to 2 minutes long.';
+  String get supportVoiceMicTitle =>
+      _sp ? 'Permite el micrófono' : 'Allow the microphone';
+  String get supportVoiceMicBody => _sp
+      ? 'Para grabar notas de voz, Cruise necesita acceso al micrófono. Actívalo en Ajustes.'
+      : 'To record voice notes, Cruise needs access to the microphone. Turn it on in Settings.';
+  String get supportOpenSettings => _sp ? 'Abrir ajustes' : 'Open Settings';
+  String get supportNotNow => _sp ? 'Ahora no' : 'Not now';
+  String get supportRetry => _sp ? 'Reintentar' : 'Retry';
+  String get supportVoiceRecordError => _sp
+      ? 'No se pudo grabar. Intenta de nuevo.'
+      : "Couldn't record. Please try again.";
+  String get supportVoiceSendError => _sp
+      ? 'No se pudo enviar la nota de voz. Intenta de nuevo.'
+      : "Couldn't send the voice note. Please try again.";
+  String get supportVoiceTranscribeError => _sp
+      ? 'No se pudo pasar a texto. Intenta de nuevo o envíala como audio.'
+      : "Couldn't convert it to text. Try again or send it as audio.";
+  String get supportVoiceNothingHeard => _sp
+      ? 'No se entendió el audio. Puedes enviarlo como audio o grabar otra vez.'
+      : "We couldn't make out the audio. Send it as audio or record again.";
+
   // ── Voice bubble ──
   /// Under a voice bubble: "3:41 PM · nota de voz".
   String get supportVoiceTag => _sp ? 'nota de voz' : 'voice note';

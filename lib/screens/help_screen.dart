@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart'
+    show openAppSettings;
 import '../services/ai_support_service.dart';
 import '../config/agent_prompts.dart';
 import '../widgets/typing_indicator.dart';
@@ -18,9 +20,11 @@ import '../services/api_service.dart';
 import '../services/support_bubble_controller.dart';
 import '../services/support_chat_cache.dart';
 import '../services/support_chat_model.dart';
+import '../services/support_voice_recorder.dart';
 import '../services/user_session.dart';
 import '../utils/name_helper.dart';
 import '../widgets/support_voice_bubble.dart';
+import '../widgets/support_voice_composer.dart';
 import 'support_conversations_screen.dart';
 
 /// Fully functional Help & Support screen with topic detail pages,
@@ -1061,12 +1065,19 @@ class CruiseSupportChatScreen extends StatefulWidget {
     this.newConversation = false,
     this.fromConversations = false,
     this.preview,
+    this.voiceDeps,
   });
 
   /// Paint these rows and states with no network (widget tests, design
   /// renders). Null in the app.
   @visibleForTesting
   final SupportChatPreview? preview;
+
+  /// What voice-note recording talks to (build gate, mic, recorder,
+  /// upload). Null in the app = the real plugin and ApiService; widget
+  /// tests pass fakes.
+  @visibleForTesting
+  final SupportVoiceDeps? voiceDeps;
 
   /// The chat a push notification named (`data.chat_id`), or the row tapped
   /// in "Tus conversaciones". The screen opens THAT chat with its history —
@@ -1243,6 +1254,35 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
   /// First messages of the support groups that carry the name above them.
   final Set<String> _namedGroups = {};
 
+  // ── Voice notes (build ≥ kFirstVoiceRecordBuild, CLAUDE.md #132e) ──
+
+  /// Hold the mic → record; let go → "Pasar a texto" / "Enviar audio".
+  late final SupportVoiceController _voice =
+      SupportVoiceController(widget.voiceDeps ?? SupportVoiceDeps.platform())
+        ..onAutoStopped = _onVoiceAutoStopped;
+
+  /// How far left the finger slid from where it pressed the mic (≤ 0).
+  final ValueNotifier<double> _voiceSlide = ValueNotifier<double>(0);
+
+  /// The pointer holding the mic, and where it landed.
+  int? _micPointer;
+  double? _micDownX;
+
+  /// The current press went to the recorder: the tap that may follow it
+  /// does nothing (no second hint, no sheet on top of the answer).
+  bool _micPressStarted = false;
+
+  /// A slide that far left throws the note away.
+  static const double _kVoiceSlideCancel = 110;
+
+  /// `typing: true` every 3 s while a note is being recorded or is on
+  /// screen: the robot waits for it like for typed words (#132a).
+  Timer? _voiceTypingTimer;
+
+  /// A hint or an error about the note, in a line above the composer.
+  ({String text, bool error, VoidCallback? retry})? _voiceNotice;
+  Timer? _voiceNoticeTimer;
+
   bool get _isSpanish {
     try {
       return Localizations.localeOf(context).languageCode.startsWith('es');
@@ -1266,6 +1306,9 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
     // closed chat): re-read status and messages at once.
     SupportChatPushSignal.tick.addListener(_onSupportPush);
     _focusNode.addListener(_onFocusChange);
+    // Whether this binary can record, known before the first press.
+    _voice.addListener(_onVoiceChanged);
+    unawaited(_voice.supported());
     _queueDuration = AiSupportService.randomQueueWait();
     _targetChatId = widget.chatId;
     final preview = widget.preview;
@@ -1296,8 +1339,17 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
     _queueSafetyTimer?.cancel();
     _typingBackstop?.cancel();
     _readingDelayTimer?.cancel();
+    // A note being recorded or not yet sent is thrown away with the screen
+    // (the controller deletes its temp file).
+    final voiceTyping = _voiceTypingTimer != null;
+    _voiceTypingTimer?.cancel();
+    _voiceTypingTimer = null;
+    _voiceNoticeTimer?.cancel();
+    _voice.removeListener(_onVoiceChanged);
+    _voice.dispose();
+    _voiceSlide.dispose();
     // Leaving the chat = not typing any more.
-    if (_isUserTyping && _chatId != null) {
+    if ((_isUserTyping || voiceTyping) && _chatId != null) {
       _isUserTyping = false;
       unawaited(ApiService.setSupportTypingStatus(_chatId!, false));
     }
@@ -1712,6 +1764,7 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
     if (!wasClosed && _chatClosed) {
       debugPrint('[SupportChat] chat $id closed on the server — read-only');
       _stopTyping();
+      unawaited(_voice.cancel()); // a closed chat takes no voice note
       _focusNode.unfocus();
       SupportChatCache.markStatus(id, 'closed');
       _startPolling(); // stops the 3 s poll
@@ -4086,139 +4139,246 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
       );
     }
 
-    final hasText = _msgCtrl.text.trim().isNotEmpty;
+    // The composer redraws with every recorder tick (timer, waveform) —
+    // only this bar, never the whole chat.
+    return ListenableBuilder(
+      listenable: _voice,
+      builder: (context, _) => _buildComposer(s, bottom),
+    );
+  }
+
+  Widget _buildComposer(S s, double bottom) {
+    final decoration = BoxDecoration(
+      color: neuSurface,
+      border:
+          Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
+    );
+
+    // Let go of the mic (drawing "rider_voice"): the note with its
+    // waveform, then "Pasar a texto" and "Enviar audio".
+    if (_voice.kept) {
+      final phase = _voice.phase;
+      return Container(
+        key: const ValueKey('support-voice-composer'),
+        padding: EdgeInsets.fromLTRB(14, 10, 14, bottom + 12),
+        decoration: decoration,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildVoiceNotice(s),
+            SupportVoiceRecordBar(
+              elapsed: _voice.elapsed,
+              levels: _voice.levels,
+              live: false,
+              slideCancelPx: _kVoiceSlideCancel,
+              onCancel:
+                  phase == SupportVoicePhase.recorded ? _cancelVoice : null,
+            ),
+            const SizedBox(height: 12),
+            SupportVoiceActions(
+              enabled: phase == SupportVoicePhase.recorded,
+              transcribing: phase == SupportVoicePhase.transcribing,
+              sending: phase == SupportVoicePhase.sending,
+              onToText: _voiceToText,
+              onSend: _sendVoice,
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Finger on the mic: the bar covers the field (kept mounted and
+    // focused underneath, so the keyboard does not jump) and the mic stays
+    // where the finger is.
+    final holding = _voice.holding;
+    final hasText = !holding && _msgCtrl.text.trim().isNotEmpty;
     final canSend = hasText && !_sending;
+    final fieldRow = Row(
+      // The buttons stay at the bottom while the field grows.
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        // Attach. Left of the field, not hidden behind a menu: a photo of
+        // the problem is usually faster than describing it, and half of
+        // what support asks for next is "can you send a picture".
+        Semantics(
+          button: true,
+          label: s.supportAttach,
+          child: GestureDetector(
+            onTap: _uploading ? null : _showAttachSheet,
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: const BoxDecoration(
+                color: Color(0xFF26262F),
+                shape: BoxShape.circle,
+              ),
+              child: _uploading
+                  ? const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation(_gold),
+                      ),
+                    )
+                  : Icon(Icons.add_rounded,
+                      color: Colors.white.withValues(alpha: 0.85), size: 24),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        // Grows with the message up to 6 lines, then scrolls inside
+        // (drawing "rider_long"): the whole message stays in view.
+        Expanded(
+          child: TextField(
+            key: const ValueKey('support-input'),
+            controller: _msgCtrl,
+            focusNode: _focusNode,
+            style: const TextStyle(
+                color: Colors.white, fontSize: 15.5, height: 1.3),
+            maxLines: 6,
+            minLines: 1,
+            textCapitalization: TextCapitalization.sentences,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => _sendMessage(),
+            onChanged: _onTypingChanged,
+            cursorColor: _gold,
+            decoration: InputDecoration(
+              hintText: s.supportTypeMessage,
+              hintMaxLines: 1,
+              hintStyle: const TextStyle(color: Color(0xFF7E7E8A)),
+              filled: true,
+              fillColor: const Color(0xFF26262F),
+              isDense: true,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(22),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(22),
+                borderSide: BorderSide.none,
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(22),
+                borderSide:
+                    BorderSide(color: _gold.withValues(alpha: 0.7), width: 1.4),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
     return Container(
       padding: EdgeInsets.fromLTRB(12, 10, 12, bottom + 10),
-      decoration: BoxDecoration(
-        color: neuSurface,
-        border:
-            Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
-      ),
-      child: Row(
-        // The buttons stay at the bottom while the field grows.
-        crossAxisAlignment: CrossAxisAlignment.end,
+      decoration: decoration,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          // Attach. Left of the field, not hidden behind a menu: a photo of
-          // the problem is usually faster than describing it, and half of
-          // what support asks for next is "can you send a picture".
-          Semantics(
-            button: true,
-            label: s.supportAttach,
-            child: GestureDetector(
-              onTap: _uploading ? null : _showAttachSheet,
-              child: Container(
-                width: 44,
-                height: 44,
-                decoration: const BoxDecoration(
-                  color: Color(0xFF26262F),
-                  shape: BoxShape.circle,
-                ),
-                child: _uploading
-                    ? const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation(_gold),
+          _buildVoiceNotice(s),
+          Row(
+            key: const ValueKey('support-composer-row'),
+            // The buttons stay at the bottom while the field grows.
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    Visibility(
+                      visible: !holding,
+                      maintainState: true,
+                      maintainAnimation: true,
+                      maintainSize: true,
+                      child: fieldRow,
+                    ),
+                    if (holding)
+                      Positioned.fill(
+                        child: SupportVoiceRecordBar(
+                          elapsed: _voice.elapsed,
+                          levels: _voice.levels,
+                          live: true,
+                          slideDx: _voiceSlide,
+                          slideCancelPx: _kVoiceSlideCancel,
                         ),
-                      )
-                    : Icon(Icons.add_rounded,
-                        color: Colors.white.withValues(alpha: 0.85), size: 24),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          // Grows with the message up to 6 lines, then scrolls inside
-          // (drawing "rider_long"): the whole message stays in view.
-          Expanded(
-            child: TextField(
-              key: const ValueKey('support-input'),
-              controller: _msgCtrl,
-              focusNode: _focusNode,
-              style: const TextStyle(
-                  color: Colors.white, fontSize: 15.5, height: 1.3),
-              maxLines: 6,
-              minLines: 1,
-              textCapitalization: TextCapitalization.sentences,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _sendMessage(),
-              onChanged: _onTypingChanged,
-              cursorColor: _gold,
-              decoration: InputDecoration(
-                hintText: s.supportTypeMessage,
-                hintMaxLines: 1,
-                hintStyle: const TextStyle(color: Color(0xFF7E7E8A)),
-                filled: true,
-                fillColor: const Color(0xFF26262F),
-                isDense: true,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(22),
-                  borderSide: BorderSide.none,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(22),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(22),
-                  borderSide:
-                      BorderSide(color: _gold.withValues(alpha: 0.7), width: 1.4),
+                      ),
+                  ],
                 ),
               ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          // Send (gold) with text; otherwise the mic — voice notes need the
-          // next store version, the sheet says so.
-          Semantics(
-            button: true,
-            label: hasText ? s.supportSend : s.supportVoiceNote,
-            child: GestureDetector(
-              key: ValueKey(hasText ? 'support-send' : 'support-mic'),
-              onTap: hasText
-                  ? (canSend ? () => _sendMessage() : null)
-                  : _showVoiceSoon,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: hasText ? _gold : const Color(0xFF26262F),
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: _sending && hasText
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Color(0xFF1A1405),
-                          ),
-                        )
-                      : Icon(
-                          hasText
-                              ? Icons.arrow_upward_rounded
-                              : Icons.mic_none_rounded,
-                          color: hasText
-                              ? const Color(0xFF1A1405)
-                              : Colors.white.withValues(alpha: 0.85),
-                          size: 22,
+              const SizedBox(width: 10),
+              // Send (gold) with text; otherwise the mic. Hold it to record a
+              // voice note (build ≥ kFirstVoiceRecordBuild); on older builds a
+              // tap opens the "next version" sheet.
+              Semantics(
+                button: true,
+                label: hasText
+                    ? s.supportSend
+                    : (holding ? s.supportVoiceRecording : s.supportVoiceNote),
+                child: Listener(
+                  onPointerDown: hasText ? null : _onMicDown,
+                  onPointerMove: hasText ? null : _onMicMove,
+                  onPointerUp: hasText ? null : _onMicUp,
+                  onPointerCancel: hasText ? null : _onMicUp,
+                  child: GestureDetector(
+                    key: ValueKey(hasText ? 'support-send' : 'support-mic'),
+                    onTap: hasText
+                        ? (canSend ? () => _sendMessage() : null)
+                        : _onMicTap,
+                    child: AnimatedScale(
+                      scale: holding ? 1.18 : 1,
+                      duration: const Duration(milliseconds: 150),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: hasText || holding
+                              ? _gold
+                              : const Color(0xFF26262F),
+                          shape: BoxShape.circle,
                         ),
+                        child: Center(
+                          child: _sending && hasText
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Color(0xFF1A1405),
+                                  ),
+                                )
+                              : Icon(
+                                  hasText
+                                      ? Icons.arrow_upward_rounded
+                                      : (holding
+                                          ? Icons.mic_rounded
+                                          : Icons.mic_none_rounded),
+                                  color: hasText || holding
+                                      ? const Color(0xFF1A1405)
+                                      : Colors.white.withValues(alpha: 0.85),
+                                  size: 22,
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  /// The mic: recording needs a native plugin a patch cannot add, so the
-  /// sheet says voice notes come with the next store version.
+  /// The mic on a build below kFirstVoiceRecordBuild (or with the
+  /// recorder plugin missing): recording needs a native plugin a patch
+  /// cannot add, so the sheet says voice notes come with the next store
+  /// version.
   void _showVoiceSoon() {
+    // Also reached after an await (the recorder's answer): no navigator =
+    // the screen is on its way out (CLAUDE.md #26).
+    if (!mounted || Navigator.maybeOf(context) == null) return;
     HapticService.lightImpact();
     final s = S.of(context);
     showModalBottomSheet<void>(
@@ -4290,6 +4450,405 @@ class _CruiseSupportChatScreenState extends State<CruiseSupportChatScreen> {
                   style: const TextStyle(
                       fontWeight: FontWeight.w700, fontSize: 16),
                 ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Voice notes: recording (build ≥ kFirstVoiceRecordBuild) ─────────
+
+  /// A tap on the mic. Below the gate (or with the plugin missing) it is
+  /// the "next version" sheet; on a build that records, holding is what
+  /// records — the pointer handlers below do the work. Not known yet (the
+  /// build number is read at open and answers in milliseconds) = the old
+  /// behaviour: the sheet, never a plugin call.
+  void _onMicTap() {
+    // This press already went to the recorder (its answer — a hint, the
+    // sheet — is shown there): never a second one from the tap.
+    if (_micPressStarted) {
+      _micPressStarted = false;
+      return;
+    }
+    if (_voice.supportedNow == true) return;
+    _showVoiceSoon();
+  }
+
+  void _onMicDown(PointerDownEvent e) {
+    _micPressStarted = false;
+    if (_micPointer != null || _voice.active || _chatClosed) return;
+    if (_msgCtrl.text.trim().isNotEmpty) return; // that is the send button
+    // Not known to record (yet): the tap decides (sheet or hint).
+    if (_voice.supportedNow != true) return;
+    _micPointer = e.pointer;
+    _micDownX = e.position.dx;
+    _micPressStarted = true;
+    _voiceSlide.value = 0;
+    HapticService.lightImpact();
+    unawaited(_startVoice());
+  }
+
+  void _onMicMove(PointerMoveEvent e) {
+    if (e.pointer != _micPointer) return;
+    final x0 = _micDownX;
+    if (x0 == null || !_voice.holding) return;
+    final dx = math.min(0.0, e.position.dx - x0);
+    _voiceSlide.value = dx;
+    if (dx <= -_kVoiceSlideCancel) {
+      // "‹ Desliza para cancelar": gone, nothing is sent.
+      _micDownX = null;
+      _voiceSlide.value = 0;
+      HapticService.mediumImpact();
+      debugPrint('[SupportVoice] cancelled by slide');
+      unawaited(_voice.cancel());
+    }
+  }
+
+  Future<void> _onMicUp(PointerEvent e) async {
+    if (e.pointer != _micPointer) return;
+    _micPointer = null;
+    _micDownX = null;
+    _voiceSlide.value = 0;
+    final r = await _voice.release();
+    if (!mounted) return;
+    switch (r) {
+      case SupportVoiceStop.kept:
+        HapticService.selectionClick();
+      case SupportVoiceStop.tooShort:
+        _showVoiceNotice(S.of(context).supportVoiceHoldToRecord);
+      case SupportVoiceStop.failed:
+        _showVoiceNotice(S.of(context).supportVoiceRecordError, error: true);
+      case SupportVoiceStop.pending:
+      case SupportVoiceStop.none:
+        break;
+    }
+  }
+
+  Future<void> _startVoice() async {
+    final r = await _voice.start();
+    if (!mounted) return;
+    final s = S.of(context);
+    switch (r) {
+      case SupportVoiceStart.recording:
+      case SupportVoiceStart.cancelled:
+      case SupportVoiceStart.busy:
+        break;
+      case SupportVoiceStart.tooShort:
+        _showVoiceNotice(s.supportVoiceHoldToRecord);
+      case SupportVoiceStart.permissionGranted:
+        // The system prompt took the finger off the mic: hold it again.
+        _showVoiceNotice(s.supportVoiceMicReady);
+      case SupportVoiceStart.permissionDenied:
+      case SupportVoiceStart.permissionBlocked:
+        _showMicPermissionSheet();
+      case SupportVoiceStart.unsupported:
+        _showVoiceSoon();
+      case SupportVoiceStart.failed:
+        _showVoiceNotice(s.supportVoiceRecordError, error: true);
+    }
+  }
+
+  void _cancelVoice() {
+    HapticService.lightImpact();
+    debugPrint('[SupportVoice] cancelled');
+    unawaited(_voice.cancel());
+  }
+
+  void _onVoiceAutoStopped() {
+    if (!mounted) return;
+    HapticService.mediumImpact();
+    _showVoiceNotice(S.of(context).supportVoiceMaxReached);
+  }
+
+  /// Typing heartbeat while a note is recorded or waits on screen: the
+  /// robot waits for it like for typed words (#132a).
+  void _onVoiceChanged() {
+    if (_voice.active) {
+      if (_voiceTypingTimer != null) return;
+      _voiceTypingBeat();
+      _voiceTypingTimer =
+          Timer.periodic(const Duration(seconds: 3), (_) => _voiceTypingBeat());
+    } else if (_voiceTypingTimer != null) {
+      _voiceTypingTimer?.cancel();
+      _voiceTypingTimer = null;
+      final id = _chatId;
+      if (id != null && !_isUserTyping) {
+        unawaited(ApiService.setSupportTypingStatus(id, false));
+      }
+    }
+  }
+
+  void _voiceTypingBeat() {
+    final id = _chatId;
+    if (!mounted || id == null || _chatClosed) return;
+    unawaited(ApiService.setSupportTypingStatus(id, true));
+  }
+
+  /// The chat to put the note in — made now if none exists yet (the chat
+  /// row is only created when the person says something, 2026-10-29).
+  Future<int?> _voiceChatId() async {
+    if (_chatId != null) return _chatId;
+    try {
+      await _ensureChat();
+    } catch (e) {
+      debugPrint('[SupportVoice] lazy create failed: $e');
+    }
+    return mounted ? _chatId : null;
+  }
+
+  static bool _isChatClosedError(Object e) =>
+      e is ApiException &&
+      e.statusCode == 409 &&
+      e.message.contains('chat_closed');
+
+  /// The server says the chat closed meanwhile (409 chat_closed): show it
+  /// closed and read-only, like a typed send does.
+  void _showClosedFromServer() {
+    final id = _chatId;
+    if (id != null) SupportChatCache.markStatus(id, 'closed');
+    _stopTyping();
+    unawaited(_voice.cancel());
+    setState(() {
+      _chatClosed = true;
+      _closedAt ??= DateTime.now();
+      _subtitle = S.of(context).chatClosed;
+    });
+    _startPolling();
+  }
+
+  /// "Enviar audio": the note goes up and shows as a voice bubble with its
+  /// transcript (the server's own message, with its id — the next poll
+  /// matches it instead of adding a second one).
+  Future<void> _sendVoice() async {
+    if (_voice.phase != SupportVoicePhase.recorded) return;
+    final chatId = await _voiceChatId();
+    if (!mounted) return;
+    if (chatId == null) {
+      _showVoiceNotice(S.of(context).supportVoiceSendError,
+          error: true, retry: _sendVoice);
+      return;
+    }
+    try {
+      final res = await _voice.send(chatId);
+      if (!mounted) return;
+      setState(() {
+        _showQuickActions = false;
+        _mergeMessages([_msgFromJson(res)]);
+      });
+      _scrollToBottom(force: true);
+      await _loadMessages();
+    } catch (e) {
+      debugPrint('[SupportVoice] send error: $e');
+      if (!mounted) return;
+      if (_isChatClosedError(e)) {
+        _showClosedFromServer();
+        return;
+      }
+      _showVoiceNotice(S.of(context).supportVoiceSendError,
+          error: true, retry: _sendVoice);
+    }
+  }
+
+  /// "Pasar a texto": the server writes what was said and the text goes
+  /// into the field to fix — nothing is sent.
+  Future<void> _voiceToText() async {
+    if (_voice.phase != SupportVoicePhase.recorded) return;
+    final chatId = await _voiceChatId();
+    if (!mounted) return;
+    if (chatId == null) {
+      _showVoiceNotice(S.of(context).supportVoiceTranscribeError,
+          error: true, retry: _voiceToText);
+      return;
+    }
+    try {
+      final text = await _voice.transcribe(chatId);
+      if (!mounted) return;
+      if (text.isEmpty) {
+        _showVoiceNotice(S.of(context).supportVoiceNothingHeard, error: true);
+        return;
+      }
+      final current = _msgCtrl.text.trim();
+      final next = current.isEmpty ? text : '$current $text';
+      _msgCtrl.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+      _onTypingChanged(next);
+      // The field is back on screen next frame: put the cursor in it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusNode.requestFocus();
+      });
+    } catch (e) {
+      debugPrint('[SupportVoice] transcribe error: $e');
+      if (!mounted) return;
+      if (_isChatClosedError(e)) {
+        _showClosedFromServer();
+        return;
+      }
+      _showVoiceNotice(S.of(context).supportVoiceTranscribeError,
+          error: true, retry: _voiceToText);
+    }
+  }
+
+  /// A line right above the composer — never a SnackBar, which would sit
+  /// on top of "Pasar a texto" / "Enviar audio" and the mic. Errors stay
+  /// longer (with "Reintentar" when there is something to retry).
+  void _showVoiceNotice(String text,
+      {bool error = false, VoidCallback? retry}) {
+    if (!mounted) return;
+    if (error) debugPrint('[SupportVoice] shown: $text');
+    _voiceNoticeTimer?.cancel();
+    setState(() => _voiceNotice = (text: text, error: error, retry: retry));
+    _voiceNoticeTimer = Timer(Duration(seconds: error ? 8 : 4), () {
+      _voiceNoticeTimer = null;
+      _setState(() => _voiceNotice = null);
+    });
+  }
+
+  void _clearVoiceNotice() {
+    _voiceNoticeTimer?.cancel();
+    _voiceNoticeTimer = null;
+    if (_voiceNotice != null) _setState(() => _voiceNotice = null);
+  }
+
+  Widget _buildVoiceNotice(S s) {
+    final n = _voiceNotice;
+    if (n == null) return const SizedBox.shrink();
+    final color = n.error ? const Color(0xFFFF6B61) : const Color(0xFFB9B9C4);
+    final retry = n.retry;
+    return Padding(
+      key: const ValueKey('support-voice-notice'),
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+      child: Row(
+        children: [
+          Icon(
+            n.error ? Icons.error_outline_rounded : Icons.mic_none_rounded,
+            size: 17,
+            color: color,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              n.text,
+              style: TextStyle(color: color, fontSize: 13.5, height: 1.3),
+            ),
+          ),
+          if (retry != null)
+            TextButton(
+              key: const ValueKey('support-voice-retry'),
+              onPressed: () {
+                _clearVoiceNotice();
+                retry();
+              },
+              style: TextButton.styleFrom(
+                foregroundColor: _gold,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 36),
+              ),
+              child: Text(
+                s.supportRetry,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// The mic was refused: say why and open Settings (iOS asks once; after
+  /// that only Settings can turn it on). Never a silent failure.
+  void _showMicPermissionSheet() {
+    if (!mounted || Navigator.maybeOf(context) == null) return;
+    final s = S.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        key: const ValueKey('support-voice-permission'),
+        decoration: const BoxDecoration(
+          color: neuSurface,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+            24, 12, 24, MediaQuery.paddingOf(ctx).bottom + 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 22),
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: _gold.withValues(alpha: 0.14),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.mic_off_rounded, color: _gold, size: 28),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              s.supportVoiceMicTitle,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              s.supportVoiceMicBody,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFFA0A0AA),
+                fontSize: 14.5,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 22),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton(
+                key: const ValueKey('support-voice-open-settings'),
+                onPressed: () {
+                  Navigator.maybeOf(ctx)?.pop();
+                  openAppSettings().catchError((Object e) {
+                    debugPrint('[SupportVoice] open settings failed: $e');
+                    return false;
+                  });
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _gold,
+                  foregroundColor: const Color(0xFF1A1405),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16)),
+                ),
+                child: Text(
+                  s.supportOpenSettings,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 16),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: () => Navigator.maybeOf(ctx)?.pop(),
+              child: Text(
+                s.supportNotNow,
+                style: const TextStyle(
+                    color: Color(0xFFA0A0AA),
+                    fontWeight: FontWeight.w600,
+                    fontSize: 15),
               ),
             ),
           ],

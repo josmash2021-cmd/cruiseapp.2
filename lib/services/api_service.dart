@@ -2028,6 +2028,79 @@ class ApiService {
     return _parse(res);
   }
 
+  /// A recorded voice note (AAC/m4a) → POST /support/chats/{id}/voice
+  /// (owner 2026-12-14, CLAUDE.md #132e). The server sniffs the bytes,
+  /// reads the length (≤ 120 s, ≤ 5 MB), transcribes it and answers the
+  /// message dict with `voice` {url, duration, transcript} — the bubble
+  /// reads it as is. [seconds] is the app's own measure, used only when
+  /// the file does not say.
+  ///
+  /// Like the attachment upload: multipart, 45 s+ for bytes over a mobile
+  /// signal, never retried (a retry could post the note twice). It checks
+  /// the circuit breaker first (rule 7: an open breaker fails fast without
+  /// touching the network) but does not feed it, as the attachment upload
+  /// does not: a slow upload must not open the breaker that status,
+  /// location and accept go through.
+  static Future<Map<String, dynamic>> sendSupportVoice({
+    required int chatId,
+    required String path,
+    double? seconds,
+  }) async {
+    final res = await _postSupportVoice('/support/chats/$chatId/voice',
+        path: path, seconds: seconds);
+    return _parse(res);
+  }
+
+  /// "Pasar a texto": POST /support/chats/{id}/voice/transcribe. Same file
+  /// and checks as [sendSupportVoice], but the server stores and sends
+  /// nothing — the text goes into the field for the person to fix.
+  static Future<({String transcript, double? duration})>
+      transcribeSupportVoice({
+    required int chatId,
+    required String path,
+    double? seconds,
+  }) async {
+    final res = await _postSupportVoice(
+        '/support/chats/$chatId/voice/transcribe',
+        path: path,
+        seconds: seconds);
+    final data = _parse(res);
+    final d = data['duration'];
+    return (
+      transcript: (data['transcript'] ?? '').toString(),
+      duration: d is num ? d.toDouble() : null,
+    );
+  }
+
+  static Future<http.Response> _postSupportVoice(
+    String endpoint, {
+    required String path,
+    double? seconds,
+  }) async {
+    if (!_breaker.allowRequest()) {
+      throw _CircuitOpenException(endpoint);
+    }
+    final token = await getToken();
+    if (token == null) throw ApiException(401, 'Not logged in');
+    final req = http.MultipartRequest('POST', Uri.parse('$_baseUrl$endpoint'));
+    // Auth headers without content-type: MultipartRequest writes its own,
+    // with the boundary (same as sendSupportAttachment).
+    _jsonHeaders(token).forEach((k, v) {
+      if (k.toLowerCase() != 'content-type') req.headers[k] = v;
+    });
+    if (seconds != null && seconds > 0) {
+      req.fields['duration'] = seconds.toStringAsFixed(1);
+    }
+    req.files.add(await http.MultipartFile.fromPath(
+      'file',
+      path,
+      filename: 'voice.m4a',
+    ));
+    // Upload + the server's transcription (a few seconds) on mobile data.
+    final streamed = await req.send().timeout(const Duration(seconds: 60));
+    return http.Response.fromStream(streamed);
+  }
+
   static Future<Map<String, dynamic>> sendSupportMessage(
     int chatId,
     String message,

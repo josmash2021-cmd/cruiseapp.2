@@ -98,6 +98,12 @@ dependencies:
   hive_flutter: ^1.1.0
   connectivity_plus: ^6.1.4
   audioplayers: ^6.1.0
+  # Support-chat voice notes (owner 2026-12-14, CLAUDE.md #132e): records
+  # AAC/m4a from the mic. A native plugin: it ships with a STORE build
+  # (1.1.9+762); builds below that keep the "next version" sheet
+  # (kFirstVoiceRecordBuild in lib/services/support_voice_recorder.dart).
+  # 7.x needs a newer SDK than this project resolves.
+  record: ^6.2.1
   socket_io_client: ^2.0.3+1
   devtools_extensions: ^0.5.0
   mcp_dart: ^2.1.1

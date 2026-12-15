@@ -345,7 +345,7 @@ workflows:
   ios-sideload:
     name: iOS IPA (Sideloadly — unsigned)
     max_build_duration: 60
-    instance_type: mac_mini_m2
+    instance_type: mac_mini_m4
     environment:
       groups:
         - Default
@@ -397,7 +397,7 @@ workflows:
   ios-adhoc:
     name: iOS Ad Hoc (device install)
     max_build_duration: 120
-    instance_type: mac_mini_m2
+    instance_type: mac_mini_m4
     triggering:
       events:
         - push
@@ -545,7 +545,7 @@ workflows:
   ios-release:
     name: iOS App Store (TestFlight)
     max_build_duration: 120
-    instance_type: mac_mini_m2
+    instance_type: mac_mini_m4
     integrations:
       app_store_connect: CruiseinRide
     environment:
@@ -773,7 +773,7 @@ workflows:
     # the Mac tier, which is why every Android build failed before it
     # ran a single step — "instance type is not available with the
     # current billing plan". Android builds fine on macOS.
-    instance_type: mac_mini_m2
+    instance_type: mac_mini_m4
     triggering:
       events:
         - push
@@ -838,7 +838,7 @@ workflows:
     name: Android AAB (Play Store)
     # See android-apk above: Linux is a paid tier on this account.
     max_build_duration: 60
-    instance_type: mac_mini_m2
+    instance_type: mac_mini_m4
     triggering:
       events:
         - tag
@@ -919,7 +919,7 @@ workflows:
   shorebird-patch:
     name: Shorebird OTA patch
     max_build_duration: 120
-    instance_type: mac_mini_m2
+    instance_type: mac_mini_m4
     environment:
       groups:
         - Default

@@ -265,8 +265,12 @@ async def test_claim_in_the_last_hour_is_not_the_offer_to_leave(client, db, test
 
 def test_timeline_and_steps_read_the_taken_time_and_refetch_live():
     assert "guard-pin trip_page_refetch" in CHUNK
-    assert '["Conductor asignado",taken,!!taken]' in CHUNK
-    assert "acceptedAt:at(page.driver_taken_at||page.driver_assigned_at)" in CHUNK
+    # ONE timeline (2026-12-14): the stepper and the vertical timeline read the
+    # same server events; a step with no server time takes the mirror's.
+    assert "guard-pin trip_page_one_timeline" in CHUNK
+    assert "const evs=mergeEvents(page.events,t);" in CHUNK
+    assert 'assigned:"acceptedAt"' in CHUNK and 'arrived:"driverArrivedAt"' in CHUNK
+    assert "el(Stepper,{story})" in CHUNK and "el(TimelineCard,{story})" in CHUNK
     # Every change of the trip's Firestore mirror reads the page again.
     assert 'usePage(id,raw,`${t.status}|${t.driverId||""}`)' in CHUNK
     assert "},[id,raw,mirror,tick]);" in CHUNK

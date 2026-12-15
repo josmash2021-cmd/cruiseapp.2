@@ -136,10 +136,267 @@ const CSS=`
 .tp-airtile.on{border-color:#E8C547;background:rgba(232,197,71,.08)}
 .tp-stop .tp-link{align-self:flex-start;margin-top:4px}
 `;
+// guard-pin trip_page_modern: la página del viaje moderna (dueño 2026-12-14, dibujo aprobado trip_finished / trip_live / trip_vip_pending): encabezado con el carro de la categoría, barra de 6 pasos, mapa + línea de tiempo + ruta a la izquierda, pasajero | conductor, dinero, chats del viaje y Waybill a la derecha.
+const TQ_CSS=`
+.tq{display:flex;flex-direction:column;gap:12px;min-width:0;font-family:Inter,system-ui,sans-serif;color:#e9e9ee;--tq-card:#14141a;--tq-line:#1f1f27;--tq-line2:#2a2a33}
+.tq *{box-sizing:border-box}
+.tq button{font-family:inherit}
+.tq-card{background:var(--tq-card);border:1px solid var(--tq-line);border-radius:18px;padding:13px 16px;position:relative;min-width:0}
+.tq-h3{margin:0;font-size:14px;font-weight:800;display:flex;align-items:center;gap:8px;color:#fff}
+.tq-h3 .r{margin-left:auto;font-size:12px;font-weight:600;color:#8b8b96;display:flex;gap:6px;align-items:center}
+.tq-lnk{color:#E8C547;font-weight:700;font-size:12px;display:inline-flex;gap:4px;align-items:center;white-space:nowrap;background:none;border:0;padding:0;cursor:pointer}
+.tq-lnk svg{width:13px;height:13px}
+.tq-btn{border-radius:11px;padding:9px 14px;font-weight:700;border:1px solid var(--tq-line2);background:#16161c;color:#e9e9ee;display:inline-flex;gap:7px;align-items:center;justify-content:center;font-size:13px;white-space:nowrap;cursor:pointer;line-height:1.2}
+.tq-btn svg{width:15px;height:15px;flex:none}
+.tq-btn:hover{background:#1d1d25}
+.tq-btn:disabled{opacity:.42;cursor:default}
+.tq-btn.gold{background:#E8C547;color:#16130a;border-color:#E8C547}
+.tq-btn.goldo{background:#E8C5471a;color:#E8C547;border-color:#E8C54766}
+.tq-btn.blue{background:#3B82F61f;color:#8DB5FF;border-color:#3B82F655}
+.tq-btn.red{background:#FF453A1f;color:#FF6B61;border-color:#FF453A55}
+.tq-btn.sm{padding:6px 10px;font-size:12px;border-radius:9px}
+.tq-pill{font-size:11.5px;font-weight:700;border-radius:20px;padding:3px 9px;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+.tq-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.p-green{color:#5BD879;background:#34C7591f}.p-blue{color:#6CA2FF;background:#3B82F622}.p-red{color:#FF7B72;background:#FF453A22}.p-gold{color:#E8C547;background:#E8C54722}.p-grey{color:#a3a3b0;background:#ffffff0d}
+.tq-hero{background:var(--tq-card);border:1px solid var(--tq-line);border-radius:20px;overflow:visible;position:relative}
+.tq-hero.vip{background:linear-gradient(100deg,#1f1a0d 0%,#16150f 22%,#14141a 46%);border-color:#2c2717}
+.tq-hero.live{background:linear-gradient(100deg,#0f1a2e 0%,#131826 24%,#14141a 50%);border-color:#1d2a42}
+.tq-hrow{display:grid;grid-template-columns:36px 122px minmax(0,1fr) auto;gap:16px;align-items:center;padding:12px 18px 9px}
+.tq-back{width:36px;height:36px;border-radius:50%;border:1px solid var(--tq-line2);background:#17171e;display:grid;place-items:center;color:#cfcfd8;align-self:start;margin-top:2px;cursor:pointer;padding:0}
+.tq-back svg{width:16px;height:16px;transform:rotate(180deg)}
+.tq-hcar{display:flex;flex-direction:column;align-items:center;gap:1px}
+.tq-hcar .tag{letter-spacing:.12em;font-size:10px;font-weight:800;color:#a3a3b0}
+.tq-hcar.vipc .tag{color:#E8C547}
+.tq-carimg{position:relative;display:grid;place-items:center}
+.tq-carimg::before{content:"";position:absolute;inset:18% 4% 8%;background:radial-gradient(closest-side,#3a3a48aa,transparent);border-radius:50%}
+.tq-carimg img{position:relative;width:100%;display:block;filter:drop-shadow(0 6px 6px #0008) brightness(1.18)}
+.tq-ht{min-width:0}
+.tq-l1{display:flex;align-items:center;gap:10px;white-space:nowrap;min-width:0}
+.tq-l1 h1{font-size:25px;margin:0;font-weight:800;letter-spacing:-.01em;color:#fff}
+.tq-when{color:#8b8b96;font-size:12.5px;font-weight:500;margin-left:2px;overflow:hidden;text-overflow:ellipsis}
+.tq-l2{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap;overflow:hidden;max-height:58px}
+.tq-hc{font-size:11.5px;font-weight:700;border-radius:8px;padding:3px 8px;display:inline-flex;gap:5px;align-items:center;white-space:nowrap;background:#ffffff0d;color:#c9c9d2;border:1px solid #ffffff0a}
+.tq-hc svg{width:12px;height:12px}
+.tq-hc.vip{color:#E8C547;background:#E8C5471a;border-color:#E8C54755;letter-spacing:.04em}
+.tq-hc.cruise{color:#E8C547;background:#E8C5470f;border-color:#E8C54733}
+.tq-hc.port{color:#9fd3ff;background:#3B82F614;border-color:#3B82F633}
+.tq-l3{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:13.5px;white-space:nowrap;min-width:0}
+.tq-l3 .a,.tq-l3 .b{width:11px;height:11px;border-radius:50%;flex:none}
+.tq-l3 .a{border:3px solid #E8C547}.tq-l3 .b{border:3px solid #fff}
+.tq-l3 b{font-weight:700;overflow:hidden;text-overflow:ellipsis;min-width:0;color:#fff}
+.tq-l3 i{font-style:normal;color:#8b8b96;font-weight:600;font-size:12.5px;flex:none}
+.tq-l3 i u{text-decoration:none;color:#6f6f7a}
+.tq-l3 .ar{color:#4f4f5a;flex:none;display:flex}.tq-l3 .ar svg{width:14px;height:14px}
+.tq-hr{display:flex;flex-direction:column;align-items:flex-end;gap:10px;align-self:stretch;justify-content:space-between}
+.tq-acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.tq-status{text-align:right;line-height:1.15}
+.tq-status .big{font-size:21px;font-weight:800;letter-spacing:-.01em}
+.tq-status .s{font-size:12px;color:#8b8b96;margin-top:3px;font-weight:500}
+.c-green{color:#5BD879}.c-blue{color:#7FAEFF}.c-gold{color:#E8C547}.c-red{color:#FF7B72}
+.tq-stp{position:relative;display:grid;padding:9px 18px 9px;border-top:1px solid #ffffff0b}
+.tq-seg{position:absolute;top:19px;height:3px;border-radius:2px}
+.tq-seg.done{background:#E8C547}
+.tq-seg.cur{background:linear-gradient(90deg,#E8C547 0%,#3B82F6 38%,#3B82F6 52%,#2a2a33 52%)}
+.tq-seg.pend{background:repeating-linear-gradient(90deg,#34343e 0 5px,transparent 5px 9px)}
+.tq-seg.wait{background:repeating-linear-gradient(90deg,#E8C547 0 6px,transparent 6px 10px)}
+.tq-seg.red{background:#FF453A88}
+.tq-dur{position:absolute;top:11px;transform:translateX(-50%);font-size:10.5px;font-weight:700;color:#b9b9c4;background:#14141a;border:1px solid #2a2a33;border-radius:10px;padding:1px 7px;white-space:nowrap;z-index:2}
+.tq-hero.vip .tq-dur{background:#151510}.tq-hero.live .tq-dur{background:#14161f}
+.tq-dur.cur{color:#8DB5FF;border-color:#3B82F655}.tq-dur.gd{color:#E8C547;border-color:#E8C54766}
+.tq-st{display:flex;flex-direction:column;align-items:center;text-align:center;position:relative;min-width:0}
+.tq-nd{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;position:relative;z-index:1}
+.tq-nd.done{background:#E8C547;color:#16130a}.tq-nd.done svg{width:13px;height:13px;stroke-width:3}
+.tq-nd.cur{background:#0f1830;border:3px solid #3B82F6;box-shadow:0 0 0 5px #3B82F62b}
+.tq-nd.cur::after{content:"";width:7px;height:7px;border-radius:50%;background:#7FAEFF}
+.tq-nd.wait{background:#1d1709;border:3px solid #E8C547;box-shadow:0 0 0 5px #E8C5472b}
+.tq-nd.wait::after{content:"";width:7px;height:7px;border-radius:50%;background:#E8C547}
+.tq-nd.pend{background:#14141a;border:2px solid #3a3a45}
+.tq-nd.red{background:#FF453A;color:#fff}.tq-nd.red svg{width:12px;height:12px;stroke-width:3}
+.tq-st .lb{font-size:12.5px;font-weight:700;margin-top:6px;white-space:nowrap;color:#fff}
+.tq-st .tm{font-size:11.5px;color:#8b8b96;font-weight:600;white-space:nowrap}
+.tq-st.pend .lb{color:#8b8b96}.tq-st .tm.est{color:#6f6f7a;font-style:italic}
+.tq-st.cur .lb{color:#9EC0FF}.tq-st.cur .tm{color:#7FAEFF}
+.tq-st.wait .lb{color:#E8C547}.tq-st.wait .tm{color:#c9a83a}
+.tq-st.red .lb{color:#FF7B72}
+.tq-vipban{display:grid;grid-template-columns:40px minmax(0,1fr) minmax(160px,250px) 84px auto;gap:14px;align-items:center;margin:0 18px 10px;padding:9px 12px 9px 10px;border-radius:14px;background:linear-gradient(90deg,#3a2f0e,#2a2410 45%,#211d10);border:1px solid #E8C54788;box-shadow:0 0 0 3px #E8C54714}
+.tq-vipban .crown{width:40px;height:40px;border-radius:11px;background:#E8C547;color:#16130a;display:grid;place-items:center}
+.tq-vipban .crown svg{width:21px;height:21px}
+.tq-vipban .vt b{display:block;font-size:14.5px;font-weight:800;color:#fff}
+.tq-vipban .vt small{display:block;font-size:12px;color:#d9cfa8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tq-vsl{display:flex;align-items:center;gap:9px;font-size:11.5px;font-weight:700;color:#cdbf8e}
+.tq-vsl input{flex:1;accent-color:#E8C547;cursor:pointer;min-width:60px}
+.tq-vpc{text-align:center;line-height:1.1}.tq-vpc b{display:block;font-size:20px;font-weight:800;color:#E8C547}.tq-vpc small{font-size:11px;color:#d9cfa8;font-weight:600;white-space:nowrap}
+.tq-vipban .err{grid-column:2/-1;color:#FF9A7A;font-size:12px}
+.tq-grid{display:grid;grid-template-columns:minmax(0,624px) minmax(0,1fr);gap:14px;align-items:start}
+.tq-colA,.tq-colR{display:flex;flex-direction:column;gap:12px;min-width:0}
+.tq-duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:stretch;min-width:0}
+.tq-stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+@media(max-width:1500px){.tq-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(max-width:1180px){.tq-grid{grid-template-columns:minmax(0,1fr)}.tq-hrow{grid-template-columns:36px 96px minmax(0,1fr)}.tq-hr{grid-column:1/-1;align-items:stretch}.tq-acts{justify-content:flex-start}.tq-status{text-align:left}}
+@media(max-width:760px){.tq-duo{grid-template-columns:minmax(0,1fr)}.tq-hrow{grid-template-columns:36px minmax(0,1fr)}.tq-hcar{display:none}.tq-stp{overflow-x:auto}.tq-vipban{grid-template-columns:40px minmax(0,1fr)}.tq-people{grid-template-columns:minmax(0,1fr)!important}.tq-people .vr{display:none}}
+.tq-map{position:relative;height:380px;border-radius:18px;overflow:hidden;box-shadow:0 0 0 1px var(--tq-line);background:#0f1626}
+.tq-map>.tp-canvas{position:absolute;inset:0}
+.tq-glass{background:#0b0b10e0;border:1px solid #ffffff14;border-radius:13px;backdrop-filter:blur(6px);box-shadow:0 6px 20px #0007}
+.tq-mtl{position:absolute;left:12px;top:12px;padding:9px 12px;z-index:3;max-width:calc(100% - 80px);pointer-events:none}
+.tq-mtl .t{font-weight:800;font-size:13.5px;display:flex;gap:7px;align-items:center;color:#fff}
+.tq-mtl .s{font-size:12px;color:#a3a3b0;margin-top:1px}.tq-mtl .s b{color:#fff}
+.tq-zoom{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;overflow:hidden;padding:0;z-index:3}
+.tq-zoom button{width:32px;height:30px;display:grid;place-items:center;color:#e9e9ee;background:none;border:0;cursor:pointer;padding:0}
+.tq-zoom button+button{border-top:1px solid #ffffff14}.tq-zoom svg{width:15px;height:15px}
+.tq-mbr{position:absolute;right:12px;bottom:34px;display:flex;gap:8px;z-index:3}
+.tq-mbr .tq-btn{background:#0b0b10e0;border-color:#ffffff1c;padding:7px 11px;font-size:12px}
+.tq-mbr .tq-btn.on{color:#8DB5FF;border-color:#3B82F666}
+.tq-legend{position:absolute;left:12px;bottom:34px;padding:7px 11px;font-size:11.5px;color:#c9c9d2;display:flex;gap:12px;align-items:center;z-index:3;pointer-events:none}
+.tq-legend span{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.tq-legend i{display:inline-block;width:18px;height:4px;border-radius:2px}
+.tq-mlab{position:absolute;top:50%;font:700 11.5px Inter,system-ui,sans-serif;white-space:nowrap;padding:4px 8px;border-radius:9px;background:#0b0b10eb;border:1px solid #ffffff1a;display:flex;gap:6px;align-items:center;box-shadow:0 4px 12px #0008;color:#fff;pointer-events:none}
+.tq-mlab.r{left:calc(100% + 9px);transform:translateY(-50%)}.tq-mlab.l{right:calc(100% + 9px);transform:translateY(-50%)}
+.tq-mlab.u{left:50%;top:auto;bottom:calc(100% + 6px);transform:translateX(-50%)}
+.tq-mlab em{font-style:normal;color:#9a9aa5;font-weight:600}.tq-mlab .k{color:#E8C547}
+.tq-mlab.g{border-color:#E8C54755}.tq-mlab.bl{border-color:#3B82F666;color:#cfe0ff}.tq-mlab.gr{border-color:#34C75966;color:#d4f5dc}
+.tq-mlab img{width:15px;height:15px;border-radius:3px;background:#fff;object-fit:cover}
+.tq-mlab .av{width:18px;height:18px;border-radius:50%;overflow:hidden;background:#333;display:grid;place-items:center;font-size:8px}
+.tq-mlab .av img{width:100%;height:100%;border-radius:0;object-fit:cover}
+.tp-car.on-pickup svg path{fill:#3B82F6;stroke:#fff}.tp-car.on-trip svg path{fill:#34C759;stroke:#fff}
+.tp-car .tq-mlab{position:absolute}
+.tp-car.on-pickup{background:rgba(59,130,246,.22)}.tp-car.on-trip{background:rgba(52,199,89,.22)}
+.tq-people{display:grid;grid-template-columns:minmax(0,1fr) 1px minmax(0,1fr);padding:0}
+.tq-people .vr{background:var(--tq-line)}
+.tq-ps{padding:13px 16px 14px;min-width:0;display:flex;flex-direction:column}
+.tq-ps .hd{display:flex;align-items:center;gap:8px;font-size:10.5px;letter-spacing:.09em;color:#8b8b96;font-weight:800}
+.tq-ps .hd .id{margin-left:auto;letter-spacing:0;font-size:11.5px;color:#6f6f7a;font-weight:600}
+.tq-lvl{font-size:10.5px;font-weight:800;letter-spacing:.02em;border-radius:7px;padding:1px 7px;display:inline-flex;gap:4px;align-items:center}
+.tq-lvl.oro{color:#16130a;background:linear-gradient(135deg,#f6dc77,#c9a22e)}
+.tq-lvl.platino{color:#11161d;background:linear-gradient(135deg,#eef2f7,#9fb0c4)}
+.tq-lvl.elite{color:#fff;background:linear-gradient(135deg,#7c5cff,#3b2aa8)}
+.tq-pid{display:flex;gap:12px;align-items:center;margin-top:10px;min-width:0}
+.tq-pid .nm{font-size:17px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.tq-pid .ln{font-size:12.5px;color:#a3a3b0;display:flex;gap:6px;align-items:center;white-space:nowrap;margin-top:1px;overflow:hidden}
+.tq-pid .ln .sep{color:#4a4a55}
+.tq-stars{color:#E8C547;display:inline-flex;align-items:center;gap:2px;font-weight:700}.tq-stars svg{width:11px;height:11px}
+.tq-av{border-radius:50%;overflow:hidden;flex:none;display:grid;place-items:center;background:#2a2a33;color:#cfcfd8;font-weight:800;position:relative}
+.tq-av img{width:100%;height:100%;object-fit:cover;display:block}
+.tq-av img.face{position:absolute;height:auto;max-width:none;object-fit:initial}
+.tq-ring{border-radius:50%;padding:3px;flex:none;display:inline-block}
+.tq-ring .tq-av{box-shadow:0 0 0 2px #0b0b0f}
+.tq-facts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:9px}
+.tq-fact{background:#ffffff06;border:1px solid #ffffff0b;border-radius:11px;padding:6px 10px;min-width:0}
+.tq-fact small{display:block;font-size:10.5px;color:#7d7d88;font-weight:600}
+.tq-fact b{font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;color:#fff}
+.tq-veh{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;align-items:center;margin-top:9px;background:#ffffff06;border:1px solid #ffffff0b;border-radius:12px;padding:5px 10px 5px 6px}
+.tq-veh .vn{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.tq-veh .vs{font-size:11.5px;color:#8b8b96;display:flex;gap:5px;align-items:center;margin-top:3px;white-space:nowrap;overflow:hidden}
+.tq-plate{display:inline-flex;align-items:center;gap:5px;font:700 11px/1 Consolas,"Segoe UI Mono",monospace;letter-spacing:.06em;color:#e9e9ee;background:#1c1c24;border:1px solid #2e2e38;border-radius:6px;padding:3px 6px;white-space:nowrap}
+.tq-plate i{font-style:normal;font:800 9px Inter,sans-serif;color:#16130a;background:#cfcfd6;border-radius:3px;padding:1px 3px;letter-spacing:0}
+.tq-pact{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:auto;padding-top:11px}
+.tq-pact .tq-btn{padding:7px 8px;font-size:12.5px}
+.tq-nodrv{width:62px;height:62px;border-radius:50%;border:2px dashed #E8C54788;display:grid;place-items:center;color:#E8C547;font-weight:800;font-size:22px;flex:none}
+.tq-mtop{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:11px}
+.tq-mbox{border-radius:13px;padding:8px 11px;background:#ffffff07;border:1px solid #ffffff0c;min-width:0}
+.tq-mbox small{font-size:11px;color:#8b8b96;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tq-mbox b{font-size:20px;font-weight:800;letter-spacing:-.01em;display:block;margin-top:1px;color:#fff}
+.tq-mbox em{font-style:normal;font-size:11px;color:#8b8b96;font-weight:600}
+.tq-mbox.g{background:linear-gradient(160deg,#2a2412,#17160f);border-color:#E8C54744}.tq-mbox.g b{color:#E8C547}
+.tq-rows{margin-top:8px}
+.tq-rw{display:flex;align-items:center;gap:8px;padding:4.5px 0;font-size:13px;border-bottom:1px solid #ffffff09}
+.tq-rw:last-child{border-bottom:0}
+.tq-rw .k{color:#a3a3b0;white-space:nowrap;display:flex;gap:6px;align-items:center;min-width:0;overflow:hidden}
+.tq-rw .v{margin-left:auto;font-weight:700;white-space:nowrap;color:#fff}
+.tq-rw.strong .k{color:#e9e9ee;font-weight:700}
+.tq-rw .v.gd{color:#E8C547}.tq-rw .v.gr{color:#5BD879}.tq-rw .v.mu{color:#8b8b96;font-weight:600}
+.tq-sep{height:4px}
+.tq-pct{font-size:11px;font-weight:800;color:#E8C547;border:1px solid #E8C54766;border-radius:7px;padding:1px 6px;display:inline-flex;gap:3px;align-items:center;background:none;cursor:pointer}
+.tq-pct svg{width:11px;height:11px}
+.tq-note{margin-top:9px;border-radius:12px;padding:8px 11px;font-size:12.5px;color:#cfcfd8;background:#ffffff07;border:1px solid #ffffff0c;display:flex;gap:8px;align-items:flex-start;line-height:1.4}
+.tq-note svg{width:14px;height:14px;flex:none;margin-top:2px;color:#E8C547}
+.tq-note.ok{color:#7BE0A6}.tq-note.bad{color:#FF9A7A}
+.tq-mbtns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px;margin-top:10px}
+.tq-mbtns .tq-btn{padding:8px;font-size:12.5px;overflow:hidden}
+.tq-lock{font-size:11px;color:#7d7d88;text-align:center;margin-top:4px}
+.tq-mfoot{margin-top:12px;padding-top:10px;border-top:1px solid #ffffff0b;display:flex;align-items:center;gap:8px;font-size:12.5px}
+.tq-mfoot .rc{display:flex;gap:9px;align-items:center;min-width:0}
+.tq-ico{width:28px;height:28px;border-radius:9px;border:1px solid var(--tq-line2);background:#17171e;display:grid;place-items:center;color:#cfcfd8;flex:none}.tq-ico svg{width:14px;height:14px}
+.tq-mfoot .rc b{display:block;font-size:12.5px;color:#fff}.tq-mfoot .rc small{color:#8b8b96;font-size:11px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tq-mfoot .x{margin-left:auto;display:flex;gap:6px}
+.tq-tl{margin-top:10px}
+.tq-ti{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:0 9px;position:relative}
+.tq-ti .rl{display:flex;flex-direction:column;align-items:center}
+.tq-ti .dt{width:12px;height:12px;border-radius:50%;margin-top:3px;flex:none}
+.tq-ti .dt.done{background:#E8C547;box-shadow:0 0 0 3px #E8C54722}
+.tq-ti .dt.cur{background:#3B82F6;box-shadow:0 0 0 4px #3B82F633}
+.tq-ti .dt.wait{background:#1d1709;border:3px solid #E8C547;box-shadow:0 0 0 4px #E8C54726}
+.tq-ti .dt.pend{border:2px solid #3a3a45}
+.tq-ti .dt.red{background:#FF453A;box-shadow:0 0 0 3px #FF453A33}
+.tq-ti .ln{width:2px;flex:1;background:#E8C54788;margin:3px 0 0;min-height:10px}
+.tq-ti .ln.pend{background:repeating-linear-gradient(#3a3a45 0 3px,transparent 3px 6px)}
+.tq-ti .ln.cur{background:linear-gradient(#3B82F6,#3B82F633)}
+.tq-ti .tx{padding-bottom:7px;min-width:0}
+.tq-ti .tx b{font-size:13px;font-weight:700;display:block;white-space:nowrap;color:#fff}
+.tq-ti .tx small{display:block;font-size:11.5px;color:#8b8b96;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tq-ti .tm{font-size:12px;font-weight:700;color:#d4d4dc;white-space:nowrap;padding-top:1px}
+.tq-ti .tm.mu{color:#6f6f7a;font-weight:600}.tq-ti .tm.est{color:#7FAEFF;font-style:italic;font-weight:600}
+.tq-ti.pend .tx b{color:#8b8b96}.tq-ti.cur .tx b{color:#9EC0FF}.tq-ti.wait .tx b{color:#E8C547}.tq-ti.red .tx b{color:#FF7B72}
+.tq-gap{display:grid;grid-template-columns:20px minmax(0,1fr);gap:0 9px;margin:-4px 0 4px}
+.tq-gap span{font-size:11px;font-weight:700;color:#b9b9c4;background:#ffffff0a;border-radius:7px;padding:1px 7px;justify-self:start;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.tq-gap span.cur{color:#8DB5FF;background:#3B82F61a}.tq-gap span.gd{color:#E8C547;background:#E8C54714}.tq-gap span.rd{color:#FF7B72;background:#FF453A1a}
+.tq-rails{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:0 10px;margin-top:11px}
+.tq-rails .a,.tq-rails .b{width:12px;height:12px;border-radius:50%;margin-top:3px;display:block}
+.tq-rails .a{border:3px solid #E8C547}.tq-rails .b{border:3px solid #fff}
+.tq-rails .vl{width:2px;background:linear-gradient(#E8C547,#fff);margin:3px auto;height:30px;display:block}
+.tq-rails .nm{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.tq-rails .ad{font-size:11.5px;color:#8b8b96;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-bottom:9px}
+.tq-rails .t{font-size:12px;font-weight:700;color:#d4d4dc;white-space:nowrap;text-align:right}
+.tq-rails .t.est{color:#7FAEFF;font-style:italic;font-weight:600}
+.tq-rails .t small{display:block;font-size:10.5px;color:#7d7d88;font-weight:600;font-style:normal}
+.tq-dest{margin-top:4px;border-radius:13px;padding:9px 10px;display:grid;grid-template-columns:38px minmax(0,1fr);gap:10px;align-items:center;background:#3B82F60f;border:1px solid #3B82F62e}
+.tq-dest.miss{background:#E8C5470b;border-color:#E8C54733}
+.tq-dest .lg{width:38px;height:38px;border-radius:10px;background:#fff;display:grid;place-items:center;overflow:hidden}
+.tq-dest .lg img{width:34px;height:34px;object-fit:contain}
+.tq-dest .lg.pl{background:#1b2333;color:#8DB5FF}.tq-dest .lg.pl svg{width:19px;height:19px}
+.tq-dest small{display:block;font-size:10.5px;color:#8b8b96;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.tq-dest b{display:block;font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.tq-dest .ft{display:flex;justify-content:space-between;align-items:center;margin-top:2px;font-size:11.5px;color:#8b8b96;gap:8px}
+.tq-dest .ft>span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tq-route .cp-row{margin-top:6px;border-radius:13px;padding:9px 10px;background:#3B82F60f;border:1px solid #3B82F62e}
+.tq-dnote{margin-top:10px;border-top:1px solid #ffffff0b;padding-top:9px}
+.tq-dnote .h{display:flex;align-items:center;gap:6px;font-size:10.5px;letter-spacing:.08em;color:#8b8b96;font-weight:800}
+.tq-dnote .h .tq-lnk{margin-left:auto;letter-spacing:0}
+.tq-dnote p{margin:6px 0 0;background:#ffffff07;border:1px solid #ffffff0c;border-radius:11px;padding:7px 10px;font-size:12.5px;color:#d9d9e0;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere}
+.tq-dnote .sys{font-size:11px;color:#8b8b96;margin-top:4px;white-space:pre-wrap}
+.tq-chat{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid #ffffff09;cursor:pointer;background:none;border-left:0;border-right:0;border-top:0;width:100%;text-align:left;color:inherit}
+.tq-chat:last-of-type{border-bottom:0}
+.tq-chat b{font-size:13px;font-weight:700;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.tq-chat small{font-size:11.5px;color:#8b8b96;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tq-chat .tm{font-size:11px;color:#8b8b96;text-align:right;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+.tq-empty{font-size:12px;color:#7d7d88;padding:8px 0 2px;display:flex;gap:8px;align-items:center}.tq-empty svg{width:14px;height:14px}
+.tq-cbtns{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:9px}
+.tq-cbtns.one{grid-template-columns:1fr}
+.tq-cbtns .tq-btn{font-size:12px;padding:7px 8px;overflow:hidden}
+.tq-wb{margin-top:10px;background:#f4f2ec;color:#1b1b20;border-radius:12px;padding:10px 12px 9px;position:relative;box-shadow:inset 0 0 0 1px #ffffff40}
+.tq-wb .wh{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1.5px solid #1b1b20;padding-bottom:5px;gap:8px}
+.tq-wb .wh b{font-size:13px;font-weight:800;letter-spacing:.14em}
+.tq-wb .wh span{font-size:10.5px;font-weight:700;color:#4a4a55;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tq-wb .wg{display:grid;grid-template-columns:92px minmax(0,1fr);gap:2px 8px;margin-top:6px;font-size:10.6px}
+.tq-wb .wg i{font-style:normal;color:#6a6a72;font-weight:600;white-space:nowrap}
+.tq-wb .wg b{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tq-wb .stamp{position:absolute;right:10px;bottom:9px;font-size:9.5px;font-weight:800;letter-spacing:.08em;border:1.5px solid #1f7a3a;color:#1f7a3a;border-radius:5px;padding:1px 5px;transform:rotate(-6deg);background:#f4f2ec}
+.tq-wb .stamp.up{border-color:#2558b8;color:#2558b8}.tq-wb .stamp.no{border-color:#b3261e;color:#b3261e}
+.tq-wbtns{display:grid;grid-template-columns:1fr 1.5fr;gap:7px;margin-top:9px}
+.tq-wbtns .tq-btn{font-size:12px;padding:7px 8px}
+.tq-msg{font-size:12px;margin-top:6px;color:#8b8b96}.tq-msg.bad{color:#FF9A7A}.tq-msg.ok{color:#7BE0A6}
+.tq-more{position:relative}
+.tq-menu{position:absolute;top:calc(100% + 6px);right:0;min-width:240px;background:#1b1b22;border:1px solid #2a2a33;border-radius:14px;padding:6px;display:flex;flex-direction:column;gap:2px;z-index:40;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+.tq-menu button{justify-content:flex-start;background:none;border:0;border-radius:9px;padding:9px 10px;width:100%}
+.tq-menu button:hover{background:#26262f}
+.tq-menu hr{border:0;border-top:1px solid #2a2a33;margin:4px 0}
+.tq-items{display:flex;flex-direction:column;gap:2px;max-height:50vh;overflow:auto}
+`;
+
 function ensureCss(){
  if(typeof document==="undefined")return;
  if(!document.getElementById("trm-mapbox-css")){const l=document.createElement("link");l.id="trm-mapbox-css";l.rel="stylesheet";l.href=new URL("./vendor-mapbox-EidcXNcp.css",import.meta.url).href;document.head.appendChild(l)}
  if(!document.getElementById("tp-css")){const s=document.createElement("style");s.id="tp-css";s.textContent=CSS;document.head.appendChild(s)}
+ if(!document.getElementById("tq-css")){const s=document.createElement("style");s.id="tq-css";s.textContent=TQ_CSS;document.head.appendChild(s)}
 }
 
 // ── Small helpers ─────────────────────────────────────────────────────
@@ -194,7 +451,7 @@ function useLive(id,terminal){
 function carEl(){const d=document.createElement("div");d.className="tp-car";d.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 L19 20.5 L12 16.6 L5 20.5 Z" fill="#E8C547" stroke="#14141A" stroke-width="1.6" stroke-linejoin="round"/></svg>';return d}
 function ringEl(kind){const d=document.createElement("div");d.className=`tp-ring ${kind}`;return d}
 
-function LiveTripMap({t,live,onLead,onRoute}){
+function LiveTripMap({t,live,page,onLead,onRoute}){
  const token=getMapboxToken();
  const box=React.useRef(null),mapRef=React.useRef(null),mk=React.useRef({}),leadAt=React.useRef({t:0,p:null,target:""}),carPos=React.useRef(null),carHeading=React.useRef(0),anim=React.useRef(0),fitted=React.useRef(false);
  const[ready,setReady]=React.useState(false),[route,setRoute]=React.useState(null),[lead,setLead]=React.useState(null),[follow,setFollow]=React.useState(false);
@@ -212,7 +469,7 @@ function LiveTripMap({t,live,onLead,onRoute}){
    es.addEventListener("driver_location",ev=>{let d;try{d=JSON.parse(ev.data)}catch{return}
     if(!d||Number(d.id)!==driverId)return;const lat=Number(d.lat),lng=Number(d.lng);if(!okPoint({lat,lng}))return;
     const sp=d.speed!=null&&isFinite(Number(d.speed))?Number(d.speed):null;
-    setFix({lat,lng,at:Date.now(),heading:sp!=null&&sp>1.5&&d.heading!=null&&isFinite(Number(d.heading))?Number(d.heading):null})});
+    setFix({lat,lng,at:Date.now(),mph:sp!=null&&sp>0.4?Math.round(sp*2.23694):null,heading:sp!=null&&sp>1.5&&d.heading!=null&&isFinite(Number(d.heading))?Number(d.heading):null})});
    es.onerror=()=>{es?.close();es=null;if(!off){clearTimeout(retry);retry=setTimeout(connect,3000)}}};
   const vis=()=>{if(document.visibilityState==="visible"){if(!es)connect()}else{es?.close();es=null}};
   connect();document.addEventListener("visibilitychange",vis);
@@ -232,12 +489,14 @@ function LiveTripMap({t,live,onLead,onRoute}){
  React.useEffect(()=>{const node=box.current;if(!node||!token)return;mapboxgl.accessToken=token;
   // Scrolling the page over the map must not zoom it out (owner 2026-11-16: the route "disappeared" while scrolling): Ctrl/⌘ + wheel zooms.
   const map=new mapboxgl.Map({container:node,style:navyStyle,center:pickup?[pickup.lng,pickup.lat]:[-86.8,33.45],zoom:11,maxPitch:0,dragRotate:false,pitchWithRotate:false,touchPitch:false,attributionControl:true,cooperativeGestures:true});
-  mapRef.current=map;map.addControl(new mapboxgl.NavigationControl({showCompass:false}),"top-right");
+  mapRef.current=map;
   map.on("dragstart",()=>setFollow(false));
   map.on("load",()=>{if(mapRef.current!==map)return;map.resize();applyNavyGold(map);refineRoads(map);hideTraffic(map);
    const all=(map.getStyle()||{}).layers||[];let lastRoad=-1;all.forEach((l,i)=>{if(l.type==="line"&&/^(road|bridge|tunnel)/.test(l.id))lastRoad=i});const labels=all.find((l,i)=>i>lastRoad&&l.type==="symbol");const before=labels?labels.id:undefined;
    map.addSource("tp-route",{type:"geojson",lineMetrics:true,data:EMPTY});
    map.addLayer({id:"tp-route-line",type:"line",source:"tp-route",layout:{"line-cap":"round","line-join":"round"},paint:{"line-width":5.5,"line-opacity":1,"line-gradient":["interpolate",["linear"],["line-progress"],0,GOLD,1,"#FFFFFF"]}},before);
+   // The trip still ahead while he drives to the pickup: a white dotted line (the drawing's "Viaje").
+   map.addLayer({id:"tp-route-dash",type:"line",source:"tp-route",layout:{"line-cap":"round","line-join":"round"},paint:{"line-width":2.6,"line-color":"#FFFFFF","line-dasharray":[0.1,2.4],"line-opacity":0}},before);
    map.addSource("tp-lead",{type:"geojson",data:EMPTY});
    map.addLayer({id:"tp-lead-line",type:"line",source:"tp-lead",layout:{"line-cap":"round","line-join":"round"},paint:{"line-width":5.5,"line-color":GOLD}},before);
    setReady(true)});
@@ -255,7 +514,11 @@ function LiveTripMap({t,live,onLead,onRoute}){
   return()=>ctrl.abort()},[ready,pKey,dKey]);
  React.useEffect(()=>{const map=mapRef.current;if(!map||!ready)return;const src=map.getSource("tp-route");if(!src)return;
   src.setData(route?{type:"Feature",properties:{},geometry:{type:"LineString",coordinates:route.coords}}:EMPTY);
-  map.setPaintProperty("tp-route-line","line-opacity",cancelled?0.3:target&&drv?0.4:1)},[ready,route,cancelled,!!(target&&drv)]);
+  const toPick=!cancelled&&!!(target&&drv)&&(at===1||at===2);
+  map.setPaintProperty("tp-route-line","line-opacity",cancelled?0.3:toPick?0:target&&drv?0.35:1);
+  if(map.getLayer("tp-route-dash"))map.setPaintProperty("tp-route-dash","line-opacity",toPick?0.85:0);
+  // The driver's line in his state's colour: blue to the pickup, green with the rider on board (the Mapa's colours).
+  if(map.getLayer("tp-lead-line"))map.setPaintProperty("tp-lead-line","line-color",at===4?GREEN:BLUE)},[ready,route,cancelled,!!(target&&drv),at]);
 
  // The driver's arrow glides to each new reading and turns to where it went.
  const dKey2=drv?`${drv.lat},${drv.lng}`:"";
@@ -275,7 +538,7 @@ function LiveTripMap({t,live,onLead,onRoute}){
    if(k<1)anim.current=requestAnimationFrame(step)};
   anim.current=requestAnimationFrame(step);
   if(follow)map.easeTo({center:[to.lng,to.lat],duration:1000})},[ready,dKey2]);
- React.useEffect(()=>{const c=mk.current.car;if(c)c.getElement().classList.toggle("stale",!!stale)},[stale,dKey2,ready]);
+ React.useEffect(()=>{const c=mk.current.car;if(c){const e=c.getElement();e.classList.toggle("stale",!!stale);e.classList.toggle("on-pickup",at>=1&&at<=3);e.classList.toggle("on-trip",at===4)}},[stale,dKey2,ready,at]);
 
  // Driver -> where they are going now (pickup, or the destination once on board),
  // drawn from where the car is right now: it shortens as he drives, and the
@@ -318,34 +581,57 @@ function LiveTripMap({t,live,onLead,onRoute}){
  React.useEffect(()=>{if(ready&&drv&&fitted.current&&!follow&&!mk.current._framedCar){mk.current._framedCar=true;frameAll(true)}},[ready,dKey2]);
 
  const who=firstName(drv&&drv.first_name)||firstName(t.driverName)||"El conductor";
- let title,sub=null;
- if(cancelled){title="Viaje cancelado";sub=t.cancelReason?`Motivo: ${t.cancelReason}`:null}
- else if(at===5){title="Viaje terminado";const mi=t.distance>0?`${(t.distance*0.621371).toFixed(1)} mi`:null;sub=[t.duration>0?`${t.duration} min`:null,mi].filter(Boolean).join(" · ")||null}
- else if(at===4){title=lead?`Llega al destino en ${lead.minutes} min`:"En viaje";sub=lead?`${lead.miles.toFixed(1)} mi para llegar`:null}
- else if(at===3){title=`${who} llegó a la recogida`;sub="Esperando a la pasajera"}
- else if(at===2||(at===1&&(!isReservation(t)||lead))){title=drv?(lead?`${who} llega en ${lead.minutes} min`:`${who} va en camino`):"Esperando la ubicación del conductor";sub=lead?`${lead.miles.toFixed(1)} mi de la recogida`:null}
- else if(isReservation(t)){title=["Recogida ",el(ZoneTime,{date:t.scheduledAtDate,lat:t.pickupLat,lng:t.pickupLng,key:"z"})];sub=t.driverName?`Conductor: ${t.driverName} · confirma 1 hora antes`:"Sin conductor todavía"}
- else{title="Buscando conductor";sub=route&&route.meters>0?`${Math.round(route.seconds/60)} min · ${(route.meters/1609.34).toFixed(1)} mi de viaje`:null}
- if(drv&&stale&&at>=1&&at<=4)sub=`Última ubicación ${when(drv.seen_at)||""}`;
- const srcCaption=target&&drv&&lead&&leadSrc?(leadSrc==="driver"?"Ruta del conductor":"Ruta sugerida"):null;
+ const zone=page&&page.zone;
+ const vipWait=!!(page&&page.money&&page.money.vip_pending)&&!cancelled;
+ const spd=fix&&fix.mph!=null&&Date.now()-fix.at<15000?fix.mph:(polled&&polled.speed_mph!=null?polled.speed_mph:null);
+ const sigMs=fresh?Date.now()-fix.at:(polled&&polled.fix_age_s!=null?polled.fix_age_s*1000:(drv&&drv.seen_at?Date.now()-new Date(drv.seen_at).getTime():null));
+ const sig=sigMs!=null&&sigMs>=0?`señal ${ago(sigMs)}`:null;
+ const mi=x=>`${x.toFixed(1)} mi`;
+ const trip=route&&route.meters>0?`${mi(route.meters/1609.34)} · ${Math.max(1,Math.round(route.seconds/60))} min`:null;
+ let title,sub=[],dot="#8b8b96";
+ if(cancelled){title="Viaje cancelado";dot="#FF453A";sub=[t.cancelReason?`Motivo: ${t.cancelReason}`:null]}
+ else if(at===5){title="Viaje terminado";dot=GREEN;const tm=page&&page.events?(page.events.find(e=>e.key==="completed")||{}).at:null;sub=[trip||(t.distance>0?`${(t.distance*0.621371).toFixed(1)} mi`:null),tm?`llegó a las ${clock(tm,zone)}`:null]}
+ else if(at===4){title="En viaje al destino";dot=GREEN;sub=[lead?`Llega en ${lead.minutes} min`:null,lead?mi(lead.miles):null,spd?`${spd} mph`:null,sig]}
+ else if(at===3){title=`${who} llegó a la recogida`;dot=BLUE;sub=["Esperando al pasajero",sig]}
+ else if(at===2||(at===1&&(!isReservation(t)||lead))){title=drv?"En camino a la recogida":"Esperando la ubicación del conductor";dot=BLUE;sub=[lead?`Llega en ${lead.minutes} min`:null,lead?mi(lead.miles):null,spd?`${spd} mph`:null,sig]}
+ else if(vipWait){title="Buscando conductor · en pausa";dot="#E8C547";sub=[trip,"se ofrece al aprobar"]}
+ else if(isReservation(t)){title="Reserva";dot="#E8C547";sub=[t.scheduledAtDate?`recogida ${dayClock(t.scheduledAtDate,zone)}`:null,t.driverName?`Conductor: ${t.driverName}`:"Sin conductor todavía"]}
+ else{title="Buscando conductor";dot="#E8C547";sub=[trip]}
+ if(drv&&stale&&at>=1&&at<=4)sub=[`Última ubicación ${when(drv.seen_at)||""}`];
+ sub=sub.filter(Boolean);
+ const legend=cancelled?[]:at>=1&&at<=4&&drv&&leadSrc?[[at===4?GREEN:BLUE,leadSrc==="driver"?"Ruta del conductor":"Ruta sugerida",leadSrc==="driver"?" · su navegación":""],at<=2?["dash","Viaje",""]:null].filter(Boolean):
+  [["grad",at===5?"Recorrido del viaje":vipWait?"Ruta sugerida · aún no se ofrece":"Ruta del viaje",""]];
+ const swatch=c=>c==="grad"?"linear-gradient(90deg,#E8C547,#fff)":c==="dash"?"repeating-linear-gradient(90deg,#fff 0 2px,transparent 2px 6px)":c;
 
- return el("section",{className:"tp-map","aria-label":"Mapa del viaje"},
+ // Labels on the map: pickup / destination (place, airline or port, time) and the driver.
+ const pLab=page?endLabel(page,"pickup"):null,dLab=page?endLabel(page,"dropoff"):null;
+ const evAt=k=>page&&page.events?((page.events.find(e=>e.key===k)||{}).at||null):null;
+ const labKey=[pLab&&pLab.short,dLab&&dLab.short,evAt("started"),evAt("completed"),zone,who,lead&&lead.minutes,at,!!drv].join("|");
+ // Each label goes toward the middle of the map (never cut by its edge): asked again after every move.
+ const[mv,setMv]=React.useState(0);
+ React.useEffect(()=>{const m=mapRef.current;if(!m||!ready)return;const f=()=>setMv(x=>x+1);m.on("moveend",f);return()=>{try{m.off("moveend",f)}catch{}}},[ready]);
+ React.useEffect(()=>{if(!ready||!page)return;
+  const sideOf=pt=>{const m=mapRef.current;if(!m||!pt)return"r";try{return m.project([pt.lng,pt.lat]).x>m.getContainer().clientWidth/2?"l":"r"}catch{return"r"}};
+  const put=(mk_,cls,parts)=>{if(!mk_)return;const root=mk_.getElement();let lab=root.querySelector(".tq-mlab");if(!parts){if(lab)lab.remove();return}
+   if(!lab){lab=document.createElement("span");root.appendChild(lab)}lab.className=`tq-mlab ${cls}`;
+   lab.replaceChildren(...parts.filter(Boolean).map(([txt,k])=>{if(k==="img"){const i=document.createElement("img");i.src=txt;i.alt="";i.referrerPolicy="no-referrer";return i}if(k==="av"){const s=document.createElement("span");s.className="av";const i=document.createElement("img");i.src=txt;i.alt="";i.referrerPolicy="no-referrer";i.onerror=()=>s.remove();s.appendChild(i);return s}const s=document.createElement(k==="em"?"em":"span");if(k==="k")s.className="k";s.textContent=txt;return s}))};
+  const st_=evAt("started"),cp=evAt("completed");
+  put(mk.current.pick,`g ${sideOf(pickup)}`,pLab?[["Recogida","k"],[pLab.short,""],st_?[clock(st_,zone)||"","em"]:null]:null);
+  put(mk.current.drop,sideOf(dropoff),dLab?[dLab.logo?[dLab.logo,"img"]:null,[dLab.short,""],cp?[clock(cp,zone)||"","em"]:null]:null);
+  const d=page.driver;
+  put(mk.current.car,at===4?"u gr":"u bl",drv&&at>=1&&at<=4?[d&&d.photo_url?[d.photo_url,"av"]:null,[shortName(d&&d.name)||who,""],lead&&(at===2||at===4)?[`· ${lead.minutes} min`,"em"]:null]:null);
+ },[ready,labKey,dKey2,pKey,dKey,mv]);
+
+ return el("section",{className:"tq-map","aria-label":"Mapa del viaje"},
   el("div",{ref:box,className:"tp-canvas"}),
-  el("div",{className:"tp-pill"},Array.isArray(title)?el("b",null,...title):el("b",null,title),sub?el("span",null,sub):null,srcCaption?el("span",{className:leadSrc==="driver"?"tp-src mine":"tp-src"},srcCaption):null),
-  token?el("div",{className:"tp-mapbtns"},
-   drv?el("button",{type:"button",className:follow?"tp-mapbtn on":"tp-mapbtn",onClick:()=>{setFollow(true);const m=mapRef.current;if(m&&drv)m.easeTo({center:[drv.lng,drv.lat],zoom:Math.max(m.getZoom(),15),duration:800})}},"Seguir"):null,
-   el("button",{type:"button",className:"tp-mapbtn",onClick:()=>{setFollow(false);frameAll(true)}},"Ruta completa")):null,
+  el("div",{className:"tq-mtl tq-glass"},el("div",{className:"t"},el("span",{className:"tq-dot",style:{background:dot,boxShadow:`0 0 0 3px ${dot}33`}}),title),
+   sub.length?el("div",{className:"s"},...sub.map((x,i)=>i===0?el("b",{key:i},x):el("span",{key:i},` · ${x}`))):null),
+  token?el("div",{className:"tq-zoom tq-glass"},el("button",{type:"button","aria-label":"Acercar",onClick:()=>mapRef.current&&mapRef.current.zoomIn()},el(Ico,{n:"plus"})),el("button",{type:"button","aria-label":"Alejar",onClick:()=>mapRef.current&&mapRef.current.zoomOut()},el(Ico,{n:"minus"}))):null,
+  legend.length?el("div",{className:"tq-legend tq-glass"},legend.map(([c,a,b],i)=>el("span",{key:i},el("i",{style:{background:swatch(c)}}),a+b))):null,
+  token?el("div",{className:"tq-mbr"},
+   drv&&at>=1&&at<=4?el("button",{type:"button",className:follow?"tq-btn on":"tq-btn",onClick:()=>{setFollow(true);const m=mapRef.current;if(m&&drv)m.easeTo({center:[drv.lng,drv.lat],zoom:Math.max(m.getZoom(),15),duration:800})}},el(Ico,{n:"follow"}),"Seguir"):null,
+   el("button",{type:"button",className:"tq-btn",onClick:()=>{setFollow(false);frameAll(true)}},el(Ico,{n:"expand"}),"Ruta completa")):null,
   !token?el("div",{className:"tp-hint"},el("span",null,"Mapa no disponible")):null);
-}
-
-// ── "Más" menu ───────────────────────────────────────────────────────
-function MoreMenu({items}){
- const[open,setOpen]=React.useState(false),ref=React.useRef(null);
- React.useEffect(()=>{if(!open)return;const off=e=>{if(ref.current&&!ref.current.contains(e.target))setOpen(false)};document.addEventListener("mousedown",off);return()=>document.removeEventListener("mousedown",off)},[open]);
- if(!items.length)return null;
- return el("div",{className:"tp-moreBox",ref},
-  el("button",{type:"button",className:open?"tp-more on":"tp-more","aria-haspopup":"true","aria-expanded":open?"true":"false",onClick:()=>setOpen(o=>!o)},"Más ⋯"),
-  open?el("div",{className:"tp-menu",onClick:()=>setOpen(false)},items.map((c,i)=>J.jsx(React.Fragment,{children:c},i))):null);
 }
 
 // ── The page ──────────────────────────────────────────────────────────
@@ -387,10 +673,179 @@ function CallDialog({name,phone,onClose}){
    el("div",{className:"tp-row-end"},el("button",{type:"button",className:"tp-btn",onClick:copy},copied?"Copiado":"Copiar"),el("a",{className:"tp-btn gold",href:`tel:${phone}`},"Llamar"))));
 }
 
-function PersonCard({title,p,line,live,onCall,onChat,onProfile,empty}){
- return el(Card,{title,right:p&&p.id&&onProfile?el("button",{type:"button",className:"tp-link",onClick:onProfile},"Ver ficha"):null},
-  p?el("div",{className:"tp-person"},el(Avatar,{p}),el("div",{className:"tp-pinfo"},el("b",null,p.name||"—"),line?el("span",null,line):null,live?el("span",{className:"tp-live"},live):null)):el("div",{className:"tp-muted"},empty),
-  p?el("div",{className:"tp-row"},p.phone?el("button",{type:"button",className:"tp-btn sm",onClick:onCall},"Llamar"):null,onChat?el("button",{type:"button",className:"tp-btn sm",onClick:onChat},"Chat"):null):null);
+// ── Modern page helpers (owner 2026-12-14) ───────────────────────────
+const BLUE="#3B82F6",GREEN="#34C759";
+const WD={Sun:"dom",Mon:"lun",Tue:"mar",Wed:"mié",Thu:"jue",Fri:"vie",Sat:"sáb"};
+function zparts(v,zone){if(!v)return null;const d=v instanceof Date?v:new Date(v);if(isNaN(d.getTime()))return null;try{return Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:zone||TZ,year:"numeric",month:"numeric",day:"numeric",weekday:"short",hour:"numeric",minute:"2-digit",hour12:true,timeZoneName:"short"}).formatToParts(d).map(q=>[q.type,q.value]))}catch(e){console.warn("[TripPage] hour in zone failed",zone,e);return null}}
+function clock(v,zone){const p=zparts(v,zone);return p?`${p.hour}:${p.minute} ${p.dayPeriod}`:null}
+function dayClock(v,zone){const p=zparts(v,zone);if(!p)return null;const k=x=>x?`${x.year}-${x.month}-${x.day}`:"";const n=zparts(new Date(),zone),y=zparts(new Date(Date.now()-864e5),zone),m=zparts(new Date(Date.now()+864e5),zone);
+ const day=k(p)===k(n)?"hoy":k(p)===k(y)?"ayer":k(p)===k(m)?"mañana":`${WD[p.weekday]||p.weekday} ${+p.day} ${MES[+p.month-1]}`;return`${day} · ${p.hour}:${p.minute} ${p.dayPeriod} ${p.timeZoneName}`}
+function dur(s){if(s==null||!isFinite(s)||s<0)return null;if(s<60)return`${Math.round(s)} s`;const m=Math.round(s/60);if(m<60)return`${m} min`;const h=Math.floor(m/60),r=m%60;return r?`${h} h ${r} min`:`${h} h`}
+function ago(ms){const s=Math.max(0,Math.round(ms/1000));if(s<60)return`hace ${s} s`;const m=Math.round(s/60);if(m<60)return`hace ${m} min`;const h=Math.round(m/60);return h<48?`hace ${h} h`:`hace ${Math.round(h/24)} d`}
+const shortName=n=>{const b=String(n||"").trim().split(/\s+/).filter(Boolean);return b.length>1?`${b[0]} ${b[b.length-1][0].toUpperCase()}.`:(b[0]||"")};
+const placeOf=a=>{const s=String(a||"").trim();return s?(s.split(",")[0].trim()||s):"—"};
+const restOf=a=>String(a||"").split(",").slice(1).map(x=>x.trim()).filter(x=>x&&!/^(USA|United States)$/i.test(x)).join(", ");
+const ICONS={
+ chev:'<path d="M9 6l6 6-6 6"/>',check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
+ phone:'<path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a1 1 0 01-1 1A16 16 0 014 5a1 1 0 011-1z"/>',
+ msg:'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>',chat:'<path d="M4 5h16v11H9l-5 4z"/>',
+ user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>',plus:'<path d="M12 5v14M5 12h14"/>',minus:'<path d="M5 12h14"/>',
+ expand:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',follow:'<path d="M12 3l7 18-7-4-7 4z"/>',
+ doc:'<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',dots:'<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+ swap:'<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',xc:'<circle cx="12" cy="12" r="8.5"/><path d="M9 9l6 6M15 9l-6 6"/>',
+ refund:'<path d="M4 9h11a5 5 0 010 10H8"/><path d="M8 5L4 9l4 4"/>',pencil:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+ download:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',send:'<path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/>',
+ receipt:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',up:'<path d="M12 19V5M6 11l6-6 6 6"/>',
+ lock:'<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 018 0v3"/>',arrowr:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+ wallet:'<path d="M4 7h14a2 2 0 012 2v9H4z"/><path d="M4 7V5h12v2M15 12.5h2"/>',card:'<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h4"/>',
+ gift:'<rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M12 9v11M4 13h16M12 9c-2-4-6-4-6-1.5S10 9 12 9zm0 0c2-4 6-4 6-1.5S14 9 12 9z"/>',
+ anchor:'<circle cx="12" cy="5" r="2"/><path d="M12 7v14M5 12H3a9 9 0 0018 0h-2M8.5 10.5h7"/>',crown:'<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/>',
+ plane:'<path d="M2.5 13.5l7.5-2.2V5.5a2 2 0 014 0v5.8l7.5 2.2v2l-7.5-1.5v4l2.2 1.6V21L12 20l-4.2 1v-1.4l2.2-1.6v-4l-7.5 1.5z"/>',
+ info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',wheel:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/><path d="M3.8 10.5L9.8 12M14.2 12l6-1.5M12 14.2V20.5"/>'};
+const Ico=({n,s})=>el("svg",{viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round",width:s,height:s,"aria-hidden":"true",focusable:"false",dangerouslySetInnerHTML:{__html:ICONS[n]||""}});
+const Star=()=>el("svg",{viewBox:"0 0 24 24",fill:"currentColor","aria-hidden":"true",dangerouslySetInnerHTML:{__html:'<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>'}});
+const Stars=r=>r?el("span",{className:"tq-stars"},el(Star,null),Number(r).toFixed(Number(r)>=4.95||String(r).length>3?2:1).replace(/0$/,"")):null;
+function faceBox(f){if(!f||!(f.s>0)||!(f.ar>0))return null;let k=1/(f.s*2.2);k=Math.min(8,Math.max(k,1,1/f.ar));const H=k*f.ar;const left=Math.min(0,Math.max(1-k,0.5-f.cx*k)),top=Math.min(0,Math.max(1-H,0.46-f.cy*H));return{width:`${k*100}%`,left:`${left*100}%`,top:`${top*100}%`}}
+// A person's real photo (round crop on the face), initials only without one.
+function Face({p,size,ring}){
+ const[bad,setBad]=React.useState(false);const url=p&&p.photo_url;
+ React.useEffect(()=>setBad(false),[url]);
+ const box=faceBox(p&&p.face);
+ const inner=el("span",{className:"tq-av",style:{width:size,height:size,fontSize:Math.round(size*.36)}},url&&!bad?el("img",{src:url,alt:"",referrerPolicy:"no-referrer",className:box?"face":undefined,style:box||undefined,onError:()=>{console.warn("[TripPage] photo did not load",p&&p.id);setBad(true)}}):initials(p&&p.name));
+ return ring?el("span",{className:"tq-ring",style:{background:ring}},inner):inner;
+}
+const TIER_KEYS=["standard","compact","electric_pro","premium","vip"];
+function CarPic({tier,w}){
+ const[bad,setBad]=React.useState(false);const f=TIER_KEYS.includes(tier)?tier:"standard";
+ React.useEffect(()=>setBad(false),[f]);
+ return el("span",{className:"tq-carimg",style:{width:w},"aria-hidden":"true"},!bad?el("img",{src:`/static/tiers/${f}.png`,alt:"",decoding:"async",onError:()=>{console.warn(`[TripPage] car picture ${f} did not load`);setBad(true)}}):
+  el("svg",{viewBox:"0 0 76 30",width:w},el("path",{d:"M5 22 L5 18 Q5 15 9 14.5 L20 13.5 L28 7 Q30 5.5 33 5.5 L47 5.5 Q50 5.5 52.5 8 L58 13.5 L66 14.8 Q70 15.5 70 19 L70 22 Z",fill:"#3a3a46"}),el("circle",{cx:19,cy:22.5,r:5,fill:"#111"}),el("circle",{cx:58,cy:22.5,r:5,fill:"#111"})));
+}
+const Plate=({st,plate})=>plate?el("span",{className:"tq-plate"},st?el("i",null,st):null,String(plate).toUpperCase()):null;
+const LEVEL={oro:["★ Oro","linear-gradient(135deg,#f6dc77,#b8901f)"],platino:["◆ Platino","linear-gradient(135deg,#eef2f7,#8899ad)"],elite:["♛ Élite","linear-gradient(135deg,#9d86ff,#3b2aa8)"]};
+const APP={ios:"iPhone",android:"Android",web:"Web"};
+const appText=a=>a?[APP[a.platform]||null,a.version||null].filter(Boolean).join(" · ")||"—":"—";
+const langOf=l=>({es:"Español",en:"English"})[String(l||"").slice(0,2)]||null;
+const COLOR_ES={black:"Negro",white:"Blanco",gray:"Gris",grey:"Gris",silver:"Plata",blue:"Azul",red:"Rojo",green:"Verde",gold:"Dorado",brown:"Café",beige:"Beige",yellow:"Amarillo",orange:"Naranja",purple:"Morado"};
+const colorEs=c=>c?(COLOR_ES[String(c).toLowerCase()]||String(c)):null;
+
+// "Escribirle a…": the open support chat, or the first message that opens one (rule #86).
+async function openSupportFor(userId,navigate,ask){
+ try{const r=await apiGet(`/admin/users/${userId}/support-chat`,{retry:{maxAttempts:1}});if(r&&r.chat_id){navigate(`/soporte/chat/${r.chat_id}`);return}}
+ catch(e){console.warn("[TripPage] support chat lookup failed",e)}
+ ask();
+}
+function WriteDialog({who,onClose,onSent}){
+ const[text,setText]=React.useState(""),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(null);
+ React.useEffect(()=>{const k=e=>{if(e.key==="Escape"&&!busy)onClose()};window.addEventListener("keydown",k);return()=>window.removeEventListener("keydown",k)},[onClose,busy]);
+ const go=async()=>{const m=text.trim();if(!m||busy)return;setBusy(true);setError(null);
+  try{const r=await apiPost(`/admin/users/${who.id}/support-chat`,{message:m},{retry:{maxAttempts:1}});onSent(r&&r.chat_id)}catch(e){setError((e&&e.message)||"No se pudo enviar.");setBusy(false)}};
+ return el("div",{className:"tp-ov",onMouseDown:e=>{if(e.target===e.currentTarget&&!busy)onClose()}},
+  el("div",{className:"tp-dlg",role:"dialog","aria-modal":"true","aria-label":`Escribirle a ${who.name}`},
+   el("div",{className:"tp-dh"},el("h2",null,`Escribirle a ${who.name}`),el("button",{type:"button",className:"tp-x","aria-label":"Cerrar",disabled:busy,onClick:onClose},"×")),
+   el("textarea",{value:text,autoFocus:true,rows:4,disabled:busy,placeholder:"Le llega por el chat de soporte de su app.",onChange:e=>setText(e.target.value),style:{width:"100%",borderRadius:12,border:"1px solid rgba(255,255,255,.16)",background:"#14141A",color:"#fff",padding:"10px 12px",font:"500 13.5px Inter,system-ui,sans-serif",boxSizing:"border-box",resize:"vertical"}}),
+   error?el("div",{className:"tp-note",style:{color:"#FF9A7A"}},error):null,
+   el("div",{className:"tp-row-end"},el("button",{type:"button",className:"tp-btn",disabled:busy,onClick:onClose},"Cancelar"),el("button",{type:"button",className:"tp-btn gold",disabled:busy||!text.trim(),onClick:go},busy?"Enviando…":"Enviar"))));
+}
+
+function PersonCard({role,p,page,near,onCall,onChat,onProfile,noDriver}){
+ if(role==="driver"&&!p){
+  const vip=!!(page.money&&page.money.vip_pending);
+  const sub=vip?"Se ofrece en cuanto apruebes":page.reservation?"Nadie la ha tomado todavía":"Buscando conductor";
+  const tl=page.tier_label||"";
+  return el("div",{className:"tq-ps"},
+   el("div",{className:"hd"},"CONDUCTOR",el("span",{className:"id"},"sin asignar")),
+   el("div",{className:"tq-pid"},el("span",{className:"tq-nodrv"},"?"),el("div",{style:{minWidth:0}},el("div",{className:"nm",style:{color:"#d4d4dc"}},"Sin conductor todavía"),el("div",{className:"ln"},sub))),
+   near?el("div",{className:"tq-fact",style:{marginTop:9,display:"flex",gap:10,alignItems:"center"}},el("span",{style:{color:"#E8C547",display:"flex"}},el(Ico,{n:"wheel",s:16})),
+    el("div",{style:{minWidth:0}},el("small",null,`${tl} en línea cerca`),el("b",null,near.count?`${near.count} ${near.count===1?"conductor":"conductores"}${near.eta_min!=null?` · el más cerca a ${near.eta_min} min`:""}`:"Ninguno ahora"))):null,
+   noDriver&&noDriver.length?el("div",{className:"tq-pact",style:{gridTemplateColumns:noDriver.length>1?"1fr 1fr":"1fr"}},noDriver):null);
+ }
+ if(!p)return el("div",{className:"tq-ps"},el("div",{className:"hd"},"PASAJERO"),el("div",{className:"tq-empty"},"Sin datos del pasajero"));
+ const isD=role==="driver";
+ const lvl=isD&&p.level?LEVEL[p.level]:null;
+ const trips=p.trips!=null?(p.trips===0?(isD?"sin viajes":"primer viaje"):`${Number(p.trips).toLocaleString("en-US")} ${p.trips===1?"viaje":"viajes"}`):(!p.id?"Reserva web":null);
+ const bits=[Stars(p.rating),trips,langOf(p.locale)].filter(Boolean);
+ const line=[];bits.forEach((b,i)=>{if(i)line.push(el("span",{className:"sep",key:"s"+i},"·"));line.push(typeof b==="string"?el("span",{key:"b"+i},b):J.jsx(React.Fragment,{children:b},"b"+i))});
+ const v=isD?p.vehicle:null;
+ const carName=v?[v.make,v.model,v.year].filter(Boolean).join(" "):"Sin carro registrado";
+ return el("div",{className:"tq-ps"},
+  el("div",{className:"hd"},isD?"CONDUCTOR":"PASAJERO",lvl?el("span",{className:`tq-lvl ${p.level}`},lvl[0]):null,el("span",{className:"id"},p.id?`ID ${p.id}`:"")),
+  el("div",{className:"tq-pid"},el(Face,{p,size:isD?58:64,ring:lvl?lvl[1]:null}),el("div",{style:{minWidth:0}},el("div",{className:"nm"},p.name||"—"),el("div",{className:"ln"},...line))),
+  isD?el("div",{className:"tq-veh"},el(CarPic,{tier:(v&&v.tier)||page.tier_key,w:92}),el("div",{style:{minWidth:0}},el("div",{className:"vn"},carName),
+    el("div",{className:"vs"},[colorEs(v&&v.color),v&&v.tier?TIER[v.tier]||null:null].filter(Boolean).join(" · ")+(v&&v.plate?" · ":""),v?el(Plate,{st:p.plate_state,plate:v.plate}):null))):
+   el("div",{className:"tq-facts"},el("div",{className:"tq-fact"},el("small",null,"Teléfono"),el("b",null,p.phone?phoneFmt(p.phone):"—")),el("div",{className:"tq-fact"},el("small",null,"App"),el("b",null,appText(p.app)))),
+  el("div",{className:"tq-pact"},
+   el("button",{type:"button",className:"tq-btn",disabled:!p.phone,onClick:onCall},el(Ico,{n:"phone"}),"Llamar"),
+   el("button",{type:"button",className:"tq-btn",disabled:!p.id,onClick:onChat},el(Ico,{n:"msg"}),"Chat"),
+   el("button",{type:"button",className:"tq-btn",disabled:!p.id,onClick:onProfile},el(Ico,{n:"user"}),"Ver ficha")));
+}
+
+// guard-pin trip_page_chats: "Chats de este viaje" = los chats de soporte del pasajero y del conductor con mensajes entre que se pidió el viaje y 24 h después de terminar (GET /page chats); el texto se queda en Soporte.
+const CHAT_PILL={waiting:["p-red",null],person:["p-blue","Con una persona"],robot:["p-grey","Con el robot"],resolved:["p-green","Resuelto"],closed:["p-grey","Cerrado"]};
+function ChatsCard({page,zone,navigate,onWrite}){
+ const chats=page.chats;const rider=page.rider,driver=page.driver;
+ const who=c=>c.role==="driver"?driver:rider;
+ const row=c=>{const p=who(c)||{name:c.role==="driver"?"Conductor":"Pasajero"};const[cls,txt]=CHAT_PILL[c.state]||CHAT_PILL.closed;
+  const t=c.state==="waiting"&&c.last_at?`Espera ${dur((Date.now()-new Date(c.last_at).getTime())/1000)||"1 min"}`:txt;
+  return el("button",{type:"button",className:"tq-chat",key:c.id,onClick:()=>navigate(`/soporte/chat/${c.id}`)},el(Face,{p,size:32}),
+   el("div",{style:{minWidth:0}},el("b",null,`${shortName(p.name)||"—"} · ${c.role==="driver"?"Conductor":"Pasajero"}`),el("small",null,`con ${c.with} · ${c.messages} ${c.messages===1?"mensaje":"mensajes"}`)),
+   el("div",{className:"tm"},el("span",{className:`tq-pill ${cls}`},t),clock(c.last_at,zone)||""))};
+ const list=Array.isArray(chats)?chats:[];
+ const has=r=>list.some(c=>c.role===r&&c.status!=="closed");
+ const btn=(p,r)=>{if(!p||!p.id)return null;const open=list.find(c=>c.role===r&&c.status!=="closed");
+  return el("button",{type:"button",className:"tq-btn",key:r,onClick:()=>open?navigate(`/soporte/chat/${open.id}`):onWrite(p)},el(Ico,{n:"msg"}),`${open?"Responder":"Escribir"} a ${firstName(p.name)||(r==="driver"?"conductor":"pasajero")}`)};
+ const btns=[btn(rider,"rider"),btn(driver,"driver")].filter(Boolean);
+ const missing=[driver&&driver.id&&!list.some(c=>c.role==="driver")?`${firstName(driver.name)} no tiene chats sobre este viaje`:null,rider&&rider.id&&!list.some(c=>c.role==="rider")&&list.length?`${firstName(rider.name)} no tiene chats sobre este viaje`:null].filter(Boolean);
+ return el("div",{className:"tq-card"},
+  el("h3",{className:"tq-h3"},"Chats de este viaje",el("span",{className:"r"},el("button",{type:"button",className:"tq-lnk",onClick:()=>navigate("/soporte")},"Abrir en Soporte",el(Ico,{n:"chev"})))),
+  el("div",{style:{marginTop:4}},
+   chats==null?el("div",{className:"tq-empty"},el(Ico,{n:"chat"}),"No se pudieron cargar los chats"):
+   !list.length?el("div",{className:"tq-empty",style:{padding:"10px 0 4px"}},el(Ico,{n:"chat"}),"Sin chats sobre este viaje"):list.map(row),
+   list.length?missing.map((m,i)=>el("div",{className:"tq-empty",key:"m"+i},el(Ico,{n:"chat"}),m)):null),
+  btns.length?el("div",{className:btns.length>1?"tq-cbtns":"tq-cbtns one"},btns):null);
+}
+
+// guard-pin trip_page_waybill_card: la Waybill del viaje en la página (la misma de GET /admin/trips/{id}/waybill, reloj en vivo); en pantalla la licencia sale tapada (solo los últimos 4), el PDF la lleva completa como siempre.
+function WaybillCard({tripId,driverId,refresh}){
+ const[w,setW]=React.useState(null),[err,setErr]=React.useState(null),[now,setNow]=React.useState(()=>new Date()),[busy,setBusy]=React.useState(false),[msg,setMsg]=React.useState(null);
+ React.useEffect(()=>{let live=true;apiGet(`/admin/trips/${tripId}/waybill`,{retry:{maxAttempts:2}}).then(r=>{if(live){setW(r);setErr(null)}}).catch(e=>{console.warn("[TripPage] waybill failed",e);if(live)setErr((e&&e.message)||"No se pudo cargar la Waybill.")});return()=>{live=false}},[tripId,refresh]);
+ React.useEffect(()=>{const t=setInterval(()=>setNow(new Date()),1000);return()=>clearInterval(t)},[]);
+ const rows=w?wbFields(w).map(([k,v])=>k==="Drivers License"&&w.license&&w.license.number?[k,`On file · ends ${String(w.license.number).slice(-4)}`]:[k,v]):[];
+ const st=w&&w.trip?w.trip.status:"";
+ const stamp=st==="completed"?["COMPLETED",""]:st==="cancelled"?["CANCELLED","no"]:st==="in_progress"?["IN PROGRESS","up"]:["UPCOMING","up"];
+ const download=()=>{if(!w)return;const url=URL.createObjectURL(waybillPdf(w,tripId,wbIssued(new Date())));const a=document.createElement("a");a.href=url;a.download=`waybill-${tripId}.pdf`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000)};
+ const send=async()=>{if(!w||!driverId||busy)return;setBusy(true);setMsg(null);try{await sendToSupportChat(driverId,tripId,waybillPdf(w,tripId,wbIssued(new Date())));setMsg({ok:true,text:"Enviada: está en su chat de soporte."})}catch(e){console.warn("[TripPage] waybill send failed",e);setMsg({ok:false,text:(e&&e.message)||"No se pudo enviar."})}finally{setBusy(false)}};
+ const issued=(()=>{try{return new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric"}).format(now)+" · "+new Intl.DateTimeFormat("en-US",{hour:"numeric",minute:"2-digit",second:"2-digit"}).format(now)}catch{return""}})();
+ return el("div",{className:"tq-card",style:{flex:1}},
+  el("h3",{className:"tq-h3"},"Waybill",el("span",{className:"r"},"en inglés, para el oficial")),
+  err?el("div",{className:"tq-msg bad"},err):!w?el("div",{className:"tp-skel",style:{height:150,marginTop:10}}):
+  el("div",{className:"tq-wb"},el("div",{className:"wh"},el("b",null,"WAYBILL"),el("span",null,issued)),
+   el("div",{className:"wg"},rows.map(([k,v])=>J.jsxs(React.Fragment,{children:[el("i",null,k),el("b",{title:v},v)]},k))),
+   el("span",{className:`stamp ${stamp[1]}`},stamp[0])),
+  el("div",{className:"tq-wbtns"},
+   el("button",{type:"button",className:"tq-btn",disabled:!w,onClick:download},el(Ico,{n:"download"}),"PDF"),
+   el("button",{type:"button",className:"tq-btn",disabled:!w||!driverId||busy,title:driverId?"":"Este viaje no tiene conductor",onClick:send},el(Ico,{n:"send"}),busy?"Enviando…":"Enviar al conductor")),
+  msg?el("div",{className:"tq-msg"+(msg.ok?" ok":" bad")},msg.text):null);
+}
+
+// guard-pin trip_page_receipt: el recibo del pasajero en el panel = el mismo de su app (GET /admin/trips/{id}/receipt: las líneas suman el total, fare_receipt.py) y el mismo PDF (/receipt.pdf, solo con el viaje terminado).
+async function downloadFile(path,name){
+ const h=await authHeaders();delete h["Content-Type"];
+ const res=await fetch(`${apiBase}${path}`,{credentials:"same-origin",headers:h});
+ if(res.status<200||res.status>=300){let d=null;try{d=await res.json()}catch{}throw new Error(d&&typeof d.detail==="string"?d.detail:`No se pudo bajar (${res.status})`)}
+ const url=URL.createObjectURL(await res.blob());const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+function ReceiptDialog({tripId,who,onClose}){
+ const[r,setR]=React.useState(null),[err,setErr]=React.useState(null);
+ React.useEffect(()=>{let live=true;apiGet(`/admin/trips/${tripId}/receipt`,{retry:{maxAttempts:2}}).then(x=>{if(live)setR(x)}).catch(e=>{console.warn("[TripPage] receipt failed",e);if(live)setErr((e&&e.message)||"No se pudo cargar el recibo.")});return()=>{live=false}},[tripId]);
+ React.useEffect(()=>{const k=e=>{if(e.key==="Escape")onClose()};window.addEventListener("keydown",k);return()=>window.removeEventListener("keydown",k)},[onClose]);
+ const cents=c=>money((Number(c)||0)/100);
+ return el("div",{className:"tp-ov",onMouseDown:e=>{if(e.target===e.currentTarget)onClose()}},
+  el("div",{className:"tp-dlg",role:"dialog","aria-modal":"true","aria-label":`Recibo de ${who}`},
+   el("div",{className:"tp-dh"},el("div",null,el("h2",null,`Recibo de ${who}`),r?el("div",{className:"tp-muted"},`${r.receipt_number||""}${r.is_final?"":" · aún no es final"}`):null),el("button",{type:"button",className:"tp-x","aria-label":"Cerrar",onClick:onClose},"×")),
+   err?el("div",{className:"tp-note",style:{color:"#FF9A7A"}},err):!r?el("div",{className:"tp-skel"}):
+   el("div",null,...(r.items||[]).map((it,i)=>Row(`${it.label_es||it.key||""}${it.detail?` · ${it.detail}`:""}${"​".repeat(i)}`,cents(it.amount_cents))),Row("Total",cents(r.total_cents),"tot"),
+    r.payment_method?Row("Método",String(r.payment_method).replace("****","••••")):null)));
 }
 
 // guard-pin trip_cruise_pays (owner 2026-12-10): «Paga Cruise» on a trip the
@@ -661,52 +1116,68 @@ function VipApprove({page,onDone}){
   try{const r=await apiPost(`/admin/trips/${page.id}/vip-approve`,{percent:pct},{retry:{maxAttempts:1}});
    onDone(`Listo: aprobado al ${pct} %${r&&r.driver_gets!=null?` (el conductor recibe ${money(r.driver_gets)})`:""}. ${page.reservation?"Ya está en el tablero de reservas y les avisamos a los conductores VIP cercanos.":"Ya se le está ofreciendo a los conductores VIP cercanos."}`)}
   catch(e){setError((e&&e.message)||"No se pudo aprobar. Reintenta.");setBusy(false)}};
- return el("div",{className:"tp-vip",role:"group","aria-label":"VIP por aprobar"},
-  el("div",{className:"tp-vip-h"},el("b",null,"Este VIP espera tu aprobación"),` · el conductor no lo ve todavía`),
-  el("div",{className:"tp-pct"},el("b",null,`${pct} %`),el("span",null,`para el conductor · de ${rng[0]} a ${rng[1]} %`)),
-  el("input",{type:"range",className:"tp-range",min:rng[0],max:rng[1],step:1,value:pct,disabled:busy,"aria-label":"% para el conductor",onChange:e=>setPct(Number(e.target.value))}),
-  el("div",{className:"tp-pchips"},VIP_STEPS.filter(v=>v>=rng[0]&&v<=rng[1]).map(v=>el("button",{key:v,type:"button",className:"tp-pchip"+(pct===v?" on":""),disabled:busy,onClick:()=>setPct(v)},`${v} %`))),
-  el("div",{className:"tp-cmp"},
-   Row("El conductor recibe",prev?el("span",{style:{color:GOLD}},money(prev.driver_gets)):(error?"—":"Calculando…")),
-   Row("Paga el pasajero",`${money(m.rider_pays)} (no cambia)`)),
-  error?el("div",{className:"tp-note",style:{color:"#FF9A7A",marginTop:8}},error):null,
-  el("div",{className:"tp-row-end"},
-   el("button",{type:"button",className:"tp-btn gold",disabled:busy||!prev,onClick:go},busy?"Aprobando…":"Aprobar y enviar")));
+ return el("div",{className:"tq-vipban",role:"group","aria-label":"VIP por aprobar"},
+  el("span",{className:"crown"},el(Ico,{n:"crown"})),
+  el("div",{className:"vt"},el("b",null,"Este VIP espera tu aprobación"),el("small",{title:"el conductor no lo ve todavía"},"No le llega a ningún conductor hasta que elijas su % y lo apruebes.")),
+  el("div",{className:"tq-vsl"},el("span",null,`${rng[0]} %`),el("input",{type:"range",min:rng[0],max:rng[1],step:1,value:pct,disabled:busy,"aria-label":"% para el conductor",onChange:e=>setPct(Number(e.target.value))}),el("span",null,`${rng[1]} %`)),
+  el("div",{className:"tq-vpc",title:"El conductor recibe"},el("b",null,`${pct} %`),el("small",null,prev?`gana ${money(prev.driver_gets)}`:(error?"—":"calculando…"))),
+  el("button",{type:"button",className:"tq-btn gold",disabled:busy||!prev,onClick:go},el(Ico,{n:"check"}),busy?"Aprobando…":"Aprobar y enviar"),
+  error?el("div",{className:"err"},error):null);
 }
 
 function MoneyCard({page,onChanged}){
- const[ask,setAsk]=React.useState(false),[boostOpen,setBoostOpen]=React.useState(false),[shareOpen,setShareOpen]=React.useState(false),[msg,setMsg]=React.useState(null);
+ const[ask,setAsk]=React.useState(false),[boostOpen,setBoostOpen]=React.useState(false),[shareOpen,setShareOpen]=React.useState(false),[msg,setMsg]=React.useState(null),[rcpt,setRcpt]=React.useState(false),[pdfErr,setPdfErr]=React.useState(null);
  const m=page.money,tier=tierName(page.vehicle_type),rider=page.rider,driver=page.driver;
  const rFirst=firstName(rider&&rider.name)||"el pasajero",dFirst=firstName(driver&&driver.name)||"el conductor";
  const cancelled=page.status==="cancelled",done=page.status==="completed";
  const courtesy=COURTESY.includes(m.funding);
- const rows=[Row(`Tarifa${tier?" "+tier:""}`,money(m.original))];
- if(m.discount>0)rows.push(Row("Descuento",`−${money(m.discount)}`));
- if(m.cruise_cash>0)rows.push(Row("Cruise Cash",`−${money(m.cruise_cash)}`));
- rows.push(Row(`Paga ${rFirst}`,money(m.rider_pays),"tot"));
- const canShare=!cancelled&&!m.share_lock;
- if(driver||m.driver_gets)rows.push(Row(J.jsxs(React.Fragment,{children:[`Gana ${dFirst}${m.driver_rate&&!cancelled?` (${Math.round(m.driver_rate*100)}%)`:""}${!m.driver_final&&!cancelled?" · aprox.":""}`,canShare?el("button",{key:"e",type:"button",className:"tp-edit",onClick:()=>setShareOpen(true)},"Cambiar %"):null]}),money(m.driver_gets),"gold"));
- if(m.boost>0)rows.push(Row("Subida (la paga Cruise)",`+${money(m.boost)}`,"gold"));
- if(m.cruise_puts>0)rows.push(Row("Pone Cruise",money(m.cruise_puts)));
- if(m.cruise_keeps>0)rows.push(Row("Queda a Cruise",money(m.cruise_keeps)));
- if(m.tip>0)rows.push(Row("Propina (toda para el conductor)",money(m.tip)));
- if(m.cancellation_fee>0)rows.push(Row("Cargo de cancelación",money(m.cancellation_fee)));
- if(m.refund_amount>0)rows.push(Row("Reembolsado",money(m.refund_amount)));
- rows.push(Row("Cobro",courtesy&&m.rider_pays===0?"Lo paga Cruise":(PAY_LABEL[m.payment_status]||m.payment_status)));
- const card=page.card;
- const note=courtesy&&m.rider_pays===0?`A ${rFirst} no se le cobra: Cruise paga el viaje.`:
-  cancelled?(m.cancellation_fee>0?`Se cobró el cargo de cancelación${card?" a la "+card:""}.`:"No se cobró el viaje."):
-  done?`Cobrado${card?" a la "+card:""}.${m.tip>0?" La propina va completa al conductor.":""}`:
-  `Se cobra${card?" a la "+card:""} al terminar el viaje${page.reservation?"; se retiene 1 hora antes de la recogida":""}.`;
- return el(Card,{title:"Dinero"},
-  m.vip_pending&&!cancelled?el(VipApprove,{key:"vip",page,onDone:t=>{setMsg(t);onChanged&&onChanged()}}):null,
-  el("div",null,...rows),el("div",{className:"tp-note"},note),
-  msg?el("div",{className:"tp-note",style:{color:"#7BE0A6"}},msg):null,
-  m.can_cruise_pay||m.can_boost?el("div",{className:"tp-row"},
-   m.can_boost?el("button",{type:"button",className:"tp-btn",onClick:()=>setBoostOpen(true)},"Subir precio"):null,
-   m.can_cruise_pay?el("button",{type:"button",className:"tp-btn",onClick:()=>setAsk(true)},"Que pague Cruise"):null):null,
+ const freeRide=courtesy&&m.rider_pays===0;
+ const pct=m.driver_rate?Math.round(m.driver_rate*100):null;
+ const canShare=!cancelled&&!m.share_lock&&!m.vip_pending;
+ const held=["held","authorized","requires_capture"].includes(m.payment_status);
+ const paidWord=PAY_LABEL[m.payment_status]||m.payment_status;
+ const pill=freeRide?el("span",{className:"tq-pill p-gold"},el(Ico,{n:"wallet",s:12}),"Lo paga Cruise"):
+  el("span",{className:"tq-pill "+(m.payment_status==="failed"?"p-red":["paid","captured"].includes(m.payment_status)?"p-green":held?"p-blue":"p-grey")},paidWord);
+ const payBox=[`Paga ${rFirst}`,money(m.rider_pays),freeRide?"no se le cobra":cancelled?(m.cancellation_fee>0?"cargo de cancelación":"sin cobro"):done?"cobrado":held?"retenido en la tarjeta":"se cobra al terminar",""];
+ const getBox=[driver?`Gana ${dFirst}`:"Gana el conductor",m.vip_pending?"por aprobar":money(m.driver_gets),m.vip_pending?"elige su % arriba":pct!=null?`${pct} % de ${money(m.original)}`:"—","g"];
+ const R=(k,v,vc,cls)=>el("div",{className:"tq-rw"+(cls?" "+cls:"")},el("span",{className:"k"},k),el("span",{className:"v"+(vc?" "+vc:"")},v));
+ const rows=[R(`Tarifa${tier?" "+tier:""}`,money(m.original))];
+ if(m.discount>0)rows.push(R("Promoción",`−${money(m.discount)}`,"gr"));
+ if(m.cruise_cash>0)rows.push(R("Cruise Cash",`−${money(m.cruise_cash)}`,"gr"));
+ if(freeRide&&m.original>0&&!(m.discount>0))rows.push(R("Lo paga Cruise",`−${money(m.original)}`,"gr"));
+ rows.push(R("Propina",money(m.tip||0),m.tip>0?"":"mu"));
+ rows.push(el("div",{className:"tq-sep"}));
+ if(driver||m.driver_gets!=null||m.vip_pending)rows.push(R(J.jsxs(React.Fragment,{children:[`Gana ${driver?dFirst:"el conductor"}${pct!=null&&!m.vip_pending?` · ${pct} %`:" · "}`,m.vip_pending?el("span",{key:"p",className:"tq-pct"},`${(m.share_range||[60,70]).join("–")} %`):canShare?el("button",{key:"e",type:"button",className:"tq-pct",onClick:()=>setShareOpen(true)},el(Ico,{n:"pencil"}),"Cambiar %"):null]}),m.vip_pending?"por aprobar":money(m.driver_gets),"gd","strong"));
+ if(m.boost>0)rows.push(R("Subida (la paga Cruise)",`+${money(m.boost)}`,"gd"));
+ if(m.cruise_puts>0)rows.push(R("Pone Cruise",money(m.cruise_puts)));
+ if(m.cruise_keeps>0)rows.push(R("Queda a Cruise",money(m.cruise_keeps),m.vip_pending?"mu":""));
+ if(m.cancellation_fee>0)rows.push(R("Cargo de cancelación",money(m.cancellation_fee)));
+ if(m.refund_amount>0)rows.push(R("Reembolsado",money(m.refund_amount)));
+ rows.push(el("div",{className:"tq-sep"}));
+ rows.push(R("Cobro",freeRide?"No se cobra":cancelled?(m.cancellation_fee>0?paidWord:"Sin cobro"):done?paidWord:"Se cobra al terminar","mu"));
+ rows.push(R("Método",freeRide?"Cortesía de Cruise":page.card||(page.rider&&!page.rider.id?"Tarjeta (web)":"—"),"mu"));
+ const note=freeRide?`A ${rFirst} no se le cobra: Cruise paga el viaje${m.driver_gets?` y le paga ${money(m.driver_gets)} a ${dFirst}${done?" el lunes":" al terminar"}`:""}.`:
+  cancelled&&!(m.cancellation_fee>0)?"No se cobró el viaje.":null;
+ const money_=m.can_cruise_pay||m.can_boost;
+ const total=m.rider_pays+(m.tip||0);
+ const getPdf=async()=>{setPdfErr(null);try{await downloadFile(`/admin/trips/${page.id}/receipt.pdf`,`recibo-${page.id}.pdf`)}catch(e){console.warn("[TripPage] receipt pdf failed",e);setPdfErr((e&&e.message)||"No se pudo bajar el PDF.")}};
+ return el("div",{className:"tq-card"},
+  el("h3",{className:"tq-h3"},"Dinero",el("span",{className:"r"},pill)),
+  el("div",{className:"tq-mtop"},[payBox,getBox].map(([k,v,e,c],i)=>el("div",{key:i,className:"tq-mbox"+(c?" "+c:"")},el("small",null,k),el("b",null,v),el("em",null,e)))),
+  el("div",{className:"tq-rows"},...rows),
+  note?el("div",{className:"tq-note"},el(Ico,{n:"info"}),el("span",null,note)):null,
+  msg?el("div",{className:"tq-note ok"},msg):null,
+  money_?el("div",{className:"tq-mbtns"},
+   m.can_cruise_pay?el("button",{type:"button",className:"tq-btn goldo",onClick:()=>setAsk(true)},el(Ico,{n:"wallet"}),"Que pague Cruise"):el("span",null),
+   m.can_boost?el("button",{type:"button",className:"tq-btn",onClick:()=>setBoostOpen(true)},el(Ico,{n:"up"}),"Subir precio"):el("button",{type:"button",className:"tq-btn",disabled:true},el(Ico,{n:"lock"}),"Subir precio")):null,
+  money_?el("div",{className:"tq-lock"},m.can_boost?"Subir precio lo paga Cruise · el pasajero paga lo mismo":"Subir precio: solo mientras busca conductor"):null,
+  done&&m.share_lock?el("div",{className:"tq-lock",style:{textAlign:"left",marginTop:8}},`El % ya no se puede cambiar: ${m.share_lock}`):null,
+  el("div",{className:"tq-mfoot"},
+   el("div",{className:"rc"},el("span",{className:"tq-ico"},el(Ico,{n:"receipt"})),el("div",{style:{minWidth:0}},el("b",null,`Recibo de ${rFirst}`),el("small",null,page.receipt_ready?`${money(total)}${freeRide?" · cubierto por Cruise":""}`:"sale cuando termine el viaje"))),
+   el("div",{className:"x"},el("button",{type:"button",className:"tq-btn sm",disabled:!page.receipt_ready,onClick:()=>setRcpt(true)},"Ver"),page.receipt_ready?el("button",{type:"button",className:"tq-btn sm",onClick:getPdf},el(Ico,{n:"download"}),"PDF"):null)),
+  pdfErr?el("div",{className:"tq-msg bad"},pdfErr):null,
+  rcpt?el(ReceiptDialog,{tripId:page.id,who:rFirst,onClose:()=>setRcpt(false)}):null,
   ask?el(CruisePaysDialog,{page,rFirst,dFirst,onClose:()=>setAsk(false),onDone:t=>{setAsk(false);setMsg(t);onChanged&&onChanged()}}):null,
-  done&&m.share_lock?el("div",{className:"tp-muted",style:{marginTop:8}},`El % ya no se puede cambiar: ${m.share_lock}`):null,
   boostOpen?el(BoostDialog,{page,onClose:()=>setBoostOpen(false),onDone:t=>{setBoostOpen(false);setMsg(t);onChanged&&onChanged()}}):null,
   shareOpen?el(ShareDialog,{page,dFirst,rFirst,onClose:()=>setShareOpen(false),onDone:t=>{setShareOpen(false);setMsg(t);onChanged&&onChanged()}}):null);
 }
@@ -766,37 +1237,166 @@ function AllTiersCard({page}){
   el("div",null,el("button",{type:"button",className:val?"tp-btn":"tp-btn gold",disabled:busy,onClick:()=>set(!val)},busy?"Guardando…":val?`Volver a solo ${tier}`:"Abrir a todas las categorías")));
 }
 
+const PageCtx=React.createContext(null);
+const NOTE_SYS=/^(Stop:|Flight:|Wait started:|Web booking)/i;
+function endLabel(page,end){
+ const a=page.airport&&page.airport.end===end?page.airport:null;
+ const c=page.cruise&&page.cruise[end];
+ if(a)return{name:`${a.code} · ${a.terminal||"Aeropuerto"}${a.airline?` — ${a.airline}`:""}`,short:`${a.code}${a.airline?` · ${a.airline}`:" · sin aerolínea"}`,kind:"air",logo:a.logo};
+ if(c&&c.port)return{name:`${c.port.name}${c.terminal?` · Terminal ${c.terminal}`:""}${c.line?` — ${c.line}`:""}`,short:`${c.port.name}${c.terminal?` · T${c.terminal}`:""}${c.line?` · ${c.line}`:""}`,kind:"port",logo:c.logo};
+ const near=page.airport_near&&page.airport_near[end];
+ const addr=end==="pickup"?page.pickup.address:page.dropoff.address;
+ if(near)return{name:`${near} · Aeropuerto`,short:`${near} · sin aerolínea`,kind:"air",logo:null};
+ return{name:placeOf(addr),short:placeOf(addr),kind:null,logo:null};
+}
+
 function RouteCard({page,summary,tripId}){
+ const ctx=React.useContext(PageCtx)||{};
  const[over,setOver]=React.useState(null),[dlg,setDlg]=React.useState(null);
  const p=over?{...page,pickup:{...page.pickup,address:over.pickup_address},dropoff:{...page.dropoff,address:over.dropoff_address},airport:over.airport}:page;
- const facts=summary?`${summary.minutes} min · ${summary.miles.toFixed(1)} mi`:[p.minutes?`${Math.round(p.minutes)} min`:null,p.miles?`${Number(p.miles).toFixed(1)} mi`:null].filter(Boolean).join(" · ");
- const pickLabel=p.reservation&&p.scheduled_at&&okPoint(p.pickup)?["Recogida · ",el(ZoneTime,{date:p.scheduled_at,lat:p.pickup.lat,lng:p.pickup.lng,key:"z"})]:["Recogida"];
+ const facts=summary?`${summary.miles.toFixed(1)} mi · ${summary.minutes} min`:[p.miles?`${Number(p.miles).toFixed(1)} mi`:null,p.minutes?`${Math.round(p.minutes)} min`:null].filter(Boolean).join(" · ");
  const over_=p.status==="completed"||p.status==="cancelled";
  const near=p.airport_near||{};
- const stopBody=(end,addr)=>{const info=p.airport&&p.airport.end===end?p.airport:null;return info?AirportStop({info,address:addr||"—"}):[el("b",{key:"b"},addr||"—")]};
- const pickBtn=end=>{if(over_||!near[end])return null;const has=p.airport&&p.airport.end===end&&p.airport.airline;return el("button",{type:"button",className:"tp-link",key:"x",onClick:()=>setDlg(end)},has?"Cambiar aerolínea":`Elegir aerolínea · Aeropuerto ${near[end]}`)};
- return el(Card,{title:"Ruta",right:facts?el("span",{className:"tp-muted"},facts):null},
-  el("div",{className:"tp-rail"},
-   el("div",{className:"tp-stop"},el("span",{className:"tp-small"},...pickLabel),...stopBody("pickup",p.pickup.address),pickBtn("pickup")),
-   el("div",{className:"tp-stop end"},el("span",{className:"tp-small"},p.airport&&p.airport.end==="dropoff"?"Destino · Aeropuerto":"Destino"),...stopBody("dropoff",p.dropoff.address),pickBtn("dropoff"))),
+ const S=ctx.story||{};const zone=p.zone;
+ const pick=endLabel(p,"pickup"),drop=endLabel(p,"dropoff");
+ const tA=S.pickupTime||{},tB=S.dropTime||{};
+ const rail=(cls,lab,addr,tm)=>[el("span",{key:"r"},el("span",{className:cls}),cls==="a"?el("span",{className:"vl"}):null),
+  el("div",{style:{minWidth:0},key:"n"},el("div",{className:"nm",title:lab},lab),el("div",{className:"ad",title:addr},restOf(addr)||addr||"—")),
+  el("div",{className:"t"+(tm.est?" est":""),key:"t"},tm.t||"",tm.w?el("small",null,tm.w):null)];
+ // The airport end: its airline (logo) and "Elegir/Cambiar aerolínea" (AirlineDialog, POST /admin/trips/{id}/airport).
+ const airEnd=p.airport?p.airport.end:near.dropoff?"dropoff":near.pickup?"pickup":null;
+ const info=p.airport&&p.airport.end===airEnd?p.airport:null;
+ const code=info?info.code:airEnd?near[airEnd]:null;
+ const dest=airEnd&&code?el("div",{className:"tq-dest"+(info&&info.airline?"":" miss")},
+  info&&info.logo?el("span",{className:"lg"},el("img",{src:info.logo,alt:""})):el("span",{className:"lg pl"},el(Ico,{n:"plane"})),
+  el("div",{style:{minWidth:0}},el("small",null,`${airEnd==="dropoff"?"Destino":"Recogida"} · Aeropuerto ${code}`),
+   el("b",null,info&&info.airline?`${info.terminal?info.terminal+" — ":""}${info.airline}`:"Sin aerolínea elegida"),
+   el("div",{className:"ft"},el("span",null,info&&info.airline?`${info.way}${info.terminal?"":" · terminal sin confirmar"}`:(info?info.way:"En la entrada")),
+    over_?null:el("button",{type:"button",className:info&&info.airline?"tq-lnk":"tq-btn sm gold",style:info&&info.airline?null:{padding:"3px 9px",fontSize:11.5},onClick:()=>setDlg(airEnd)},info&&info.airline?"Cambiar aerolínea":"Elegir aerolínea")))):null;
+ const lines=String(p.notes||"").split("\n").map(s=>s.trim()).filter(Boolean);
+ const said=lines.filter(l=>!NOTE_SYS.test(l)),sys=lines.filter(l=>NOTE_SYS.test(l)&&!/^Wait started:/i.test(l));
+ return el("div",{className:"tq-card tq-route"},
+  el("h3",{className:"tq-h3"},"Ruta",facts?el("span",{className:"r"},facts):null),
+  el("div",{className:"tq-rails"},...rail("a",pick.name,p.pickup.address,tA),...rail("b",drop.name,p.dropoff.address,tB)),
+  dest,
   el(CruisePortEdit,{tripId,refreshKey:`${p.pickup.address||""}|${p.dropoff.address||""}`,locked:over_,onSaved:r=>setOver({pickup_address:r.pickup_address,dropoff_address:r.dropoff_address,airport:r.airport})}),
+  el("div",{className:"tq-dnote"},el("div",{className:"h"},"NOTA PARA EL CONDUCTOR",ctx.onEditNote?el("button",{type:"button",className:"tq-lnk",onClick:ctx.onEditNote},el(Ico,{n:"pencil"}),"Editar"):null),
+   said.length?el("p",null,said.join("\n")):el("p",{style:{color:"#7d7d88"}},"Sin nota del pasajero"),
+   sys.length?el("div",{className:"sys"},sys.join("\n")):null),
   dlg?el(AirlineDialog,{tripId,end:dlg,point:dlg==="pickup"?p.pickup:p.dropoff,current:p.airport&&p.airport.end===dlg?p.airport.airline:null,onClose:()=>setDlg(null),onSaved:r=>{setOver({pickup_address:r.pickup_address,dropoff_address:r.dropoff_address,airport:r.airport});setDlg(null)}}):null);
 }
 
-function TimelineCard({page,raw}){
- const st=raw||page.status;
- const taken=page.driver_taken_at||page.driver_assigned_at;
- const rows=[["Pedido",page.created_at,true],["Conductor asignado",taken,!!taken]];
- /*! guard-pin reservation_leave_offer: la oferta de una reserva llega cuando le toca salir (dueño 2026-12-10, "como Lyft"): la hora real viene del servidor (confirm_offer_at) */
- if(page.reservation&&page.scheduled_at){
-  rows.push(["Oferta para salir a recogerlo",page.confirm_offer_at||null,!!page.confirm_offer_at]);
- }
- rows.push(["Llegó a la recogida",page.arrived_at,!!page.arrived_at]);
- rows.push(["Empezó el viaje",page.started_at,!!page.started_at]);
- rows.push(["Terminó",page.completed_at,!!page.completed_at]);
- const list=st==="cancelled"?rows.filter(r=>r[2]).concat([[page.cancel_reason?`Cancelado · ${page.cancel_reason}`:"Cancelado",page.updated_at,true]]):rows;
- return el(Card,{title:"Línea de tiempo"},list.map(([what,at,on],i)=>el("div",{className:"tp-tl",key:i},el("span",{className:on?"tp-dot on":"tp-dot"}),el("span",{className:"tp-tlw"},what),el("span",{className:"tp-tlt"},on?(when(at)||"—"):"pendiente"))));
+/*! guard-pin trip_page_one_timeline: el stepper de arriba y la Línea de tiempo leen los MISMOS eventos (GET /page events, services/trip_page_story.py); un paso que ya pasó sin hora en el servidor toma la del espejo de Firestore del viaje (lo que mostraba el stepper viejo), nunca "pendiente" (#867/#868) */
+const EV_MIRROR={requested:"createdAt",assigned:"acceptedAt",en_route:"acceptedAt",arrived:"driverArrivedAt",started:"startedAt",completed:"completedAt",cancelled:"cancelledAt"};
+function mergeEvents(events,t){
+ return(Array.isArray(events)?events:[]).map(e=>{
+  if(e&&e.done&&!e.at){const m=t&&t[EV_MIRROR[e.key]];if(m instanceof Date&&!isNaN(m.getTime()))return{...e,at:m.toISOString(),src:"mirror"}}
+  return e});
 }
+const KEYS=["requested","assigned","en_route","arrived","started","completed"];
+const STEP_LABEL={requested:"Pedido",assigned:"Asignado",en_route:"En camino",arrived:"Llegó",started:"En viaje",completed:"Terminado",cancelled:"Cancelado"};
+// Everything the hero, the stepper and the timeline say, from ONE set of events.
+function buildStory({page,t,st,lead,summary,offers}){
+ const zone=page.zone,now=Date.now();
+ const evs=mergeEvents(page.events,t);const by={};evs.forEach(e=>{if(e)by[e.key]=e});
+ const at=stage(st,t.status);const cancelled=at===-1;
+ const vip=!!(page.money&&page.money.vip_pending)&&!cancelled;
+ const T=k=>by[k]&&by[k].at?new Date(by[k].at).getTime():null;
+ const est={};
+ if(!cancelled&&lead&&(at===1||at===2)){est.arrived=now+lead.minutes*60e3;if(summary)est.completed=est.arrived+summary.minutes*60e3}
+ if(!cancelled&&lead&&at===4)est.completed=now+lead.minutes*60e3;
+ if(!cancelled&&at===3&&summary)est.completed=now+summary.minutes*60e3;
+ const gap=(a,b)=>a&&b&&b>=a?(b-a)/1000:null;
+ const sd=page.durations||{};
+ const D={to_accept:page.reservation?null:gap(T("requested"),T("assigned")),assign_go:gap(T("assigned"),T("en_route")),to_pickup:gap(T("en_route"),T("arrived")),
+  waited:sd.waited_s!=null?sd.waited_s:gap(T("arrived"),T("started")),ride:gap(T("started"),T("completed")),
+  total:gap(T("requested"),cancelled?T("cancelled"):T("completed"))};
+ const since=k=>T(k)?(now-T(k))/1000:null;
+ const free=page.wait_policy?page.wait_policy.free_min:5;
+ const cancelAt=vip?(page.reservation&&page.scheduled_at?new Date(page.scheduled_at).getTime()-30*60e3:(T("requested")||now)+10*60e3):null;
+ // Steps (6, or the reached ones + "Cancelado").
+ let steps;
+ if(cancelled){steps=KEYS.filter(k=>by[k]&&by[k].done&&k!=="completed").map(k=>({key:k,k:"done",lb:STEP_LABEL[k],tm:clock(by[k].at,zone)||"—"}));steps.push({key:"cancelled",k:"red",lb:"Cancelado",tm:clock(by.cancelled&&by.cancelled.at,zone)||"—"})}
+ else steps=KEYS.map((k,i)=>{const e=by[k]||{};const cur=i===at&&at>=2&&at<=4;
+  if(e.done&&!cur)return{key:k,k:"done",lb:STEP_LABEL[k],tm:clock(e.at,zone)||"—"};
+  if(cur)return{key:k,k:"cur",lb:STEP_LABEL[k],tm:[clock(e.at,zone),since(k)!=null?ago(since(k)*1000):null].filter(Boolean).join(" · ")||"ahora"};
+  if(vip&&k==="assigned")return{key:k,k:"wait",lb:STEP_LABEL[k],tm:"tras aprobar"};
+  if(at===0&&k==="assigned")return{key:k,k:"wait",lb:STEP_LABEL[k],tm:"buscando"};
+  const e2=est[k];return{key:k,k:"pend",lb:STEP_LABEL[k],tm:e2?`≈ ${clock(e2,zone)}`:(vip||at===0?"—":"pendiente"),est:true}});
+ const durs=cancelled?[]:[
+  vip?[`por aprobar · ${dur(since("requested"))||"0 s"}`,"gd"]:at===0?[`buscando · ${dur(since("requested"))||"0 s"}`,"gd"]:D.to_accept!=null?[dur(D.to_accept),""]:null,
+  D.assign_go!=null&&D.assign_go>90?[dur(D.assign_go),""]:null,
+  at===2?[`${dur(since("en_route"))||"0 s"}${lead?` · faltan ${lead.minutes}`:""}`,"cur"]:D.to_pickup!=null?[dur(D.to_pickup),""]:null,
+  at===3?[`espera ${dur(since("arrived"))||"0 s"}`,"cur"]:D.waited!=null&&T("started")?[`esperó ${dur(D.waited)}`,""]:null,
+  at===4?[`${dur(since("started"))||"0 s"}${lead?` · faltan ${lead.minutes}`:""}`,"cur"]:D.ride!=null?[`viaje ${dur(D.ride)}`,""]:null];
+ // Timeline rows (same events) with the gaps between them.
+ const rows=[];const miles=summary?summary.miles:(page.miles||null);
+ const add=(k,kind,sub,tm,tmc)=>rows.push({k:kind,b:by[k]?by[k].label:STEP_LABEL[k],s:sub,tm,tmc});
+ if(cancelled){
+  KEYS.filter(k=>by[k]&&by[k].done&&k!=="completed").forEach(k=>add(k,"done",by[k].sub,clock(by[k].at,zone)||"—"));
+  rows.push({k:"red",b:"Cancelado",s:by.cancelled&&by.cancelled.sub,tm:clock(by.cancelled&&by.cancelled.at,zone)||"—"});
+ }else KEYS.forEach((k,i)=>{const e=by[k]||{};const cur=i===at&&at>=2&&at<=4;
+  let sub=e.sub||null;
+  if(k==="en_route"&&cur&&lead)sub=`${leadWho(page)} · ${lead.miles.toFixed(1)} mi`;
+  if(k==="arrived"&&e.src==="sms")sub="hora del SMS al pasajero";
+  if(k==="arrived"&&e.src==="note")sub="hora de su espera";
+  if(k==="assigned"&&vip)sub="Se ofrece al aprobar";
+  const kind=e.done&&!cur?"done":cur?"cur":vip&&k==="assigned"?"wait":"pend";
+  const tm=e.done||cur?(clock(e.at,zone)||"—"):est[k]?`≈ ${clock(est[k],zone)}`:vip&&k==="assigned"?"tras aprobar":(vip||at===0)?"—":"pendiente";
+  add(k,kind,sub,tm,e.done||cur?"":est[k]?"est":"mu");
+  // the gap after this step
+  if(k==="requested"){if(vip)rows.push({gap:`VIP por aprobar · esperando ${dur(since("requested"))||"0 s"}`,cls:"gd"});else if(at===0)rows.push({gap:`Buscando · ${dur(since("requested"))||"0 s"}${offers&&offers.drivers?` · ofrecido a ${offers.drivers}`:""}`,cls:"gd"});else if(D.to_accept!=null)rows.push({gap:`${dur(D.to_accept)} para aceptar${offers&&offers.drivers>1?` · ofrecido a ${offers.drivers}`:""}`})}
+  if(k==="assigned"&&vip&&cancelAt)rows.push({gap:`se cancela solo a las ${clock(cancelAt,zone)}`,cls:"rd"});
+  if(k==="assigned"&&page.reservation&&page.scheduled_at&&e.done){rows.push({k:page.confirm_offer_at?"done":"pend",b:"Oferta para salir a recogerlo",s:`Recogida ${dayClock(page.scheduled_at,zone)||""}`,tm:page.confirm_offer_at?clock(page.confirm_offer_at,zone):"pendiente",tmc:page.confirm_offer_at?"":"mu"})}
+  if(k==="en_route"){if(at===2)rows.push({gap:`${dur(since("en_route"))||"0 s"} en camino${lead?` · faltan ${lead.minutes}`:""}`,cls:"cur"});else if(D.to_pickup!=null)rows.push({gap:`${dur(D.to_pickup)} en camino`})}
+  if(k==="arrived"){if(at===3)rows.push({gap:`esperando ${dur(since("arrived"))||"0 s"} · gratis ${free} min`,cls:"cur"});else if(D.waited!=null&&T("started"))rows.push({gap:`esperó ${dur(D.waited)}${D.waited<=free*60?` · gratis (${page.tier_key==="vip"?"VIP ":""}${free} min)`:""}`,cls:"gd"})}
+  if(k==="started"){if(at===4)rows.push({gap:`${dur(since("started"))||"0 s"} de viaje${lead?` · faltan ${lead.minutes}`:""}`,cls:"cur"});else if(D.ride!=null)rows.push({gap:`viaje ${dur(D.ride)}${miles?` · ${Number(miles).toFixed(1)} mi`:""}`})}
+ });
+ const head=cancelled?"Cancelado":at===5?(D.total!=null?`${dur(D.total)} en total`:"Terminado"):vip?`${dur(since("requested"))||"0 s"} · sin ofrecer`:at===0?`${dur(since("requested"))||"0 s"} · buscando`:page.reservation&&at===1?"Reserva":`${dur(since("requested"))||"—"} · en curso`;
+ const pickupTime=T("started")?{t:clock(T("started"),zone),w:"subió"}:est.arrived?{t:`≈ ${clock(est.arrived,zone)}`,w:"llega",est:true}:page.reservation&&page.scheduled_at&&at<2?{t:clock(page.scheduled_at,zone),w:"recogida"}:at===0||vip?{t:"ahora",w:""}:T("arrived")?{t:clock(T("arrived"),zone),w:"llegó"}:{t:"",w:""};
+ const dropTime=T("completed")?{t:clock(T("completed"),zone),w:"llegó"}:est.completed?{t:`≈ ${clock(est.completed,zone)}`,w:"llega",est:true}:summary&&!cancelled?{t:`≈ ${summary.minutes} min`,w:"de viaje",est:true}:{t:"",w:""};
+ return{evs,by,at,cancelled,vip,steps,durs,rows,head,est,D,T,since,cancelAt,pickupTime,dropTime,free};
+}
+const leadWho=()=>"Usa su navegación";
+
+function TimelineCard({story}){
+ const S=story;
+ const items=S.rows.map((r,i)=>{
+  if(r.gap)return el("div",{className:"tq-gap",key:i},el("span",null),el("span",{className:r.cls||""},r.gap));
+  const last=i===S.rows.length-1||S.rows.slice(i+1).every(x=>x.gap);
+  const lnCls=r.k==="done"?"":r.k==="cur"?"cur":"pend";
+  return el("div",{className:`tq-ti ${r.k}`,key:i},el("div",{className:"rl"},el("span",{className:`dt ${r.k}`}),last?null:el("span",{className:`ln ${lnCls}`})),
+   el("div",{className:"tx"},el("b",null,r.b),r.s?el("small",{title:r.s},r.s):null),el("div",{className:"tm "+(r.tmc||"")},r.tm));
+ });
+ return el("div",{className:"tq-card"},el("h3",{className:"tq-h3"},"Línea de tiempo",el("span",{className:"r"},S.head)),el("div",{className:"tq-tl"},items));
+}
+
+function Stepper({story}){
+ const S=story,n=S.steps.length;
+ const segs=S.steps.slice(0,-1).map((s,i)=>{const nxt=S.steps[i+1];
+  const k=nxt.k==="done"||nxt.k==="cur"?"done":nxt.k==="red"?"red":nxt.k==="wait"?"wait":s.k==="cur"?"cur":"pend";
+  const dv=S.durs[i];
+  return J.jsxs(React.Fragment,{children:[el("span",{className:`tq-seg ${k}`,style:{left:`calc(18px + (100% - 36px) * ${(i+0.5)/n})`,width:`calc((100% - 36px) / ${n})`}}),
+   dv&&dv[0]?el("span",{className:`tq-dur ${dv[1]||""}`,style:{left:`calc(18px + (100% - 36px) * ${(i+1)/n})`}},dv[0]):null]},i)});
+ return el("div",{className:"tq-stp",style:{gridTemplateColumns:`repeat(${n},minmax(0,1fr))`},"aria-label":"Progreso del viaje"},...segs,
+  ...S.steps.map((s,i)=>el("div",{className:`tq-st ${s.k}`,key:"s"+i},el("span",{className:`tq-nd ${s.k}`},s.k==="done"?el(Ico,{n:"check"}):s.k==="red"?el(Ico,{n:"x"}):null),el("div",{className:"lb"},s.lb),el("div",{className:"tm"+(s.est?" est":"")},s.tm))));
+}
+
+// The old buttons, the SAME elements (same handlers and dialogs), drawn in the new style.
+const btnLabel=b=>textOf(b).replace(/\s+/g," ").trim();
+function OldBtn({b,cls,icon,label}){
+ const pr=(b&&b.props)||{};
+ return el("button",{type:"button",className:"tq-btn "+(cls||""),disabled:!!(pr.disabled||pr.loading),onClick:pr.onClick},icon?el(Ico,{n:icon}):null,label||btnLabel(b));
+}
+function MoreMenu({items}){
+ const[open,setOpen]=React.useState(false),ref=React.useRef(null);
+ React.useEffect(()=>{if(!open)return;const off=e=>{if(ref.current&&!ref.current.contains(e.target))setOpen(false)};document.addEventListener("mousedown",off);return()=>document.removeEventListener("mousedown",off)},[open]);
+ if(!items.length)return null;
+ return el("div",{className:"tq-more",ref},
+  el("button",{type:"button",className:"tq-btn","aria-haspopup":"true","aria-expanded":open?"true":"false",onClick:()=>setOpen(o=>!o)},"Más",el(Ico,{n:"dots",s:16})),
+  open?el("div",{className:"tq-menu",onClick:()=>setOpen(false)},el("div",{className:"tq-items"},items.map((c,i)=>J.jsx(React.Fragment,{children:c},i)))):null);
+}
+const PILL={completed:["p-green",GREEN,"Terminado"],cancelled:["p-red","#FF453A","Cancelado"],driver_en_route:["p-blue",BLUE,"En camino"],accepted:["p-blue",BLUE,"Asignado"],arrived:["p-blue",BLUE,"Esperando al pasajero"],in_trip:["p-green",GREEN,"En viaje"],requested:["p-gold","#E8C547","Buscando conductor"],scheduled:["p-gold","#E8C547","Reserva sin conductor"],scheduled_accepted:["p-gold","#E8C547","Reserva asignada"],scheduled_active:["p-gold","#E8C547","Reserva por empezar"]};
 
 function TripPageShell(props){
  ensureCss();
@@ -808,7 +1408,9 @@ function TripPageShell(props){
  const live=useLive(id,terminal);
  const raw=live?live.status:null;
  const{page,err,reload}=usePage(id,raw,`${t.status}|${t.driverId||""}`);
- const[lead,setLead]=React.useState(null),[summary,setSummary]=React.useState(null),[call,setCall]=React.useState(null);
+ const[lead,setLead]=React.useState(null),[summary,setSummary]=React.useState(null),[call,setCall]=React.useState(null),[write,setWrite]=React.useState(null),[toast,setToast]=React.useState(null),[,setTick]=React.useState(0);
+ // The durations and "hace N min" move without a reload.
+ React.useEffect(()=>{if(terminal)return;const k=setInterval(()=>setTick(x=>x+1),15000);return()=>clearInterval(k)},[terminal]);
 
  // Old buttons, same elements: the contextual ones stay in sight, the rest
  // go behind "Más". A refund is in sight once the trip is over.
@@ -818,12 +1420,12 @@ function TripPageShell(props){
  const backBtn=kidsOf(header)[0];
  const goBack=backBtn&&backBtn.props&&typeof backBtn.props.onClick==="function"?backBtn.props.onClick:()=>navigate(-1);
 
- const map=el(LiveTripMap,{t,live,onLead:setLead,onRoute:setSummary});
+ const map=el(LiveTripMap,{t,live,page,onLead:setLead,onRoute:setSummary});
  const wbDriver=page&&page.driver&&page.driver.id?page.driver.id:(Number(String(t.driverId||"").replace(/\D/g,""))||null);
- const buttons=el("div",{className:"tp-actions"},el(WaybillButton,{tripId:id,driverId:wbDriver}),actions.map((c,i)=>J.jsx(React.Fragment,{children:c},i)),el(MoreMenu,{items:more}));
 
  // Without the page data (an error, an older server) the old cards stay.
  if(!page){
+  const buttons=el("div",{className:"tp-actions"},el(WaybillButton,{tripId:id,driverId:wbDriver}),actions.map((c,i)=>J.jsx(React.Fragment,{children:c},i)),el(MoreMenu,{items:more}));
   const cols=kidsOf(grid);
   const left=cols.length===2?kidsOf(cols[0]):null,right=cols.length===2?kidsOf(cols[1]):null;
   const body=!err?el("div",{className:"tp-grid"},el("div",{className:"tp-col"},map,el("div",{className:"tp-skel"})),el("div",{className:"tp-col"},el("div",{className:"tp-skel"}),el("div",{className:"tp-skel"}))):
@@ -833,46 +1435,77 @@ function TripPageShell(props){
  }
 
  const st=raw||page.status;
- const[label,tone]=RAW_LABEL[st]||[st,""];
- const at=v=>v?new Date(v):null;
- const stepsT=Object.assign({},t,{createdAt:at(page.created_at)||t.createdAt,acceptedAt:at(page.driver_taken_at||page.driver_assigned_at)||t.acceptedAt,driverArrivedAt:at(page.arrived_at)||t.driverArrivedAt,startedAt:at(page.started_at)||t.startedAt,completedAt:at(page.completed_at)||t.completedAt,cancelledAt:st==="cancelled"?(at(page.updated_at)||t.cancelledAt):t.cancelledAt});
- const rider=page.rider,driver=page.driver;
+ const m=page.money,rider=page.rider,driver=page.driver,zone=page.zone;
+ const story=buildStory({page,t,st,lead,summary,offers:page.offers});
+ const S=story,cancelled=S.cancelled;
+ const isVip=page.tier_key==="vip";
+ // Old buttons by what they do.
+ const hdr=[],noDriver=[],menu=[];let editBtn=null;
+ main.forEach(b=>{const l=btnLabel(b);
+  if(/Cambiar conductor/i.test(l))hdr.push(el(OldBtn,{b,cls:"blue",icon:"swap",key:"cc"}));
+  else if(/Cancelar viaje/i.test(l))hdr.push(el(OldBtn,{b,cls:"red",icon:"xc",key:"cx"}));
+  else if(/Despachar|Avisar|Ofrecer a un conductor|Asignar driver/i.test(l))noDriver.push(el(OldBtn,{b,icon:/Ofrecer|Asignar/i.test(l)?"user":"send",key:"nd"+noDriver.length}));
+  else menu.push(el(OldBtn,{b,icon:"check",key:"m"+menu.length}));});
+ inline.forEach((b,i)=>hdr.push(el(OldBtn,{b,icon:"refund",label:"Procesar reembolso",key:"rf"+i})));
+ more.forEach((b,i)=>{const l=btnLabel(b);if(/^Editar/i.test(l))editBtn=b;menu.push(el(OldBtn,{b,icon:/Eliminar/i.test(l)?"xc":/Chat/i.test(l)?"chat":/Editar/i.test(l)?"pencil":null,cls:/Eliminar/i.test(l)?"red":"",key:"mo"+i}))});
+ const ctx={story,onEditNote:editBtn&&editBtn.props&&typeof editBtn.props.onClick==="function"?editBtn.props.onClick:null};
+
+ // Hero: title, status pill, chips, the route line and the big status.
+ const pill=S.vip?["p-gold","#E8C547","VIP por aprobar"]:PILL[st]||PILL[page.status]||["p-grey","#8b8b96",st];
  const chips=[];
- const tier=tierName(page.vehicle_type);if(tier)chips.push(el("span",{className:"tp-chip",key:"tier"},tier));
- if(page.is_airport)chips.push(el("span",{className:"tp-chip",key:"apt"},page.airport_code?`Aeropuerto ${page.airport_code}`:"Aeropuerto"));
- if(page.reservation&&page.scheduled_at&&okPoint(page.pickup))chips.push(el("span",{className:"tp-chip gold",key:"res"},"Reserva · ",el(ZoneTime,{date:page.scheduled_at,lat:page.pickup.lat,lng:page.pickup.lng})));
- chips.push(el("span",{className:"tp-chip",key:"created"},`Pedido ${when(page.created_at)||"—"}`));
- if(page.card)chips.push(el("span",{className:"tp-chip",key:"card"},page.card));
- else if(COURTESY.includes(page.money.funding))chips.push(el("span",{className:"tp-chip",key:"card"},"Lo paga Cruise"));
+ if(isVip)chips.push(el("span",{className:"tq-hc vip",key:"t"},"VIP"));
+ if(COURTESY.includes(m.funding)&&m.rider_pays===0)chips.push(el("span",{className:"tq-hc cruise",key:"pay"},el(Ico,{n:"wallet"}),"Lo paga Cruise"));
+ else if(page.card)chips.push(el("span",{className:"tq-hc",key:"pay"},el(Ico,{n:"card"}),page.card));
+ if(m.discount>0)chips.push(el("span",{className:"tq-hc cruise",key:"promo"},el(Ico,{n:"gift"}),`Promo −${money(m.discount)}`));
+ ["pickup","dropoff"].forEach(end=>{const L=endLabel(page,end);if(L.kind)chips.push(el("span",{className:"tq-hc port",key:"e"+end},el(Ico,{n:L.kind==="air"?"plane":"anchor"}),L.short))});
+ if(page.state_name)chips.push(el("span",{className:"tq-hc",key:"st"},page.state_name));
+ if(page.reservation&&page.scheduled_at)chips.push(el("span",{className:"tq-hc cruise",key:"res"},`Reserva · ${dayClock(page.scheduled_at,zone)||""}`));
+ const req=S.by.requested;if(req&&req.sub==="Creado en el panel")chips.push(el("span",{className:"tq-hc",key:"panel"},"Creado en el panel"));
+ const pick=endLabel(page,"pickup"),drop=endLabel(page,"dropoff");
+ const tA=S.pickupTime,tB=S.dropTime;
+ let big,bigCls,sub;
+ const dmin=lead?`${lead.miles.toFixed(1)} mi`:null;
+ if(cancelled){big=`Cancelado${S.T("cancelled")?" a las "+clock(S.T("cancelled"),zone):""}`;bigCls="c-red";sub=page.cancel_reason||null}
+ else if(S.at===5){big=`Terminó a las ${clock(S.T("completed"),zone)||"—"}`;bigCls="c-green";sub=[S.D.total!=null?`${dur(S.D.total)} desde el pedido`:null,S.T("completed")?ago(Date.now()-S.T("completed")):null].filter(Boolean).join(" · ")}
+ else if(S.vip){big="Espera tu aprobación";bigCls="c-gold";sub=S.cancelAt?`se cancela solo a las ${clock(S.cancelAt,zone)} · ${S.cancelAt>Date.now()?"en "+(dur((S.cancelAt-Date.now())/1000)||"0 s"):"ya"}`:null}
+ else if(S.at===0&&page.status==="scheduled"&&page.scheduled_at){big="Reserva sin conductor";bigCls="c-gold";sub=dayClock(page.scheduled_at,zone)}
+ else if(S.at===0){big="Buscando conductor";bigCls="c-gold";sub=[ago(Date.now()-(S.T("requested")||Date.now())),page.offers&&page.offers.drivers?`ofrecido a ${page.offers.drivers}`:"sin ofertas todavía"].join(" · ")}
+ else if(S.at===1){big=page.reservation?"Reservada":"Asignado";bigCls="c-gold";sub=page.reservation&&page.scheduled_at?`recogida ${dayClock(page.scheduled_at,zone)}`:null}
+ else if(S.at===2){big=lead?`Llega en ${lead.minutes} min`:"En camino";bigCls="c-blue";sub=["a la recogida",dmin,S.est.arrived?clock(S.est.arrived,zone):null].filter(Boolean).join(" · ")}
+ else if(S.at===3){big=`Esperando · ${dur(S.since("arrived"))||"0 s"}`;bigCls="c-blue";sub=`llegó a las ${clock(S.T("arrived"),zone)||"—"} · gratis ${S.free} min`}
+ else{big=lead?`Llega en ${lead.minutes} min`:"En viaje";bigCls="c-green";sub=["al destino",dmin,S.est.completed?clock(S.est.completed,zone):null].filter(Boolean).join(" · ")}
+ const heroCls=isVip?"vip":S.at>=1&&S.at<=4&&!cancelled?"live":"";
+ const wbBtn=el(WaybillButton,{tripId:id,driverId:wbDriver});
+ const hero=el("div",{className:`tq-hero ${heroCls}`},
+  el("div",{className:"tq-hrow"},
+   el("button",{type:"button",className:"tq-back","aria-label":"Volver",onClick:goBack},el(Ico,{n:"chev"})),
+   el("div",{className:"tq-hcar"+(isVip?" vipc":"")},el(CarPic,{tier:page.tier_key,w:122}),el("span",{className:"tag"},String(page.tier_label||"").toUpperCase())),
+   el("div",{className:"tq-ht"},
+    el("div",{className:"tq-l1"},el("h1",null,`${page.reservation?"Reserva":"Viaje"} #${page.id}`),el("span",{className:`tq-pill ${pill[0]}`},el("span",{className:"tq-dot",style:{background:pill[1]}}),pill[2]),el("span",{className:"tq-when"},`Pedido ${dayClock(page.created_at,zone)||"—"}`)),
+    el("div",{className:"tq-l2"},chips),
+    el("div",{className:"tq-l3"},el("span",{className:"a"}),el("b",{style:{flex:"none",maxWidth:"40%"},title:page.pickup.address},pick.name),el("i",null,tA.w?el("u",null,tA.w+" "):null,tA.t||""),el("span",{className:"ar"},el(Ico,{n:"arrowr"})),el("span",{className:"b"}),el("b",{title:page.dropoff.address},drop.name),el("i",null,tB.w?el("u",null,tB.w+" "):null,tB.t||""))),
+   el("div",{className:"tq-hr"},el("div",{className:"tq-acts"},...hdr,wbBtn,el(MoreMenu,{items:menu})),el("div",{className:"tq-status"},el("div",{className:`big ${bigCls}`},big),sub?el("div",{className:"s"},sub):null))),
+  m.vip_pending&&!cancelled?el(VipApprove,{page,onDone:x=>{setToast(x);reload()}}):null,
+  el(Stepper,{story}));
 
- const v=driver&&driver.vehicle;
- const veh=v?[v.make,v.model,v.color?String(v.color).toLowerCase():null].filter(Boolean).join(" ")+(v.plate?` · ${v.plate}`:""):null;
- const confirmAt=page.scheduled_at?when(new Date(new Date(page.scheduled_at).getTime()-3600e3)):null;
- const driverLive=st==="driver_en_route"||(st==="accepted"&&!page.reservation)?(lead?`En camino · llega en ${lead.minutes} min`:"En camino"):
-  st==="arrived"?"Llegó a la recogida":
-  st==="in_trip"?(lead?`En viaje · llega al destino en ${lead.minutes} min`:"En viaje"):
-  (st==="scheduled_accepted"||st==="scheduled_active")&&confirmAt?`Confirma la reserva ${confirmAt}`:null;
- const riderLine=rider?[rider.rating?`★ ${Number(rider.rating).toFixed(1)}`:null,rider.trips!=null?`${rider.trips} ${rider.trips===1?"viaje":"viajes"}`:null,rider.locale&&LANG[String(rider.locale).slice(0,2)]].filter(Boolean).join(" · "):null;
- const driverLine=driver?[driver.rating?`★ ${Number(driver.rating).toFixed(2)}`:null,veh].filter(Boolean).join(" · "):null;
+ const callP=p=>p&&p.phone?()=>setCall({name:p.name,phone:p.phone}):null;
+ const chatP=p=>p&&p.id?()=>openSupportFor(p.id,navigate,()=>setWrite(p)):null;
+ const people=el("div",{className:"tq-card tq-people"},
+  el(PersonCard,{role:"rider",p:rider,page,onCall:callP(rider),onChat:chatP(rider),onProfile:rider&&rider.id?()=>navigate(`/personas/rider/sql_${rider.id}`):null}),
+  el("span",{className:"vr"}),
+  el(PersonCard,{role:"driver",p:driver,page,near:live&&live.near,noDriver:S.vip?noDriver.map(b=>el("button",{type:"button",className:"tq-btn",disabled:true,key:b.key},btnLabel(b.props.b))):noDriver,onCall:callP(driver),onChat:chatP(driver),onProfile:driver?()=>navigate(`/personas/driver/sql_${driver.id}`):null}));
 
- return el("div",{className:"tp-page"},
-  el("header",{className:"tp-top"},
-   el("button",{type:"button",className:"tp-back","aria-label":"Volver",onClick:goBack},"←"),
-   el("div",{className:"tp-titlebox"},
-    el("div",{className:"tp-tline"},el("h1",{className:"tp-h1"},`${page.reservation?"Reserva":"Viaje"} #${page.id}`),el("span",{className:`tp-chip ${tone==="gold"?"gold":tone==="dim"?"dim":"plain"}`},label)),
-    el("div",{className:"tp-chips"},chips)),
-   buttons),
-  el(Steps,{t:stepsT,raw:st}),
-  el("div",{className:"tp-grid"},
-   el("div",{className:"tp-col"},map,el(RouteCard,{page,summary,tripId:id}),el(TimelineCard,{page,raw:st})),
-   el("div",{className:"tp-col"},
-    el(PersonCard,{title:"Pasajero",p:rider,line:riderLine,onCall:()=>setCall({name:rider.name,phone:rider.phone}),onChat:()=>navigate("/soporte",{state:{tripId:t.tripId}}),onProfile:rider&&rider.id?()=>navigate(`/personas/rider/sql_${rider.id}`):null,empty:"Sin datos del pasajero"}),
-    el(PersonCard,{title:"Conductor",p:driver,line:driverLine,live:driverLive,onCall:()=>setCall({name:driver.name,phone:driver.phone}),onChat:driver?()=>navigate("/soporte",{state:{tripId:t.tripId,driverId:t.driverId}}):null,onProfile:driver?()=>navigate(`/personas/driver/sql_${driver.id}`):null,empty:"Sin conductor todavía"}),
+ return el(PageCtx.Provider,{value:ctx},el("div",{className:"tq"},
+  hero,
+  toast?el("div",{className:"tq-note ok",style:{marginTop:0}},toast):null,
+  el("div",{className:"tq-grid"},
+   el("div",{className:"tq-colA"},map,el("div",{className:"tq-duo"},el(TimelineCard,{story}),el(RouteCard,{page,summary,tripId:id}))),
+   el("div",{className:"tq-colR"},people,
     page.reservation&&["scheduled","scheduled_accepted","scheduled_active"].includes(page.status)?el(AllTiersCard,{page}):null,
-    el(MoneyCard,{page,onChanged:reload}),
-    page.notes?el(Card,{title:"Nota del viaje"},el("div",{className:"tp-note"},page.notes)):null)),
+    el("div",{className:"tq-duo"},el(MoneyCard,{page,onChanged:reload}),el("div",{className:"tq-stack"},el(ChatsCard,{page,zone,navigate,onWrite:p=>openSupportFor(p.id,navigate,()=>setWrite(p))}),el(WaybillCard,{tripId:id,driverId:wbDriver,refresh:`${page.status}|${driver?driver.id:""}`}))))),
   call?el(CallDialog,{name:call.name,phone:call.phone,onClose:()=>setCall(null)}):null,
-  ...rest);
+  write?el(WriteDialog,{who:write,onClose:()=>setWrite(null),onSent:cid=>{setWrite(null);if(cid)navigate(`/soporte/chat/${cid}`)}}):null,
+  ...rest));
 }
 
 export{TripPageShell,stage,isReservation};

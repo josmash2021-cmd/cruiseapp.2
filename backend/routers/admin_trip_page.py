@@ -28,19 +28,22 @@ a rider's GPS is never shown).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import DispatchOffer, RiderPaymentMethod, Trip, User, Vehicle, get_db
-from services import driver_share_policy, trip_boost, trip_driver_share, trip_nav_route, vehicle_tiers
-from utils.helpers import _resolve_rider_display, _safe_create_task, is_real_reservation
+from services import (driver_share_policy, shared_trip_fix, trip_boost, trip_driver_share,
+                      trip_nav_route, trip_page_story, vehicle_tiers)
+from utils.helpers import _abs_photo_url, _resolve_rider_display, _safe_create_task, is_real_reservation
 from utils.security import _require_dispatch_auth
 from routers.admin_airports import airport_block as _airport_block
 from services.airports import airport_near as _airport_near
@@ -98,8 +101,38 @@ async def admin_trip_live(trip_id: int, db: AsyncSession = Depends(get_db)):
     if trip.driver_id and leg is not None:
         nav_route = await trip_nav_route.latest_route(
             trip.id, driver_id=trip.driver_id, leg=leg)
+    # "señal hace 2 s · 31 mph" (owner 2026-12-14, modern trip page): the
+    # newest fix his app relayed for THIS trip (services/shared_trip_fix.py,
+    # Redis, ≤ 20 s old). m/s from the phone; Android sends 0 when it did not
+    # measure (CLAUDE.md #32), so 0 is "unknown", never "parado".
+    if driver is not None:
+        driver["speed_mph"] = None
+        driver["fix_age_s"] = None
+        try:
+            fix = await shared_trip_fix.latest_fix(trip.id)
+        except Exception as exc:  # noqa: BLE001 — the map draws without it
+            logging.warning("[TripPage] live fix of trip %s unavailable: %s", trip.id, exc)
+            fix = None
+        if fix:
+            sp = fix.get("speed")
+            if isinstance(sp, (int, float)) and sp > 0.4:
+                driver["speed_mph"] = int(round(sp * 2.23694))
+            driver["fix_age_s"] = fix.get("age")
+    # A trip nobody has yet (searching, or a VIP waiting for the owner's
+    # approval): how many drivers whose car can take it are free near the
+    # pickup, and the closest one's minutes — the Viajes board's rule.
+    near = None
+    st = (trip.status or "").lower()
+    if not trip.driver_id and (st == "requested" or driver_share_policy.is_waiting_vip_approval(trip)):
+        try:
+            from services.market_area import market_of
+            near = await trip_page_story.drivers_near(
+                db, trip, market=market_of(trip.pickup_lat, trip.pickup_lng))
+        except Exception as exc:  # noqa: BLE001 — a count, never the map
+            logging.warning("[TripPage] drivers near trip %s unavailable: %s", trip.id, exc)
+            near = None
     return {"id": trip.id, "status": trip.status, "live": trip.status in _LIVE,
-            "driver": driver, "nav_route": nav_route}
+            "driver": driver, "nav_route": nav_route, "near": near}
 
 
 def _money(v) -> Optional[float]:
@@ -170,6 +203,20 @@ def _money_block(trip: Trip) -> dict:
     }
 
 
+def _app_of(user: Optional[User]) -> Optional[dict]:
+    """{"platform": "ios", "version": "1.1.9", "build": 788} — the app the
+    person last reported (users.platform / app_version), None if unknown."""
+    if user is None:
+        return None
+    from routers.admin_riders_list import build_of, platform_of
+    platform = platform_of(user)
+    raw = (user.app_version or "").strip()
+    version = re.split(r"[+(\s]", raw, maxsplit=1)[0] if raw else ""
+    if not platform and not version:
+        return None
+    return {"platform": platform, "version": version or None, "build": build_of(raw)}
+
+
 def _person(user: Optional[User], name: str = "", phone: str = "") -> Optional[dict]:
     if user is None and not name:
         return None
@@ -177,10 +224,31 @@ def _person(user: Optional[User], name: str = "", phone: str = "") -> Optional[d
         "id": user.id if user else None,
         "name": name or (f"{user.first_name or ''} {user.last_name or ''}".strip() if user else ""),
         "phone": phone or (user.phone if user else "") or "",
-        "photo_url": user.photo_url if user else None,
+        "photo_url": (_abs_photo_url(user.photo_url) or None) if user else None,
         "rating": _money(user.average_rating) if user else None,
         "locale": user.locale if user else None,
+        "app": _app_of(user),
     }
+
+
+_STATE_NAME = {"FL": "Florida", "AL": "Alabama"}
+_TIER_LABEL = {"standard": "Standard", "compact": "Compact", "electric_pro": "Electric Pro",
+               "premium": "Premium", "vip": "VIP"}
+
+
+async def _driver_level(user: Optional[User]) -> Optional[str]:
+    """The driver's level name for his badge ("oro"), only Oro and up.
+    Bounded (≤ 1.5 s, its own session) and fail-open: no badge."""
+    if user is None:
+        return None
+    try:
+        from services import driver_levels
+        got = await driver_levels.levels_of([user], timeout_s=1.5)
+        lvl = got.get(user.id)
+        return driver_levels.LEVELS[lvl] if lvl is not None and lvl >= driver_levels.ORO else None
+    except Exception as exc:  # noqa: BLE001
+        logging.warning("[TripPage] level of driver %s unavailable: %s", user.id, exc)
+        return None
 
 
 @router.get("/admin/trips/{trip_id}/page", dependencies=[Depends(_require_dispatch_auth)])
@@ -198,22 +266,51 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
     # A web booking shares one system user: its numbers would be everyone's.
     is_guest = bool(trip.guest_first_name or trip.guest_last_name or trip.guest_phone)
     rider = _person(None if is_guest else rider_user, rider_name, rider_phone)
-    if rider is not None and not is_guest and rider_user is not None:
-        rider["trips"] = int((await db.execute(
-            select(func.count()).select_from(Trip).where(
-                Trip.rider_id == rider_user.id, Trip.status == "completed")
-        )).scalar() or 0)
+    rider_person = None if is_guest else rider_user
 
     driver = None
     driver_user = users.get(trip.driver_id) if trip.driver_id else None
+    # Both people's completed trips in ONE query (owner 2026-12-14: the
+    # modern page shows "14 viajes" for the rider and "1,284" for the driver).
+    counts = []
+    if rider_person is not None:
+        counts.append(func.coalesce(func.sum(case(
+            (and_(Trip.rider_id == rider_person.id, Trip.status == "completed"), 1), else_=0)), 0))
+    if driver_user is not None:
+        counts.append(func.coalesce(func.sum(case(
+            (and_(Trip.driver_id == driver_user.id, Trip.status == "completed"), 1), else_=0)), 0))
+    got = list((await db.execute(select(*counts))).one()) if counts else []
+    if rider is not None and rider_person is not None:
+        rider["trips"] = int(got.pop(0) or 0)
     if driver_user is not None:
         driver = _person(driver_user)
+        driver["trips"] = int(got.pop(0) or 0) if got else 0
         v = (await db.execute(
             select(Vehicle).where(Vehicle.user_id == driver_user.id, Vehicle.archived_at.is_(None))
-            .order_by(Vehicle.created_at.asc()).limit(1)
+            .order_by(Vehicle.is_active.desc(), Vehicle.created_at.asc()).limit(1)
         )).scalar_one_or_none()
         driver["vehicle"] = ({k: getattr(v, k, None) for k in ("make", "model", "year", "color", "plate")}
                              if v is not None else None)
+        if v is not None:
+            driver["vehicle"]["tier"] = vehicle_tiers.normalize_tier(v.vehicle_type)
+        from routers.admin_trips_board import _plate_state
+        driver["plate_state"] = _plate_state(v, driver_user)
+        driver["level"] = await _driver_level(driver_user)
+
+    # Where each face is in each photo, for the round crops (one query).
+    photos = {u.id: _abs_photo_url(u.photo_url) for u in (rider_person, driver_user)
+              if u is not None and u.photo_url}
+    faces = {}
+    if photos:
+        try:
+            from services import photo_face
+            faces = await photo_face.faces_for(db, photos)
+        except Exception as exc:  # noqa: BLE001 — a crop never breaks the page
+            logging.warning("[TripPage] photo faces unavailable: %s", exc)
+    if rider is not None:
+        rider["face"] = faces.get(rider_person.id) if rider_person is not None else None
+    if driver is not None:
+        driver["face"] = faces.get(driver_user.id)
 
     # When the driver took it. A reservation's claim never stamps
     # driver_assigned_at (that column is the start of the drive to the pickup,
@@ -263,6 +360,43 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
         )).scalar_one_or_none()
         card = _card_label(pm.display_name) if pm is not None else None
 
+    # ONE timeline (owner 2026-12-14): the stepper and the vertical
+    # "Línea de tiempo" both read these events (services/trip_page_story.py).
+    story = await trip_page_story.load_story(
+        db, trip, reservation=reservation, taken_at=taken_at if trip.driver_id else None,
+        rider_platform=(rider.get("app") or {}).get("platform") if rider else None,
+        guest=is_guest,
+        driver_short=trip_page_story.short_name(driver_user.first_name, driver_user.last_name)
+        if driver_user is not None else "")
+    # "Chats de este viaje": the rider's and the driver's support chats with
+    # a message around the trip (never the shared web-booking user).
+    try:
+        chats = await trip_page_story.trip_chats(
+            db, trip, trip_page_story.chat_people(
+                rider_person.id if rider_person is not None else None,
+                driver_user.id if driver_user is not None else None))
+    except Exception as exc:  # noqa: BLE001 — the card says it could not load
+        logging.warning("[TripPage] chats of trip %s unavailable: %s", trip.id, exc)
+        chats = None
+
+    from routers.trips import _wait_policy
+    from services import local_zone
+    from services.market_area import market_of
+    try:
+        zone = local_zone.zone_for(trip.pickup_lat, trip.pickup_lng).key
+    except Exception as exc:  # noqa: BLE001
+        logging.warning("[TripPage] zone of trip %s unavailable: %s", trip.id, exc)
+        zone = None
+    market = market_of(trip.pickup_lat, trip.pickup_lng)
+    free_min, wait_rate = _wait_policy(trip.vehicle_type, bool(trip.is_airport))
+    tier_key = vehicle_tiers.normalize_tier(trip.vehicle_type)
+    from routers.admin_airports import cruise_blocks
+    try:
+        cruise = cruise_blocks(trip)
+    except Exception as exc:  # noqa: BLE001
+        logging.warning("[TripPage] cruise port of trip %s unavailable: %s", trip.id, exc)
+        cruise = {"pickup": None, "dropoff": None}
+
     from services.reservation_all_tiers import is_open as _all_tiers_open
     return {
         "id": trip.id,
@@ -270,6 +404,20 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
         "reservation": reservation,
         "confirm_offer_at": _iso(confirm_offer_at),
         "vehicle_type": trip.vehicle_type,
+        "tier_key": tier_key,
+        "tier_label": _TIER_LABEL.get(tier_key, "Standard"),
+        # Every hour on the page is the pickup's own (CLAUDE.md #68).
+        "zone": zone,
+        "market": market,
+        "state_name": _STATE_NAME.get(market or ""),
+        "events": story["events"],
+        "durations": story["durations"],
+        "offers": story["offers"],
+        "wait_policy": {"free_min": int(free_min), "rate": float(wait_rate)},
+        "chats": chats,
+        "cruise": cruise,
+        # The rider's receipt is final once the trip ended (Ver / PDF).
+        "receipt_ready": (trip.status or "").lower() in ("completed", "cancelled", "canceled"),
         # Dispatch opened this reservation to every car category (2026-11-30).
         "all_tiers": await _all_tiers_open(db, trip.id),
         "is_airport": bool(trip.is_airport),
@@ -467,3 +615,58 @@ async def admin_trip_cruise_pays(trip_id: int, db: AsyncSession = Depends(get_db
     """«Paga Cruise»: the rider pays nothing, the card hold is released and
     Cruise pays the driver his share. Only before the fare is collected."""
     return await make_cruise_pay(db, trip_id)
+
+
+# ── The rider's receipt in the panel (owner 2026-12-14, modern trip page:
+# "Recibo de Elena · Ver · PDF"). The SAME dict the rider's own endpoint
+# returns (routers/trips.get_fare_breakdown: the lines add up to the total,
+# services/fare_receipt.py) and the same PDF (services/trip_receipt_doc.py),
+# built as the trip's rider sees it. Read-only.
+
+async def _receipt_viewer(db: AsyncSession, trip: Trip):
+    """The trip's rider (the receipt is his), or a stand-in with the
+    panel's rights when the trip has none."""
+    if trip.rider_id:
+        user = (await db.execute(select(User).where(User.id == trip.rider_id))).scalar_one_or_none()
+        if user is not None:
+            return user
+    return SimpleNamespace(id=0, role="admin", locale=trip.guest_lang or "es", email=None)
+
+
+async def _panel_receipt(db: AsyncSession, trip_id: int) -> tuple[Trip, dict, object]:
+    trip = (await db.execute(select(Trip).where(Trip.id == trip_id))).scalar_one_or_none()
+    if trip is None:
+        raise HTTPException(404, "Trip not found")
+    viewer = await _receipt_viewer(db, trip)
+    from routers.trips import get_fare_breakdown
+    breakdown = await get_fare_breakdown(trip_id, user=viewer, db=db)
+    # The rider's own address never leaves his app.
+    breakdown.pop("receipt_email_masked", None)
+    return trip, breakdown, viewer
+
+
+@router.get("/admin/trips/{trip_id}/receipt", dependencies=[Depends(_require_dispatch_auth)])
+async def admin_trip_receipt(trip_id: int, db: AsyncSession = Depends(get_db)):
+    trip, breakdown, _ = await _panel_receipt(db, trip_id)
+    status = (trip.status or "").lower()
+    return {**breakdown, "ended": status == "completed" or status.startswith("cancel")}
+
+
+@router.get("/admin/trips/{trip_id}/receipt.pdf", dependencies=[Depends(_require_dispatch_auth)])
+async def admin_trip_receipt_pdf(trip_id: int, lang: Optional[str] = None,
+                                 db: AsyncSession = Depends(get_db)):
+    from fastapi import Response
+    from services.trip_receipt_doc import receipt_pdf
+    from utils.helpers import user_lang
+    trip, breakdown, viewer = await _panel_receipt(db, trip_id)
+    status = (trip.status or "").lower()
+    if status != "completed" and not status.startswith("cancel"):
+        raise HTTPException(409, "El recibo sale cuando termine el viaje.")
+    use = lang if lang in ("es", "en") else user_lang(viewer)
+    try:
+        pdf = await asyncio.to_thread(receipt_pdf, breakdown, use)
+    except Exception:
+        logging.exception("[TripPage] receipt PDF for trip %s failed", trip_id)
+        raise HTTPException(503, "El PDF del recibo no está disponible ahora.")
+    return Response(content=pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="recibo_viaje_{trip_id}.pdf"'})

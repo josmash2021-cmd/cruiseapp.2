@@ -252,8 +252,8 @@ async def test_live_speed_and_vip_drivers_near(client, db, test_rider, test_driv
 
 def test_chunk_draws_the_modern_page():
     from pathlib import Path
-    chunk = (Path(__file__).resolve().parents[1] / "dispatch_panel" / "assets"
-             / "trip-page-Cruise2026.js").read_text(encoding="utf-8")
+    from tests.panel_chunks import trip_page_files, trip_page_text
+    chunk = trip_page_text()
     for pin in ("guard-pin trip_page_modern", "guard-pin trip_page_one_timeline",
                 "guard-pin trip_page_chats", "guard-pin trip_page_waybill_card",
                 "guard-pin trip_page_receipt"):

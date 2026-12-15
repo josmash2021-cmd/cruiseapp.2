@@ -225,7 +225,8 @@ async def test_panel_form_sends_price_and_share():
 
 
 async def test_panel_trip_page_raises_the_price():
-    js = _asset("trip-page-Cruise2026.js")
+    from tests.panel_chunks import trip_page_files, trip_page_text
+    js = trip_page_text()
     assert "guard-pin trip_boost" in js
     assert "/admin/trips/${page.id}/boost" in js
     assert "m.can_boost?" in js

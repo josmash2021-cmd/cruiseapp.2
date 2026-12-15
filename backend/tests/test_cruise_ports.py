@@ -261,7 +261,8 @@ def test_panel_chunks_pick_the_cruise_line(tmp_path):
     assert "export{AirlinePicker};" in picker and "export{CruisePortEdit};" in picker
     assert "/admin/trips/${tripId}/cruise-port" in picker
     assert '`cruise:${' in picker, "the new-trip form sends the pick in its airline slot"
-    page = (ASSETS / "trip-page-Cruise2026.js").read_text(encoding="utf-8")
+    from tests.panel_chunks import trip_page_files, trip_page_text
+    page = trip_page_text()
     assert page.count("guard-pin panel_cruise_port_edit") == 1
     assert 'import{CruisePortEdit}from"./airline-picker-Cruise2026.js";' in page
     assert "el(CruisePortEdit,{tripId," in page
@@ -269,7 +270,8 @@ def test_panel_chunks_pick_the_cruise_line(tmp_path):
     import subprocess
     if shutil.which("node") is None:
         pytest.skip("node not installed")
-    for name in ("trip-page-Cruise2026.js", "airline-picker-Cruise2026.js"):
+    from tests.panel_chunks import trip_page_files, trip_page_text
+    for name in (*[p.name for p in trip_page_files()], "airline-picker-Cruise2026.js"):
         copy = tmp_path / (name + ".mjs")
         copy.write_text((ASSETS / name).read_text(encoding="utf-8"), encoding="utf-8")
         r = subprocess.run(["node", "--check", str(copy)], capture_output=True, text=True)

@@ -193,8 +193,8 @@ async def test_not_for_trips_the_rider_does_not_pay(client, db, test_rider):
 
 async def test_the_trip_page_has_the_button():
     from pathlib import Path
-    chunk = (Path(__file__).resolve().parents[1] / "dispatch_panel" / "assets"
-             / "trip-page-Cruise2026.js").read_text(encoding="utf-8")
+    from tests.panel_chunks import trip_page_files, trip_page_text
+    chunk = trip_page_text()
     assert "/cruise-pays" in chunk and "can_cruise_pay" in chunk
 
 

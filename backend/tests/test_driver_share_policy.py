@@ -655,7 +655,8 @@ def test_existing_snapshots_are_kept():
 def test_panel_chunks_carry_the_approval():
     from pathlib import Path
     assets = Path(__file__).resolve().parents[1] / "dispatch_panel" / "assets"
-    page = (assets / "trip-page-Cruise2026.js").read_text(encoding="utf-8")
+    from tests.panel_chunks import trip_page_files, trip_page_text
+    page = trip_page_text()
     assert "guard-pin vip_share_approval" in page
     assert "/vip-approve`" in page and "dry_run:true" in page
     for text in ("Este VIP espera tu aprobación", "el conductor no lo ve todavía",

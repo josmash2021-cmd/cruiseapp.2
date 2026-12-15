@@ -20,7 +20,7 @@ tiene el menú, el rol al arrancar, el warmup y los guard-pins. Exporta
 |---|---|---|---|
 | `/inicio` | home-Cruise2026.js (55K) | `kn` en index-CuQT | routers/admin_home.py |
 | `/viajes`, `/viajes/categoria/:c` | trips-board-Cruise2026.js (63K) | `Ln`/`Mn` | routers/admin_trips_board.py |
-| `/viajes/viaje/:tripId` | trip-page-Cruise2026.js (147K) + trip-route-map-Cruise2026.js | index-B68rRA9U.js (`TripDetailScreen`) | routers/admin_trip_page.py |
+| `/viajes/viaje/:tripId` | trip-page-Cruise2026.js (14K, entrada) + piezas `trip-page-*-Cruise2026.js` (abajo) + trip-route-map-Cruise2026.js | index-B68rRA9U.js (`TripDetailScreen`) | routers/admin_trip_page.py |
 | `/viajes/nuevo` | new-trip-Cruise2026.js (77K) + airline-picker-Cruise2026.js + local-zone-Cruise2026.js | `CreateTripClassic` | routers/admin_new_trip.py, admin.py `POST /admin/trips` |
 | `/mapa` | fleet-map-Cruise2026.js (84K) | index-OW_RZUQk.js (`Bn`) | routers/admin_fleet_map.py |
 | `/pidiendo-ahora` | booking-now-Cruise2026.js | — | services/booking_now.py |
@@ -34,6 +34,26 @@ tiene el menú, el rol al arrancar, el warmup y los guard-pins. Exporta
 | `/alertas`, `/reportes` | — | index-DLYEj9jX.js | admin.py |
 | ediciones de usuario (guardar ficha) | — | users-DWu98l86.js | admin.py `PATCH /admin/users/{id}` |
 | mutaciones de viaje (viejo) | — | trips-BkrykFxk.js | admin.py |
+
+## Página del viaje por secciones
+
+`trip-page-Cruise2026.js` es la entrada (la importa index-B68rRA9U.js y
+exporta `TripPageShell`, `stage`, `isReservation`); cada sección vive en su
+archivo hermano y se importan entre sí. Lee y edita solo la pieza de la
+sección. Las pruebas leen todas juntas (`tests/panel_chunks.py`).
+
+| Archivo | Qué tiene |
+|---|---|
+| trip-page-Cruise2026.js (14K) | `TripPageShell` (arma la página, toma los botones viejos), barra principal, menú Más ⋯, `PILL` |
+| trip-page-util-Cruise2026.js (10K) | `el()`, fechas/horas (`when`, `clock`, `dayClock`, `dur`, `ago`), `ICONS`/`Ico`, `Card`/`Row`/`Avatar`, `CarPic`, `TIER`, `money`, `usePage` (GET /page), `PageCtx`, `stage`, `isReservation` |
+| trip-page-css-Cruise2026.js (11K) | CSS base (clases `tp-`) y `ensureCss()` que inyecta las dos hojas |
+| trip-page-css-modern-Cruise2026.js (25K) | CSS del diseño moderno (`TQ_CSS`, clases `tq-`) |
+| trip-page-map-Cruise2026.js (22K) | `LiveTripMap`, `useLive` (GET /live), ruta del conductor y sugerida, marcadores |
+| trip-page-timeline-Cruise2026.js (11K) | `Steps`, `Stepper`, `buildStory`, `TimelineCard`, duraciones |
+| trip-page-people-Cruise2026.js (12K) | `PersonCard` (pasajero/conductor), `CallDialog`, `WriteDialog`, `ChatsCard` (chats de este viaje) |
+| trip-page-money-Cruise2026.js (26K) | `MoneyCard`, recibo, Que pague Cruise, Subir precio, Cambiar %, `VipApprove` |
+| trip-page-waybill-Cruise2026.js (11K) | `WaybillCard`, `WaybillDialog`, PDF y Enviar al conductor |
+| trip-page-route-Cruise2026.js (11K) | `RouteCard`, aeropuerto/aerolínea, puerto/naviera, `AllTiersCard` (Quién la puede tomar) |
 
 ## Piezas compartidas
 

@@ -16,7 +16,8 @@ from tests.conftest import _make_auth_headers
 from tests.test_dispatch_trip_booking import _dispatch_headers
 
 ASSETS = Path(__file__).resolve().parents[1] / "dispatch_panel" / "assets"
-CHUNK = (ASSETS / "trip-page-Cruise2026.js").read_text(encoding="utf-8")
+from tests.panel_chunks import trip_page_files, trip_page_text  # noqa: E402
+CHUNK = trip_page_text()
 DETAIL = (ASSETS / "index-B68rRA9U.js").read_text(encoding="utf-8")
 
 
@@ -115,7 +116,7 @@ def test_backend_route_registered_once():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_chunks_parse(tmp_path):
-    for name in ("trip-page-Cruise2026.js", "index-B68rRA9U.js"):
+    for name in (*[p.name for p in trip_page_files()], "index-B68rRA9U.js"):
         copy = tmp_path / (name + ".mjs")
         copy.write_text((ASSETS / name).read_text(encoding="utf-8"), encoding="utf-8")
         r = subprocess.run(["node", "--check", str(copy)], capture_output=True, text=True)

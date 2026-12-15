@@ -327,8 +327,8 @@ async def test_same_share_changes_nothing(client, db, test_driver):
 # ── The panel ───────────────────────────────────────────────────────────
 
 async def test_panel_money_card_changes_the_share_and_opens_the_waybill():
-    js = (pathlib.Path(__file__).resolve().parents[1] / "dispatch_panel" / "assets"
-          / "trip-page-Cruise2026.js").read_text(encoding="utf-8")
+    from tests.panel_chunks import trip_page_files, trip_page_text
+    js = trip_page_text()
     assert "guard-pin trip_driver_share" in js
     assert "/admin/trips/${page.id}/driver-share" in js
     assert "dry_run:true" in js

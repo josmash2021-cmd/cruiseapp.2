@@ -50,5 +50,6 @@ def test_a_slow_answer_retries_before_the_old_page():
     home = _read("home-Cruise2026.js")
     assert "if(!data&&failed>=3)return fallback;" in home
     assert "let homeMemo=null;" in home
-    trip = _read("trip-page-Cruise2026.js")
+    from tests.panel_chunks import trip_page_files, trip_page_text
+    trip = trip_page_text()
     assert "if(fails.current>=3)setErr(" in trip

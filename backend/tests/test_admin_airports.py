@@ -172,7 +172,8 @@ ASSETS = BACKEND / "dispatch_panel" / "assets"
 
 
 def test_panel_trip_page_picks_the_airline():
-    chunk = (ASSETS / "trip-page-Cruise2026.js").read_text(encoding="utf-8")
+    from tests.panel_chunks import trip_page_files, trip_page_text
+    chunk = trip_page_text()
     assert 'import{W as apiGet,L as apiPost}from"./index-CuQT_62K.js";' in chunk
     assert "function AirlineDialog(" in chunk and "function AirportStop(" in chunk
     assert "apiPost(`/admin/trips/${tripId}/airport`,{end,airline:pick}" in chunk
@@ -194,7 +195,8 @@ def test_panel_chunks_parse(tmp_path):
     import subprocess
     if shutil.which("node") is None:
         pytest.skip("node not installed")
-    for name in ("trip-page-Cruise2026.js", "airline-picker-Cruise2026.js", "index-B68rRA9U.js"):
+    from tests.panel_chunks import trip_page_files, trip_page_text
+    for name in (*[p.name for p in trip_page_files()], "airline-picker-Cruise2026.js", "index-B68rRA9U.js"):
         copy = tmp_path / (name + ".mjs")
         copy.write_text((ASSETS / name).read_text(encoding="utf-8"), encoding="utf-8")
         r = subprocess.run(["node", "--check", str(copy)], capture_output=True, text=True)

@@ -293,9 +293,11 @@ void main() {
 
     test('the chase zoom glide paces on the ticker dt', () {
       // The dot's frames feed the chase with the TICKER dt; the settle
-      // ticker passes its own ticker dt. Wall clock only marks "a dot frame
-      // just ran", never paces the glide.
+      // ticker runs the same frame on the vsyncs the dot's glide did not
+      // move, on that same dot-ticker dt (kept every vsync, moved or not).
+      // Wall clock never paces the glide.
       // (2026-12-11: the route follower steps first, on the same dt.)
+      // (2026-12-15: one nav frame per vsync, whichever ticker is first.)
       final dotFrame = bodyOf(nav, 'void _onDotFrame() {', maxLen: 500);
       expect(dotFrame.contains('final dt = _dot.lastFrameDtSec;'), isTrue);
       expect(dotFrame.contains('_follower.tick(dt);'), isTrue);

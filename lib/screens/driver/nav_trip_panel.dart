@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
@@ -337,7 +338,23 @@ class _NavTripPanelState extends State<NavTripPanel>
 
   bool get _open => _mode != _Mode.closed;
   bool get _scrim => _mode == _Mode.full || _mode == _Mode.profile;
-  double get _travel => math.max(120.0, (_bodyH ?? _faceH + 420) - _faceH);
+
+  /// The bottom margin the closed panel floats on (8 + the dock inset); it
+  /// melts away as the panel opens.
+  double _dockMargin = 8;
+
+  /// The finger moved the panel before the open body was measured, on a
+  /// guessed travel.
+  bool _travelGuessed = false;
+
+  /// How far the panel's TOP edge rises from closed to open — the finger's
+  /// travel, so the sheet stays under it 1:1 and a release hands the spring
+  /// the finger's own speed (owner 2026-12-15, "el sheet… es como si
+  /// estuviera pesado"). It was the gap between the two heights, which
+  /// counted the margin that melts away as the panel opens: opening the
+  /// options the top rose 0.83 px per px of finger (and floored at 120).
+  double get _travel =>
+      math.max(60.0, (_bodyH ?? _faceH + 420) - _faceH - _dockMargin);
 
   @override
   void initState() {
@@ -510,11 +527,13 @@ class _NavTripPanelState extends State<NavTripPanel>
       });
       widget.onOpenChanged?.call(true);
     }
+    _travelGuessed = _bodyH == null;
     _sheet.value = (_dragFrom - _drag / _travel).clamp(0.0, 1.0);
   }
 
   void _dragEnd(DragEndDetails d) {
     _dragging = false;
+    _travelGuessed = false;
     final v = d.primaryVelocity ?? 0;
     if (!_open) {
       // Never grew: the no-show reveal (or hiding it again).
@@ -547,6 +566,7 @@ class _NavTripPanelState extends State<NavTripPanel>
   /// goes to whichever end it is nearer, never left hanging half way.
   void _dragCancel() {
     _dragging = false;
+    _travelGuessed = false;
     if (!_open) return;
     if (_sheet.value >= 0.5) {
       _settle(true);
@@ -604,6 +624,7 @@ class _NavTripPanelState extends State<NavTripPanel>
     // slider's end and the panel's corners behind it (2026-11-09; same
     // fix as the offer card). iPhone keeps half the home indicator.
     final dockInset = AppPlatform.isAndroid ? bottomPad : bottomPad * 0.5;
+    _dockMargin = 8 + dockInset;
     final open = _open;
 
     // The open body: sized by what it carries; a switch between options,
@@ -665,6 +686,10 @@ class _NavTripPanelState extends State<NavTripPanel>
         final corner = Radius.circular(30 * k);
         final panel = GestureDetector(
           behavior: HitTestBehavior.opaque,
+          // From where the finger came down (owner 2026-12-15, the sheet
+          // felt heavy): the default dropped the first 18 px of every swipe
+          // (the touch slop), so the panel trailed the finger the whole way.
+          dragStartBehavior: DragStartBehavior.down,
           onVerticalDragStart: _dragStart,
           onVerticalDragUpdate: _dragUpdate,
           onVerticalDragEnd: _dragEnd,
@@ -701,6 +726,14 @@ class _NavTripPanelState extends State<NavTripPanel>
                   if (!mounted) return;
                   _faceH = face;
                   _bodyH = grown;
+                  // Mid-drag, the body was just measured: the sheet goes
+                  // where the finger is on the real travel, not on the
+                  // estimate the first frames used.
+                  if (_travelGuessed && _dragging && grown != null) {
+                    _travelGuessed = false;
+                    _sheet.value =
+                        (_dragFrom - _drag / _travel).clamp(0.0, 1.0);
+                  }
                   // The face plus the margins it floats on when closed.
                   final rest = face + 8 + dockInset;
                   if ((rest - _restH).abs() > 0.5) {
@@ -1298,6 +1331,9 @@ class _NavTripPanelState extends State<NavTripPanel>
             physics: const ClampingScrollPhysics(),
           ),
           child: SingleChildScrollView(
+            // A pull down at the top moves the sheet from where the finger
+            // came down, like the panel itself.
+            dragStartBehavior: DragStartBehavior.down,
             // Room between everything (owner 2026-11-03: "expándelo para
             // que esté más espacio y no tan todo junto").
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),

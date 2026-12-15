@@ -515,6 +515,9 @@ class DriverNavViewState extends State<DriverNavView>
   static const _chaseZoomFast = 16.8;
   static const _chaseZoomManeuver = 17.8;
   static const _zoomLerpPerSec = 0.5;
+  // The zoom glide's spring (rad/s) and its velocity (zoom/s).
+  static const _kZoomOmega = 3.0;
+  double _chaseZoomVel = 0;
   // Chase tilt: 52° (same owner drawing as the zoom above).
   static const _chasePitch = 52.0;
 
@@ -761,8 +764,20 @@ class DriverNavViewState extends State<DriverNavView>
     _arrowScreenBearing.value = 0;
   }
 
+  /// The follower's curve under the arrow, on the line with a fix — the
+  /// heading every frame aims the dot at (_onDotTick), and so each fix too
+  /// (owner 2026-12-15): the raw road lock a fix used to aim it at tugged
+  /// the dot toward the raw segment once a second, a whole turn's worth at
+  /// a vertex. Null off the line or before the first fix.
+  double? get _followerAim =>
+      !_offRouteDetached && _follower.active ? _follower.bearing : null;
+
+  /// The follower is still carrying the arrow along the line: the chase
+  /// needs a frame every vsync, whether or not the dot's glide moved.
+  bool get _followerMoving => !_offRouteDetached && _follower.moving;
+
   void _ensureCamSettle() {
-    if (_camBearingSettled && !_pitchGliding) return;
+    if (_camBearingSettled && !_pitchGliding && !_followerMoving) return;
     final t = _camSettleTicker ??= createTicker(_onCamSettleTick);
     if (!t.isActive) {
       _camSettleLast = Duration.zero;
@@ -779,16 +794,36 @@ class DriverNavViewState extends State<DriverNavView>
         _camState != _CamState.following ||
         _overview ||
         !_mapMounted ||
-        (_camBearingSettled && !_pitchGliding)) {
+        (_camBearingSettled && !_pitchGliding && !_followerMoving)) {
       _camSettleTicker?.stop();
       return;
     }
-    // The dot's own frames drive the chase while it moves.
-    if (DateTime.now().difference(_lastChaseFrameAt) <
-        const Duration(milliseconds: 40)) {
-      return;
+    // The nav frame runs once per vsync, whichever ticker gets there first
+    // ([_claimNavFrame]). The dot's ticker only calls it on frames its OWN
+    // glide moved — at its aim, or holding a lead after a braking fix, it
+    // skips frames — and the follower, the heading and the camera skipped
+    // with it: the map froze a frame and lurched on (owner 2026-12-15, "la
+    // cámara no gira fluido"; simulated through a corner, per-frame jumps
+    // of 400–550 m/s² at each skip, 7–14 now). This ticker runs the frame
+    // the dot did not.
+    if (dt > 0) _onDotFrame();
+  }
+
+  /// The vsync whose nav frame already ran.
+  Duration? _navFrameStamp;
+
+  /// True once per vsync: the first of the dot's ticker and the settle
+  /// ticker to ask runs the nav frame, the other skips it. Outside a frame
+  /// (never expected) it always runs.
+  bool _claimNavFrame() {
+    final binding = SchedulerBinding.instance;
+    if (binding.schedulerPhase != SchedulerPhase.transientCallbacks) {
+      return true;
     }
-    if (dt > 0) _chaseFrame(dt);
+    final stamp = binding.currentFrameTimeStamp;
+    if (stamp == _navFrameStamp) return false;
+    _navFrameStamp = stamp;
+    return true;
   }
 
   // ── Route + maneuvers ──
@@ -1759,7 +1794,7 @@ class DriverNavViewState extends State<DriverNavView>
     _updateIncidents(fixLL);
     // Route-tangent heading at EVERY speed while on-route (see above).
     if (onRoute) {
-      final h = _routeHeadingFor(fixLL);
+      final h = _followerAim ?? _routeHeadingFor(fixLL);
       if (h != null) {
         if (_speedMps < 1.0) {
           // Heading freeze (user report: "parado en el semaforo, sin haber
@@ -1836,20 +1871,27 @@ class DriverNavViewState extends State<DriverNavView>
     _renderPos = seed;
   }
 
-  /// Where the dot's own heading aims on the route. Moving, the tangent of
-  /// the follower's rounded path under the arrow — the curve the line draws
+  /// Where the dot's own heading aims on the route: the tangent of the
+  /// follower's rounded path under the arrow — the curve the line draws
   /// (owner 2026-12-14, drawing 6dK7Fr3QhmqTdpcF6dg4Yg): it turns WITH the
   /// arrow's motion through a corner, never ahead of it. The chord to 2 s
   /// ahead that it replaces (2026-12-12) pointed down the new street ~15 m
   /// before the vertex while the arrow still moved along the old one, and
-  /// the arrow slid sideways. Below 2 m/s it keeps the road-lock heading,
-  /// so a car waiting at a light before a turn never pre-rotates. What is
-  /// DRAWN is [_arrowBearing] ([_stepArrowHeading]); this keeps the dot's
-  /// heading on the same curve, so handing back to it never jumps.
+  /// the arrow slid sideways.
+  ///
+  /// At EVERY speed on the line (owner 2026-12-15, "la cámara no gira
+  /// fluido si va girando el conductor"): below 2 m/s this used to hand the
+  /// heading to the road lock — the RAW polyline's segment, which flips by
+  /// the whole turn at its vertex — so a slow corner (a right turn from a
+  /// stop) whipped the camera round at the 120°/s cap and back (simulated
+  /// on Gulfstream Way: 120°/s, 7,339°/s²; now 5°/s, 37°/s²). The curve
+  /// cannot pre-rotate a car waiting at a light: the follower only moves,
+  /// and only turns, when the car does, and parked its tangent stays put.
+  /// Off the line or with no follower fix yet: the road lock, as before.
+  /// What is DRAWN is [_arrowBearing] ([_stepArrowHeading]); this keeps the
+  /// dot's heading on the same curve, so handing back to it never jumps.
   double? _navAimBearing(LatLng onLine) {
-    if (_routePts.length < 2 || _speedMps < 2.0) {
-      return _roadLockBearing;
-    }
+    if (_routePts.length < 2) return _roadLockBearing;
     if (!_offRouteDetached && _follower.active) return _follower.bearing;
     return _roadLockBearing;
   }
@@ -1858,16 +1900,18 @@ class DriverNavViewState extends State<DriverNavView>
   /// the camera writes: toward the follower's curve while it steers, else
   /// toward the dot's heading — at most [_kHeadingMaxDegPerSec], so a
   /// change of source glides and never snaps.
+  ///
+  /// The curve steers whenever the car moves on the line (over the 0.9 m/s
+  /// deadband of [_setSpeed]); stopped, the dot's heading — which was
+  /// aimed at that same curve until the stop, so nothing turns, and which
+  /// still carries the deliberate aims of a parked car (arrival, a new
+  /// plan). It used to hand over under 1.5 m/s (back at 2), to a dot aimed
+  /// at the raw road lock: a slow corner swung round at 120°/s (owner
+  /// 2026-12-15).
   void _stepArrowHeading() {
     final now = DateTime.now();
     final onLine = !_offRouteDetached && _follower.active;
-    if (!onLine) {
-      _followerSteers = false;
-    } else if (_speedMps >= 2.0) {
-      _followerSteers = true;
-    } else if (_speedMps < 1.5) {
-      _followerSteers = false;
-    }
+    _followerSteers = onLine && _speedMps > 0;
     final target = _headingTarget;
     final prev = _headingShown;
     final at = _headingAt;
@@ -3497,8 +3541,12 @@ class DriverNavViewState extends State<DriverNavView>
   /// GoldLocationDot onFrame — unthrottled, repaint-rate. While following,
   /// the marker never moves on screen — the map slides under it — so the
   /// camera is the only thing to write per frame. In freeLook / recentering
-  /// / overview the chase writes nothing at all.
+  /// / overview the chase writes nothing at all. The settle ticker runs it
+  /// too, on the vsyncs the dot's glide did not move ([_onCamSettleTick]);
+  /// either way once per vsync, on the dot ticker's vsync delta (kept every
+  /// frame, moved or not).
   void _onDotFrame() {
+    if (!_claimNavFrame()) return;
     final dt = _dot.lastFrameDtSec;
     // The follower steps first, so this frame's camera already has it —
     // its place AND its heading (the curve's tangent under the arrow).
@@ -3523,16 +3571,27 @@ class DriverNavViewState extends State<DriverNavView>
     final lng = _renderPos?.longitude ?? _dot.lng;
     if (lat == null || lng == null) return;
     _stepPitch();
-    _stepArrowHeading();
-    // Zoom lerps toward its target at ≤0.5/sec — a speed or maneuver change
+    // (The heading already stepped this frame: _onDotFrame, the only
+    // caller, steps it first.)
+    // Zoom glides toward its target at ≤0.5/sec — a speed or maneuver change
     // is felt as a glide, never as a cut. dt is the dot ticker's own vsync
     // delta (already capped at 50 ms), never a wall clock read mid-frame.
+    // Critically damped, not a constant-rate ramp (owner 2026-12-15, "la
+    // cámara no gira fluido si va girando el conductor"): the target flips
+    // as the car passes a maneuver — mid-turn — and the ramp went from
+    // still to 0.5/s in one frame and stopped the same way (30 zoom/s²);
+    // the spring eases in and out (≤ 4.5 zoom/s², 95 % in 1.6 s).
     final target = _zoomTarget();
     final maxStep = _zoomLerpPerSec * dt;
-    if ((_chaseZoom - target).abs() <= maxStep) {
+    final zoomAcc = _kZoomOmega * _kZoomOmega * (target - _chaseZoom) -
+        2 * _kZoomOmega * _chaseZoomVel;
+    _chaseZoomVel = (_chaseZoomVel + zoomAcc * dt)
+        .clamp(-_zoomLerpPerSec, _zoomLerpPerSec)
+        .toDouble();
+    _chaseZoom += (_chaseZoomVel * dt).clamp(-maxStep, maxStep);
+    if ((_chaseZoom - target).abs() < 0.002 && _chaseZoomVel.abs() < 0.01) {
       _chaseZoom = target;
-    } else {
-      _chaseZoom += _chaseZoom < target ? maxStep : -maxStep;
+      _chaseZoomVel = 0;
     }
     // Top padding pushes the focal point well below centre (user spec
     // 2026-09-19: the car rides at ~70% of the screen height so the road
@@ -5630,6 +5689,11 @@ class DriverNavViewState extends State<DriverNavView>
         tint: glassSheetOpenTint,
         // No blurred square around its corners on iOS either.
         roundFrostOnIOS: true,
+        // 3 blurs, not 7 (owner 2026-12-15, "no gira fluido"): this box
+        // sits over the moving map the whole drive, and each extra blur is
+        // one more pass per frame (6.6× → 2.8× its area). Under its 94 %
+        // tint the ≤ 4.1 pt slivers at its 14 pt corners do not show.
+        frostSteps: 3,
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(14),
           topRight: const Radius.circular(14),

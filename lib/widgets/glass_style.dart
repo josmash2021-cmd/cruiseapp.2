@@ -92,6 +92,7 @@ class GlassSurface extends StatelessWidget {
     this.height,
     this.padding,
     this.roundFrostOnIOS = false,
+    this.frostSteps = 7,
   });
 
   final Widget child;
@@ -102,6 +103,14 @@ class GlassSurface extends StatelessWidget {
   /// On iOS, frost the map inside the rounded shape only ([frostStairRects])
   /// instead of across its bounding rectangle — no blurred square corners.
   final bool roundFrostOnIOS;
+
+  /// How many rectangles build that rounded frost ([frostStairRects]). Each
+  /// is a blur of its own over the map, stacked: 7 blur ~6× the surface's
+  /// area every frame the map moves under it. Fewer leave deeper slivers
+  /// along the arcs un-frosted (only the tint covers them) — fine under a
+  /// near-opaque tint and a small radius (14 pt, 3 steps: ≤ 4.1 pt, the
+  /// depth the nav panel's 30 pt corners already have at 7).
+  final int frostSteps;
   final Color? tint;
   final Color? borderColor;
   final double borderWidth;
@@ -141,7 +150,8 @@ class GlassSurface extends StatelessWidget {
               child: LayoutBuilder(
                 builder: (context, c) => Stack(
                   children: [
-                    for (final r in frostStairRects(c.biggest, borderRadius))
+                    for (final r in frostStairRects(c.biggest, borderRadius,
+                        steps: frostSteps))
                       Positioned.fromRect(
                         rect: r,
                         child: ClipRect(

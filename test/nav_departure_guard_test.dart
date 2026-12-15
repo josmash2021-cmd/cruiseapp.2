@@ -7,14 +7,21 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  final nav = File('lib/screens/driver/driver_nav_view.dart').readAsStringSync();
+  final nav = File('lib/screens/driver/driver_nav_view.dart')
+      .readAsStringSync()
+      .replaceAll('\r\n', '\n');
 
   test('top-down at the pickup and the stop, a timed glide both ways', () {
     expect(nav.contains('case NavPanelStage.waitingStop:\n        return 0.0;'),
         isTrue);
     expect(nav.contains('static const _pitchGlideMs = 1400;'), isTrue);
     expect(nav.contains('Curves.easeInOutCubic.transform(t)'), isTrue);
-    expect(nav.contains('(_camBearingSettled && !_pitchGliding)'), isTrue,
+    // (2026-12-15: it also keeps the frames coming while the follower
+    // carries the arrow — test/nav_turn_smoothness_test.)
+    expect(
+        nav.contains(
+            '(_camBearingSettled && !_pitchGliding && !_followerMoving)'),
+        isTrue,
         reason: 'a parked car still glides: the settle ticker drives it');
     // Design D in 3D (owner 2026-12-14): the badge paints its own
     // perspective from the live pitch, which follows every glide.

@@ -131,6 +131,13 @@ class RouteFollower {
   /// On the route with a position to draw.
   bool get active => _onRoute && _shownS != null && _s.length >= 2;
 
+  /// [active] and still going somewhere: the drawn car moves, or its aim
+  /// does (the driver's speed, until the guess stops growing). A screen
+  /// that steps the follower only on frames when something else moved has
+  /// to keep its frames coming while this is true; parked, it is false and
+  /// nothing needs a frame.
+  bool get moving => active && (_u > 0.3 || _aimSpeed(_now()) > 0.3);
+
   /// The drawn position, or null when not [active].
   LatLng? get position {
     final s = _shownS;

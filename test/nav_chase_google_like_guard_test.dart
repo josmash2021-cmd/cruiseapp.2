@@ -29,12 +29,20 @@ void main() {
         reason: 'camera = arrow: on screen the arrow always points up');
   });
 
-  test('the arrow heading is continuous through corners, frozen when slow', () {
+  test('the arrow heading is continuous through corners, held when stopped', () {
     final aim = nav.substring(nav.indexOf('double? _navAimBearing(LatLng onLine) {'));
     final body = aim.substring(0, 400);
-    expect(body, contains('_speedMps < 2.0) {'),
-        reason: 'no pre-rotation waiting at a light before a turn');
-    expect(body, contains('return _roadLockBearing;'));
+    // Owner 2026-12-15 ("la cámara no gira fluido si va girando el
+    // conductor"): under 2 m/s this handed the heading to the road lock —
+    // the RAW segment, which flips by the whole turn at its vertex — and a
+    // slow corner whipped the camera at 120°/s; parked at a light it
+    // drifted ~15°. On the line the follower's curve now speaks at every
+    // speed: it only moves (and turns) when the car does, so it cannot
+    // pre-rotate a car waiting at a light (test/nav_turn_smoothness_test).
+    expect(body, isNot(contains('_speedMps')),
+        reason: 'no speed gate back to the raw road lock');
+    expect(body, contains('return _roadLockBearing;'),
+        reason: 'off the line / before the follower has a fix');
     // Owner 2026-12-14 (drawing 6dK7Fr3QhmqTdpcF6dg4Yg, "la flecha apunta
     // según la curva por donde va"): the 2026-12-12 chord to 2 s ahead
     // pointed down the new street ~15 m before the corner while the arrow
@@ -50,8 +58,10 @@ void main() {
     final step = nav.substring(nav.indexOf('void _stepArrowHeading() {'));
     expect(step.substring(0, 1200), contains('diff.clamp(-step, step)'),
         reason: 'a slew limit, not a spring: it never overshoots or turns back');
-    expect(step.substring(0, 1200), contains('_speedMps < 1.5'),
-        reason: 'parked hands back to the road lock, with a hysteresis');
+    expect(step.substring(0, 1200),
+        contains('_followerSteers = onLine && _speedMps > 0;'),
+        reason: 'the curve steers whenever the car moves on the line; '
+            'stopped, the dot — aimed at that same curve — holds');
     expect(nav.replaceAll('\r\n', '\n'), contains('bearing: onRoute\n            ? _navAimBearing(display)\n            : (_offRouteDetached ? course : measuredCourseDeg(pos)),'),
         reason: 'the 1 Hz fix and the per-frame tick feed the SAME heading — '
             'two sources tugging is a swing-and-back of its own');

@@ -3,8 +3,8 @@ https://claude.ai/artifact/3PRGKiMqbLtYVhYC8DdG5H): tiles, tabs, the list
 grouped by the pickup's own day and a detail panel per reservation.
 
   GET /admin/reservations/board?tab=&state=&q=
-      tab    proximas | sin_conductor | con_conductor | en_curso |
-             completadas | canceladas
+      tab    proximas | sin_conductor | con_conductor | por_aprobar |
+             en_curso | completadas | canceladas
       state  all | AL | FL          (services/market_area.py)
       q      rider / driver name, phone or #trip
       → tiles, every tab's count, the per-state count of "próximas" and the
@@ -13,10 +13,22 @@ grouped by the pickup's own day and a detail panel per reservation.
       → approved, active drivers for "Ofrecer a un conductor", the online
         ones first, then by straight distance to the pickup
 
+Modern page (owner 2026-12-14, approved drawing panel_redesign/reservas):
+"Por aprobar VIP" is its own tab (a VIP the owner has not approved yet,
+CLAUDE.md #136: no driver sees it), `kpis` feeds the five numbers on top,
+and every row carries what the cards and the 36-hour timeline draw — the
+rider's and the driver's photo (+ where the face is, #87), the category
+picture's key, the airport / port end the way the apps write it (#85,
+#134), when the server offers it (`offer_at`) and when its driver must be
+online (`online_by`, #103), the pickup's wall clock for "Cambiar hora"
+(POST /admin/trips/{id}/reschedule, routers/admin_reschedule.py) and the
+payment. All in batched reads: never one query per row. `counts` and
+`tiles` keep the shape the first page read; `tab_counts` has every tab.
+
 Read-only. Every action the page offers goes through the endpoints that
 already exist: POST /admin/trips/{id}/reassign (rule #88: "Avisar a los
-conductores" = mode nearest, "Ofrecer a un conductor" = mode driver) and
-POST /admin/trips/{id}/cancel.
+conductores" = mode nearest, "Ofrecer a un conductor" = mode driver),
+POST /admin/trips/{id}/reschedule and POST /admin/trips/{id}/cancel.
 
 The times the page promises are the server's own rules, not guesses:
   * a reservation nobody took is offered by the dispatcher 1 h before the
@@ -47,15 +59,24 @@ from models.database import DispatchOffer, RiderPaymentMethod, Trip, User, Vehic
 from routers.admin_home import _aware, _iso, _ok, _short_name, _tier, _user_short
 from routers.admin_trip_page import _card_label
 from routers.admin_trips_board import _airline, _cancel_by
-from services import airports, local_zone
+from services import airports, cruise_ports, local_zone, photo_face
+from services.airports_data import AIRPORTS
+from services.cruise_ports_data import CRUISE_PORTS
 from services.driver_share_policy import is_waiting_vip_approval
 from services.market_area import market_of
-from utils.helpers import ACTIVE_ACCOUNT_STATUSES, _resolve_rider_display, is_real_reservation
+from services.vehicle_tiers import normalize_tier
+from utils.helpers import (ACTIVE_ACCOUNT_STATUSES, _abs_photo_url, _resolve_rider_display,
+                           is_real_reservation)
 from utils.security import _require_dispatch_auth
 
 router = APIRouter()
 
-TABS = ("proximas", "sin_conductor", "con_conductor", "en_curso", "completadas", "canceladas")
+TABS = ("proximas", "sin_conductor", "con_conductor", "por_aprobar", "en_curso", "completadas",
+        "canceladas")
+# `counts` keeps the six tabs the first page read; `tab_counts` has them all.
+_LEGACY_TABS = ("proximas", "sin_conductor", "con_conductor", "en_curso", "completadas", "canceladas")
+_UPCOMING = ("sin_conductor", "con_conductor", "por_aprobar")
+_RESCHEDULABLE = ("scheduled", "scheduled_accepted", "scheduled_active")  # admin_reschedule.py
 STATES = ("all", "AL", "FL")
 _RESERVED = ("scheduled", "scheduled_accepted", "scheduled_active")
 _ON_THE_WAY = ("accepted", "driver_en_route", "arrived", "in_trip")
@@ -72,6 +93,14 @@ _DOW_FULL = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "d
 _MON = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 _COUNTRY = ("USA", "US", "UNITED STATES", "ESTADOS UNIDOS")
 _STATE_ZIP = re.compile(r"^([A-Z]{2})(\s+\d{5}(-\d{4})?)?$")
+# The category pictures the panel shows (backend/static/tiers/<key>.png,
+# the app's own) and their names.
+_TIER_LABEL = {"standard": "Standard", "compact": "Compact", "electric_pro": "Electric Pro",
+               "premium": "Premium", "vip": "VIP"}
+_PAY_LABEL = {"cruise_cash": "Cruise Cash", "dispatch_courtesy": "Paga Cruise",
+              "platform_courtesy": "Cortesía de Cruise", "review_test": "Prueba"}
+_TERMINAL_WORDS = ("terminal", "concourse")
+_AIRPORT_SUFFIXES = (" International", " Intl", " Regional")
 
 
 # ── Small helpers ───────────────────────────────────────────────────────────
@@ -136,12 +165,13 @@ def _kind(t: Trip, now: datetime) -> Optional[str]:
     sched = _aware(t.scheduled_at)
     if sched is None or not is_real_reservation(t):
         return None
-    if t.status in _RESERVED:
+    if t.status in _RESERVED or t.status == "requested":   # requested = the scheduler's live search
         if sched < now - _BEHIND:
             return None
-        return "con_conductor" if t.driver_id else "sin_conductor"
-    if t.status == "requested":   # the scheduler put it in live search
-        return "sin_conductor" if sched >= now - _BEHIND else None
+        if t.driver_id:
+            return "con_conductor"
+        # A VIP the owner has not approved yet: no driver sees it (#136).
+        return "por_aprobar" if is_waiting_vip_approval(t) else "sin_conductor"
     if t.status in _ON_THE_WAY:
         return "en_curso"
     if t.status == "completed":
@@ -152,7 +182,94 @@ def _kind(t: Trip, now: datetime) -> Optional[str]:
 
 
 def _tabs_of(kind: str) -> list[str]:
-    return [kind, "proximas"] if kind in ("sin_conductor", "con_conductor") else [kind]
+    return [kind, "proximas"] if kind in _UPCOMING else [kind]
+
+
+def _airport_short(code: str) -> str:
+    """'Miami Intl' -> 'Miami'; 'Birmingham-Shuttlesworth Intl' -> 'Birmingham-Shuttlesworth'."""
+    name = (AIRPORTS.get(code) or {}).get("name") or code
+    for suffix in _AIRPORT_SUFFIXES:
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _port_id(t: Trip, end: str) -> Optional[str]:
+    """The cruise port at one end (#134): its label in the address, else the
+    port's land holding the point."""
+    parsed = cruise_ports.parse_label(getattr(t, f"{end}_address", None))
+    if parsed is not None:
+        return parsed["port"]
+    return cruise_ports.port_at(getattr(t, f"{end}_lat", None), getattr(t, f"{end}_lng", None))
+
+
+def _end_place(t: Trip, end: str, air_end: Optional[str], name: str, city: str) -> dict:
+    """What a card writes for one end: the airport or the port the way the
+    apps write it ('MIA · Concourse D — American Airlines', 'BHM · Delta Air
+    Lines', 'PortMiami · Terminal A — Royal Caribbean'), else the place and
+    its city."""
+    addr = (getattr(t, f"{end}_address", None) or "").strip()
+    code = (t.airport_code or "").strip().upper()
+    if code and air_end == end:
+        short = _airport_short(code)
+        parsed = airports.parse_label(addr)
+        if parsed is None:
+            label = f"Aeropuerto {code}"
+        else:
+            place, airline = (parsed["place"] or "").strip(), parsed["airline"]
+            if any(w in place.lower() for w in _TERMINAL_WORDS):
+                label = f"{code} · {place}" + (f" — {airline}" if airline else "")
+            else:
+                label = f"{code} · {airline or place or short}"
+        return {"label": label, "sub": short, "kind": "airport", "code": code}
+    pid = _port_id(t, end)
+    if pid is not None:
+        port = CRUISE_PORTS[pid]
+        label = addr if cruise_ports.parse_label(addr) is not None else port["name"]
+        return {"label": label, "sub": port["city"], "kind": "port", "code": port["name"]}
+    return {"label": name, "sub": city, "kind": None, "code": None}
+
+
+def _terminal_code(t: Trip) -> Optional[str]:
+    """'MIA' / 'PortMiami' for the "Aeropuerto o puerto" number, else None."""
+    if t.airport_code or t.is_airport:
+        return (t.airport_code or "").strip().upper() or "Aeropuerto"
+    for end in ("pickup", "dropoff"):
+        pid = _port_id(t, end)
+        if pid is not None:
+            return CRUISE_PORTS[pid]["name"]
+    return None
+
+
+def _payment(t: Trip, card: Optional[str]) -> Optional[str]:
+    """Who pays: the card on file ('Visa •••• 4242'), Cruise or the rider's
+    Cruise Cash. None when the rider pays with a card the server does not
+    know (a wallet, a web booking): never a guess."""
+    return _PAY_LABEL.get((t.funding_source or "rider"), card)
+
+
+def _photo(u: Optional[User]) -> Optional[str]:
+    raw = getattr(u, "photo_url", None) if u is not None else None
+    return (_abs_photo_url(raw) or None) if raw else None
+
+
+def _plate_state(v, u) -> Optional[str]:
+    """Same order as the rider's plate drawing (trips._plate_state, #108)."""
+    for raw in (getattr(v, "plate_state", None), getattr(u, "plate_state", None),
+                getattr(u, "drive_state", None)):
+        st = (raw or "").strip().upper()
+        if len(st) == 2 and st.isalpha():
+            return st
+    return None
+
+
+def _when_txt(at: datetime, t: Trip, now: datetime, zones: dict) -> dict:
+    zone = _zone(t, zones)
+    local = at.astimezone(zone)
+    d = (local.date() - now.astimezone(zone).date()).days
+    return {"day": "Hoy" if d == 0 else "Mañana" if d == 1 else
+            f"{_DOW_FULL[local.weekday()]} {local.day} {_MON[local.month - 1]}",
+            "time": f"{_clock(local)} {local.tzname() or ''}".strip()}
 
 
 def _search_text(t: Trip, rider_name: str, rider_phone: str, driver: Optional[User]) -> str:
@@ -188,14 +305,13 @@ async def reservations_board(tab: str = Query("proximas"), state: str = Query("a
     zones: dict = {}
     states_count = {"all": 0, "AL": 0, "FL": 0}
     counts = {k: 0 for k in TABS}
-    mine: list[tuple[Trip, str, str]] = []      # (trip, kind, market)
     in_state: list[tuple[Trip, str]] = []
     for t in trips:
         kind = _kind(t, now)
         if kind is None:
             continue
         market = market_of(t.pickup_lat, t.pickup_lng) or "other"
-        if kind in ("sin_conductor", "con_conductor"):
+        if kind in _UPCOMING:
             states_count["all"] += 1
             if market in states_count:
                 states_count[market] += 1
@@ -211,21 +327,32 @@ async def reservations_board(tab: str = Query("proximas"), state: str = Query("a
              .scalars().all()} if ids else {}
 
     # Tiles (the asked state, every tab).
-    open_n = soon_n = held_n = held_on = today_n = air_n = 0
+    open_n = soon_n = held_n = held_on = held_late = vip_n = today_n = air_n = term_n = 0
     next_at: Optional[tuple[datetime, Trip]] = None
+    open_next: Optional[datetime] = None
+    vip_next: Optional[tuple[datetime, Trip]] = None
     air_codes: dict[str, int] = {}
+    term_codes: dict[str, int] = {}
     for t, kind in in_state:
         sched = _aware(t.scheduled_at)
         if kind == "sin_conductor":
             open_n += 1
             if now - timedelta(minutes=5) <= sched <= now + _SOON:
                 soon_n += 1
+            if open_next is None or sched < open_next:
+                open_next = sched
         elif kind == "con_conductor":
             held_n += 1
             drv = users.get(t.driver_id)
             if drv is not None and drv.is_online:
                 held_on += 1
-        if kind in ("sin_conductor", "con_conductor", "en_curso"):
+            elif now >= sched - _ONLINE_LEAD:
+                held_late += 1          # past "Debe conectarse antes de…" and still offline
+        elif kind == "por_aprobar":
+            vip_n += 1
+            if vip_next is None or sched < vip_next[0]:
+                vip_next = (sched, t)
+        if kind in _UPCOMING + ("en_curso",):
             zone = _zone(t, zones)
             if sched.astimezone(zone).date() == now.astimezone(zone).date():
                 today_n += 1
@@ -235,20 +362,35 @@ async def reservations_board(tab: str = Query("proximas"), state: str = Query("a
             air_n += 1
             code = (t.airport_code or "").strip().upper() or "Aeropuerto"
             air_codes[code] = air_codes.get(code, 0) + 1
-    next_txt = None
-    if next_at is not None:
-        zone = _zone(next_at[1], zones)
-        local = next_at[0].astimezone(zone)
-        d = (local.date() - now.astimezone(zone).date()).days
-        next_txt = {"day": "Hoy" if d == 0 else "Mañana" if d == 1 else
-                    f"{_DOW_FULL[local.weekday()]} {local.day} {_MON[local.month - 1]}",
-                    "time": f"{_clock(local)} {local.tzname() or ''}".strip()}
+        if kind in _UPCOMING:
+            code = _terminal_code(t)
+            if code:
+                term_n += 1
+                term_codes[code] = term_codes.get(code, 0) + 1
+    next_txt = _when_txt(next_at[0], next_at[1], now, zones) if next_at is not None else None
+    vip_txt = None
+    if vip_next is not None:
+        sched, t = vip_next
+        place = _terminal_code(t) or _name_city(t.pickup_address, t, False)[1] \
+            or _name_city(t.pickup_address, t, False)[0]
+        vip_txt = {**_when_txt(sched, t, now, zones), "place": place or None}
+
+    def _codes(d: dict) -> list[dict]:
+        return [{"code": c, "n": n} for c, n in sorted(d.items(), key=lambda x: (-x[1], x[0]))]
     tiles = {
         "sin_conductor": {"n": open_n, "soon": soon_n},
         "con_conductor": {"n": held_n, "online": held_on, "offline": held_n - held_on},
         "hoy": {"n": today_n, "next": next_txt},
-        "aeropuerto": {"n": air_n, "codes": [{"code": c, "n": n} for c, n in
-                                              sorted(air_codes.items(), key=lambda x: (-x[1], x[0]))]},
+        "aeropuerto": {"n": air_n, "codes": _codes(air_codes)},
+    }
+    # The five numbers of the modern page (owner 2026-12-14).
+    kpis = {
+        "sin_conductor": {"n": open_n, "soon": soon_n, "next_at": _iso(open_next)},
+        "con_conductor": {"n": held_n, "online": held_on, "offline": held_n - held_on,
+                          "late": held_late},
+        "por_aprobar": {"n": vip_n, "next": vip_txt},
+        "hoy": {"n": today_n, "next": next_txt},
+        "terminal": {"n": term_n, "codes": _codes(term_codes)},
     }
 
     # The asked tab's rows.
@@ -315,20 +457,43 @@ async def reservations_board(tab: str = Query("proximas"), state: str = Query("a
     from services.reservation_all_tiers import open_ids as _all_tier_ids
     all_tiers = await _all_tier_ids(db, trip_ids) if trip_ids else set()
 
+    # The drivers' active cars (one read) and where the face is in each
+    # photo the cards show (one AppConfig read, rule #87).
+    people = {x for t, _ in rows_src for x in (t.rider_id, t.driver_id, t.scheduled_target_driver_id) if x}
+    held_by = {t.driver_id for t, _ in rows_src if t.driver_id}
+    cars: dict[int, Vehicle] = {}
+    if held_by:
+        for v in (await db.execute(select(Vehicle).where(
+                Vehicle.user_id.in_(held_by), Vehicle.is_active.is_(True))
+                .order_by(Vehicle.id.desc()))).scalars().all():
+            cars.setdefault(v.user_id, v)
+    faces: dict = {}
+    photos = {uid: users[uid].photo_url for uid in people if uid in users and users[uid].photo_url}
+    if photos:
+        try:
+            faces = await photo_face.faces_for(db, photos)
+        except Exception as exc:          # the photo just shows centred
+            logging.warning("[Reservations] photo faces unavailable: %s", exc)
+
     groups: list[dict] = []
     for t, kind in rows_src:
-        row = _row(t, kind, now, zones, users, done_trips, cards, taken, history, confirming)
+        row = _row(t, kind, now, zones, users, done_trips, cards, taken, history, confirming,
+                   cars=cars, faces=faces)
         row["all_tiers"] = t.id in all_tiers
         if not groups or groups[-1]["key"] != row["day_key"]:
             groups.append({"key": row["day_key"], "day": row["day_label"], "rows": []})
         groups[-1]["rows"].append(row)
 
     return {"now": _iso(now), "tab": tab, "state": state, "states": states_count,
-            "counts": counts, "tiles": tiles, "groups": groups}
+            "counts": {k: counts[k] for k in _LEGACY_TABS}, "tab_counts": counts,
+            "tiles": tiles, "kpis": kpis, "groups": groups}
 
 
 def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips: dict,
-         cards: dict, taken: dict, history: bool, confirming: frozenset | set = frozenset()) -> dict:
+         cards: dict, taken: dict, history: bool, confirming: frozenset | set = frozenset(),
+         cars: Optional[dict] = None, faces: Optional[dict] = None) -> dict:
+    cars = cars or {}
+    faces = faces or {}
     sched = _aware(t.scheduled_at)
     zone = _zone(t, zones)
     local = sched.astimezone(zone)
@@ -370,21 +535,35 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
         "female": bool(rider_user is not None and not guest
                        and (rider_user.gender or "").lower() in ("female", "f", "mujer", "femenino")),
         "card": cards.get(t.rider_id) if not guest and (t.funding_source or "rider") == "rider" else None,
+        "photo": _photo(rider_user) if not guest else None,
+        "photo_face": faces.get(rider_user.id) if rider_user is not None and not guest else None,
     }
     drv = users.get(t.driver_id) if t.driver_id else None
     driver = None
+    driver_more = None
     if drv is not None:
         driver = {"id": drv.id, "name": _user_short(drv) or "Conductor", "online": bool(drv.is_online),
                   "phone": drv.phone or None}
+        v = cars.get(drv.id)
+        driver_more = {
+            "photo": _photo(drv), "photo_face": faces.get(drv.id),
+            "rating": round(float(drv.average_rating), 2) if drv.average_rating else None,
+            "car": " ".join(str(x) for x in (v.make, v.model) if x) if v is not None else None,
+            "color": (v.color or None) if v is not None else None,
+            "plate": (v.plate or None) if v is not None else None,
+            "plate_state": _plate_state(v, drv),
+        }
     target = users.get(t.scheduled_target_driver_id) if t.scheduled_target_driver_id else None
 
     # The pill and its note: only what the server will really do.
     pill, tone, note = "", "gray", None
     online_by = sched - _ONLINE_LEAD
+    offer_at = _dispatch_at(t, sched) if kind in ("sin_conductor", "por_aprobar") \
+        and t.status == "scheduled" else None
     # A VIP waiting for the owner's approval of the driver's % (2026-12-14):
     # nothing is offered or pushed until «Aprobar y enviar».
-    vip_pending = is_waiting_vip_approval(t)
-    if kind == "sin_conductor" and vip_pending:
+    vip_pending = is_waiting_vip_approval(t) and kind == "por_aprobar"
+    if kind == "por_aprobar":
         pill, tone = "Por aprobar", "gold"
         note = "VIP: el conductor no la ve hasta que apruebes su % en la página del viaje"
     elif kind == "sin_conductor":
@@ -439,11 +618,17 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
     if target is not None and kind == "sin_conductor":
         steps.append({"t": f"Ofrecida a {_user_short(target) or 'un conductor'}",
                       "w": at(t.updated_at), "state": "done"})
-    if kind == "sin_conductor":
+    if kind in ("sin_conductor", "por_aprobar"):
         when = _dispatch_at(t, sched)
         steps.append({"t": "Se ofrece al conductor más cercano en línea",
                       "w": at(when), "state": "later" if vip_pending else "done" if when <= now else "next",
                       "sub": "1 h antes" if sched - when <= timedelta(minutes=60) else "2 h antes"})
+        if t.status == "scheduled":
+            # Whoever takes it then lives by the reservation rules (#103).
+            steps.append({"t": "Quien la tome debe estar en línea", "w": at(online_by),
+                          "state": "later", "sub": "30 min antes"})
+            steps.append({"t": "Oferta para salir a recogerla", "w": None, "state": "later",
+                          "sub": "cuando le toca salir · 15 a 60 min antes"})
     elif kind == "con_conductor":
         steps.append({"t": f"{driver['name'] if driver else 'Su conductor'} tiene que estar en línea",
                       "w": at(online_by), "state": "done" if now >= online_by else "next",
@@ -470,6 +655,26 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
                 s["state"] = "next"
                 break
 
+    # The card's chip says where the reservation stands; its note what the
+    # server does next (the detail keeps `pill` and `note`).
+    if kind == "sin_conductor":
+        chip, chip_tone = (pill, tone) if t.status == "requested" or target is not None \
+            else ("Sin conductor", "red")
+        card_note = note
+    elif kind == "con_conductor":
+        chip, chip_tone = "Con conductor", "green"
+        card_note = (f"En línea antes de las {_clock(online_by.astimezone(zone))}"
+                     if pill == "Conductor asignado" else pill)
+    elif kind == "por_aprobar":
+        chip, chip_tone = "Por aprobar VIP", "vip"
+        card_note = "Aprueba el % para ofrecerla"
+    else:
+        chip, chip_tone, card_note = pill, tone, note
+
+    tier_key = normalize_tier(t.vehicle_type)
+    pick_place = _end_place(t, "pickup", end, frm, frm_city)
+    drop_place = _end_place(t, "dropoff", end, to, to_city)
+    upcoming = kind in _UPCOMING
     miles = t.quoted_distance_miles if t.quoted_distance_miles is not None else t.distance
     return {
         "id": t.id, "status": t.status, "kind": kind,
@@ -485,11 +690,22 @@ def _row(t: Trip, kind: str, now: datetime, zones: dict, users: dict, done_trips
         "minutes_trip": int(round(float(t.duration))) if t.duration else None,
         "miles": round(float(miles), 1) if miles else None,
         "rider": rider, "driver": driver,
-        "target": {"id": target.id, "name": _user_short(target)} if target is not None else None,
+        "target": {"id": target.id, "name": _user_short(target), "photo": _photo(target),
+                   "photo_face": faces.get(target.id)} if target is not None else None,
         "pill": {"text": pill, "tone": tone}, "note": note, "steps": steps,
         "vip_pending": vip_pending,
         "can_offer": kind in ("sin_conductor", "con_conductor") and not vip_pending,
-        "can_cancel": kind in ("sin_conductor", "con_conductor"),
+        "can_cancel": kind in _UPCOMING,
+        "can_reschedule": kind in _UPCOMING and t.status in _RESCHEDULABLE,
+        # The modern page (owner 2026-12-14): cards, timeline and detail.
+        "chip": {"text": chip, "tone": chip_tone}, "card_note": card_note,
+        "tier_key": tier_key, "tier_label": _TIER_LABEL.get(tier_key, tier_key.title()),
+        "from_label": pick_place["label"], "from_sub": pick_place["sub"], "from_kind": pick_place["kind"],
+        "to_label": drop_place["label"], "to_sub": drop_place["sub"], "to_kind": drop_place["kind"],
+        "offer_at": _iso(offer_at), "online_by": _iso(online_by) if upcoming else None,
+        "pickup_local": local.strftime("%Y-%m-%dT%H:%M"),
+        "payment": _payment(t, rider["card"]),
+        "driver_more": driver_more,
     }
 
 
@@ -549,6 +765,7 @@ async def reservation_drivers(trip_id: int, q: str = Query("", max_length=60),
         v = cars.get(d.id)
         out.append({
             "id": d.id, "name": _user_short(d) or f"#{d.id}", "online": bool(d.is_online),
+            "photo": _photo(d),
             "miles": round(km * 0.621371, 1) if km is not None else None,
             "same_state": bool(market and d_market == market),
             "car": " ".join(str(x) for x in (v.make, v.model) if x) if v is not None else None,

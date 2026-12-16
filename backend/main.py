@@ -1661,6 +1661,18 @@ app.mount(
     name="static",
 )
 
+# The ad screen on the tablet behind the front seat (owner 2026-12-16):
+# /tablet/ answers its index.html so the kiosk's start URL sits inside the
+# service worker's scope and the screen boots with no internet.
+app.mount(
+    "/tablet",
+    StaticFiles(
+        directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "tablet"),
+        html=True,
+    ),
+    name="tablet_screen",
+)
+
 # Serve the dispatch admin panel (Flutter web build lives in dispatch_panel/).
 # html=True makes /panel and /panel/ answer index.html; the app uses hash
 # routing, so there are no deep links to rewrite.
@@ -1729,6 +1741,9 @@ _LANDING_PATHS = ("/drive", "/open-app")
 # browser ran none of it and the link opened a dead page (owner
 # 2026-12-13: "ya no se ve cuando abren el link").
 _SHARE_PAGE_PATHS = ("/track/",)
+# The ad screen in the car (/tablet/, 2026-12-16): its own inline style and
+# script, its service worker and manifest, images and font from this host.
+_TABLET_PATHS = ("/tablet",)
 
 
 def _security_headers_for(path: str, method: str) -> list[tuple[bytes, bytes]]:
@@ -1801,6 +1816,18 @@ def _security_headers_for(path: str, method: str) -> list[tuple[bytes, bytes]]:
             "connect-src 'self' https://*.mapbox.com; "
             "frame-ancestors 'none'"
         )
+    elif any(path.startswith(p) for p in _TABLET_PATHS):
+        csp = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; "
+            "font-src 'self'; "
+            "worker-src 'self'; "
+            "manifest-src 'self'; "
+            "connect-src 'self'; "
+            "frame-ancestors 'none'"
+        )
     else:
         csp = "default-src 'none'; frame-ancestors 'none'"
     hdrs += [
@@ -1860,6 +1887,7 @@ def _is_static_get_path(path: str) -> bool:
     return (
         path.startswith("/panel")
         or path.startswith("/static/")
+        or path.startswith("/tablet")
         or path.startswith("/uploads")
         or path.startswith("/dispatch")
     )

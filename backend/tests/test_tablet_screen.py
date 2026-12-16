@@ -1,0 +1,92 @@
+"""The ad screen on the tablet behind the front seat (owner 2026-12-16: "una
+tablet de publicidad marca Lenovo… que muestre la página de reserva de Cruise
+y cómo se ve en el teléfono, publicidad de descarga y de no pierdas la
+promoción de $10 en tu primer viaje").
+
+/tablet/ is the kiosk's start URL: it has to answer the page (inside the
+service worker's scope, so the screen boots with no internet), run its own
+inline script under a CSP of its own, and every file the worker keeps for
+offline has to exist — one missing file used to be enough for cache.addAll
+to keep nothing."""
+import re
+from pathlib import Path
+
+import pytest
+
+from main import _security_headers_for
+
+_DIR = Path(__file__).resolve().parents[1] / "static" / "tablet"
+_PAGE = (_DIR / "index.html").read_text(encoding="utf-8")
+_SW = (_DIR / "sw.js").read_text(encoding="utf-8")
+
+
+def _csp(path):
+    return dict(_security_headers_for(path, "GET"))[b"content-security-policy"].decode()
+
+
+@pytest.mark.asyncio
+async def test_the_kiosk_url_answers_the_page(client):
+    r = await client.get("/tablet/")
+    assert r.status_code == 200
+    assert "s-promo" in r.text
+    bare = await client.get("/tablet", follow_redirects=False)
+    assert bare.status_code in (301, 302, 307, 308)
+    assert bare.headers["location"].endswith("/tablet/")
+    sw = await client.get("/tablet/sw.js")
+    assert sw.status_code == 200
+    assert "javascript" in sw.headers["content-type"]
+
+
+def test_its_csp_runs_the_page_and_its_worker():
+    csp = _csp("/tablet/")
+    assert "script-src 'self' 'unsafe-inline'" in csp
+    assert "style-src 'self' 'unsafe-inline'" in csp
+    assert "worker-src 'self'" in csp
+    assert "frame-ancestors 'none'" in csp
+    # The rest of the API keeps its strict default.
+    assert _csp("/something-else") == "default-src 'none'; frame-ancestors 'none'"
+
+
+def test_every_file_kept_for_offline_exists():
+    files = re.search(r"var FILES = \[(.*?)\];", _SW, re.S).group(1)
+    static = Path(__file__).resolve().parents[1] / "static"
+    for f in re.findall(r"'([^']+)'", files):
+        if f == "./":
+            continue
+        p = static / f[len("/static/"):] if f.startswith("/static/") else _DIR / f
+        assert p.exists(), f
+
+
+def test_every_image_the_page_shows_exists():
+    static = Path(__file__).resolve().parents[1] / "static"
+    for src in re.findall(r'src="([^"]+)"', _PAGE):
+        p = static / src[len("/static/"):] if src.startswith("/static/") else _DIR / src
+        assert p.exists(), src
+
+
+def test_both_languages_for_every_line():
+    # A line with only one language would go blank in the other loop.
+    from html.parser import HTMLParser
+
+    tags = []
+
+    class _P(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            a = dict(attrs)
+            if "data-es" in a or "data-en" in a:
+                tags.append(a)
+
+    _P().feed(_PAGE)
+    assert len(tags) > 20
+    for a in tags:
+        assert a.get("data-en"), a
+        assert a.get("data-es"), a
+
+
+def test_the_promo_says_only_what_the_server_does():
+    # Rule #69: $10 off the first ride, new riders, one use, applied by
+    # itself. Instant rides are paused for riders (rule #99): nothing on the
+    # screen may promise a ride "now".
+    assert "$10 de descuento" in _PAGE and "$10 off" in _PAGE
+    assert "Solo cuentas nuevas" in _PAGE
+    assert "Ahora o con reserva" not in _PAGE

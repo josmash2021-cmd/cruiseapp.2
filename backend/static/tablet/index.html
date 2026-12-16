@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07070A">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="img/logo.png">
+<title>Cruise</title>
+<!--
+  Pantalla de publicidad para la tablet del asiento de atrás (dueño
+  2026-12-16, Lenovo Tab M10 Plus 3rd Gen, 2000×1200 acostada).
+  Tres anuncios en bucle, uno en español y otro en inglés:
+    1. Reserva: la página de la reserva tal como sale en el teléfono.
+    2. Descarga la app (QR → /open-app, abre la tienda de su teléfono).
+    3. $10 de descuento en el primer viaje (regla #69: cuentas nuevas, un uso,
+       se aplica solo).
+  Funciona sin internet después de la primera carga (sw.js) y mantiene la
+  pantalla prendida (Wake Lock). ?lang=es|en|both  ?t=segundos por anuncio.
+-->
+<style>
+@font-face{font-family:Cinzel;src:url(/static/store/Cinzel-Regular.ttf) format("truetype");font-display:block}
+:root{--gold:#E8C547;--gold2:#C9A227;--ink:#07070A;--card:#121218;--mute:#A9A9B3}
+*{box-sizing:border-box}
+html{font-size:min(calc(100vh / 60),calc(100vw / 100))}
+html,body{margin:0;height:100%;background:var(--ink);color:#fff;overflow:hidden;
+  font-family:Roboto,"Segoe UI",system-ui,-apple-system,sans-serif;
+  -webkit-user-select:none;user-select:none;cursor:none;-webkit-tap-highlight-color:transparent}
+
+/* Fondo: brillo dorado que respira */
+.bg{position:fixed;inset:0;background:
+  radial-gradient(60rem 40rem at 78% 58%,rgba(232,197,71,.16),transparent 60%),
+  radial-gradient(50rem 30rem at 8% 0%,rgba(232,197,71,.07),transparent 60%),var(--ink)}
+.bg::after{content:"";position:absolute;inset:0;background:
+  radial-gradient(30rem 30rem at 80% 60%,rgba(232,197,71,.10),transparent 70%);
+  animation:breathe 7s ease-in-out infinite}
+@keyframes breathe{50%{opacity:.35}}
+
+/* Marca arriba y barra de progreso abajo, comunes a los tres */
+.brand{position:fixed;top:3.4rem;left:6rem;display:flex;align-items:center;gap:1.4rem;z-index:5}
+.brand img{width:4.2rem;height:4.2rem}
+.brand span{font-family:Cinzel,Georgia,serif;font-size:2.6rem;letter-spacing:.42em;color:var(--gold)}
+.site{position:fixed;top:4.3rem;right:6rem;font-size:1.5rem;letter-spacing:.14em;color:var(--mute);z-index:5}
+.bars{position:fixed;left:6rem;right:6rem;bottom:2.6rem;display:flex;gap:1rem;z-index:5}
+.bars i{flex:1;height:.4rem;border-radius:1rem;background:rgba(255,255,255,.14);overflow:hidden}
+.bars i b{display:block;height:100%;width:0;background:var(--gold)}
+.bars i.done b{width:100%}
+.bars i.run b{animation:fill var(--t,12s) linear forwards}
+@keyframes fill{to{width:100%}}
+
+/* Cada anuncio */
+.slide{position:absolute;inset:0;display:grid;grid-template-columns:1.12fr 1fr;align-items:center;
+  gap:4rem;padding:10rem 6rem 6rem;opacity:0;visibility:hidden;transition:opacity .9s ease,visibility 0s .9s}
+.slide.on{opacity:1;visibility:visible;transition:opacity .9s ease}
+.eyebrow{font-size:1.6rem;font-weight:700;letter-spacing:.24em;text-transform:uppercase;color:var(--gold)}
+h1{margin:1.4rem 0 0;font-size:5rem;line-height:1.08;font-weight:800;letter-spacing:-.01em}
+h1 em{font-style:normal;color:var(--gold)}
+.lead{margin:2rem 0 0;font-size:2.1rem;line-height:1.4;color:#D9D9E0;max-width:46rem}
+.fine{margin-top:1.4rem;font-size:1.45rem;color:var(--mute)}
+
+/* entrada escalonada de los textos */
+.slide .in{opacity:0;transform:translateY(1.6rem)}
+.slide.on .in{animation:rise .8s cubic-bezier(.2,.8,.2,1) forwards;animation-delay:calc(.15s + var(--d,0) * .12s)}
+@keyframes rise{to{opacity:1;transform:none}}
+
+.s-reserve{padding-top:9rem;padding-bottom:5.5rem}
+.s-reserve h1{font-size:4.3rem}
+/* Pasos de la reserva */
+.steps{list-style:none;margin:2.6rem 0 0;padding:0;display:grid;gap:1.2rem}
+.steps li{display:flex;gap:1.8rem;align-items:flex-start}
+.steps b{flex:none;width:4.2rem;height:4.2rem;border-radius:50%;border:.25rem solid var(--gold);
+  color:var(--gold);display:grid;place-items:center;font-size:2rem;font-weight:800}
+.steps strong{display:block;font-size:2.15rem;font-weight:700}
+.steps span{display:block;margin-top:.2rem;font-size:1.6rem;color:var(--mute)}
+
+/* QR chico (anuncio 1) y grande (2 y 3) */
+.scan{margin-top:2.2rem;display:flex;align-items:center;gap:2rem}
+.qr{background:#fff;border-radius:1.6rem;padding:1.3rem;box-shadow:0 0 0 .3rem rgba(232,197,71,.5),0 1.6rem 4rem rgba(0,0,0,.5)}
+.qr img{display:block;width:100%;height:100%}
+.scan .qr{width:10.5rem;height:10.5rem;padding:1rem;border-radius:1.3rem}
+.scan strong{display:block;font-size:2.1rem}
+.scan span{display:block;margin-top:.4rem;font-size:1.6rem;color:var(--mute)}
+.scan small{display:block;margin-top:.8rem;font-size:1.5rem;color:var(--gold)}
+
+/* Teléfono con la página real de la reserva */
+.visual{position:relative;height:100%;display:grid;place-items:center}
+.phone{position:relative;height:43rem;aspect-ratio:780/1688;border-radius:4.2rem;padding:1.1rem;
+  background:linear-gradient(145deg,#3a3a42,#101014 40%,#26262c);
+  box-shadow:0 0 0 .2rem #4a4a52,0 3rem 7rem rgba(0,0,0,.7),0 0 9rem rgba(232,197,71,.18);
+  transform:rotate(-4deg) translateY(1rem)}
+.slide.on .phone{animation:float 6s ease-in-out infinite}
+@keyframes float{50%{transform:rotate(-4deg) translateY(-.6rem)}}
+.screen{position:relative;width:100%;height:100%;border-radius:3.2rem;overflow:hidden;background:#000}
+.screen img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:opacity .8s ease}
+.screen img.b{opacity:0}
+.phone.assigned .screen img.b{opacity:1}
+.island{position:absolute;top:2rem;left:50%;width:9rem;height:2.4rem;margin-left:-4.5rem;border-radius:2rem;background:#000;z-index:2}
+.toast{position:absolute;right:2rem;top:30%;display:flex;align-items:center;gap:1rem;padding:1.2rem 2rem;
+  border-radius:4rem;background:#fff;color:#111;font-size:1.9rem;font-weight:700;
+  box-shadow:0 1.6rem 4rem rgba(0,0,0,.5);opacity:0;transform:scale(.6) translateY(1rem);transition:all .5s cubic-bezier(.3,1.6,.5,1)}
+.toast i{width:2.6rem;height:2.6rem;border-radius:50%;background:#1FAA59;color:#fff;display:grid;place-items:center;font-style:normal;font-size:1.6rem}
+.phone.assigned + .toast{opacity:1;transform:none}
+
+/* Descarga: carros y tiendas */
+.cars{margin-top:3rem;display:flex;gap:2.4rem;align-items:flex-end}
+.cars figure{margin:0;text-align:center}
+.cars img{display:block;width:15rem;height:6rem;object-fit:contain;filter:drop-shadow(0 1rem 1.2rem rgba(0,0,0,.6))}
+.cars figcaption{margin-top:.8rem;font-size:1.5rem;font-weight:700;letter-spacing:.12em;color:var(--mute)}
+.stores{margin-top:3.2rem;display:flex;gap:1.6rem}
+.store{display:flex;align-items:center;gap:1.2rem;padding:1.1rem 2.2rem 1.1rem 1.6rem;border-radius:1.4rem;
+  background:#fff;color:#000}
+.store svg{width:3rem;height:3rem}
+.store small{display:block;font-size:1.2rem;letter-spacing:.04em}
+.store strong{display:block;font-size:2.1rem;line-height:1.1}
+.bigscan{display:flex;flex-direction:column;align-items:center;text-align:center}
+.bigscan .qr{width:30rem;height:30rem;padding:2.2rem;border-radius:2.6rem}
+.bigscan strong{margin-top:2.6rem;font-size:2.8rem}
+.bigscan span{margin-top:.6rem;font-size:1.7rem;color:var(--mute)}
+.pulse{position:relative}
+.pulse::before{content:"";position:absolute;inset:-1.2rem;border-radius:3.4rem;border:.3rem solid var(--gold);opacity:0}
+.slide.on .pulse::before{animation:ring 2.4s ease-out 1s infinite}
+@keyframes ring{0%{opacity:.8;transform:scale(.96)}100%{opacity:0;transform:scale(1.08)}}
+
+/* Promo: el cupón de $10 */
+.s-promo{grid-template-columns:1fr 1.15fr}
+.ticket{position:relative;justify-self:center;width:38rem;padding:4rem 3rem 3.4rem;border-radius:2.8rem;color:#140F00;text-align:center;
+  background:linear-gradient(135deg,#F6DA6E,#E8C547 40%,#C9A227);overflow:hidden;
+  box-shadow:0 3rem 7rem rgba(0,0,0,.6),0 0 10rem rgba(232,197,71,.3);transform:rotate(-3deg)}
+.ticket::before,.ticket::after{content:"";position:absolute;top:62%;width:4rem;height:4rem;border-radius:50%;background:var(--ink)}
+.ticket::before{left:-2rem}.ticket::after{right:-2rem}
+.ticket .amt{font-size:15rem;line-height:.9;font-weight:900;letter-spacing:-.04em}
+.ticket .amt sup{font-size:7rem;vertical-align:top;position:relative;top:1.4rem;margin-right:.4rem}
+.ticket .off{margin-top:1rem;font-size:2.4rem;font-weight:800;letter-spacing:.2em;text-transform:uppercase}
+.ticket .cut{margin:2.6rem 0 2rem;border-top:.3rem dashed rgba(20,15,0,.35)}
+.ticket .tag{font-size:1.8rem;font-weight:700}
+.ticket .shine{position:absolute;inset:-50%;background:linear-gradient(105deg,transparent 42%,rgba(255,255,255,.55) 50%,transparent 58%);transform:translateX(-60%)}
+.slide.on .ticket .shine{animation:shine 3.2s ease-in-out .8s infinite}
+@keyframes shine{0%{transform:translateX(-60%)}55%,100%{transform:translateX(60%)}}
+.slide.on .ticket{animation:pop .9s cubic-bezier(.3,1.5,.5,1) both}
+@keyframes pop{from{opacity:0;transform:rotate(-12deg) scale(.7)}to{opacity:1;transform:rotate(-3deg) scale(1)}}
+.promo-row{margin-top:3rem;display:flex;align-items:center;gap:2.4rem}
+.promo-row .qr{width:16rem;height:16rem;flex:none}
+.promo-row strong{display:block;font-size:2.3rem}
+.promo-row span{display:block;margin-top:.4rem;font-size:1.6rem;color:var(--mute)}
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div class="brand"><img src="img/logo.png" alt=""><span>CRUISE</span></div>
+<div class="site">CRUISEINRIDE.COM</div>
+
+<main id="stage">
+  <!-- 1 · Reserva -->
+  <section class="slide s-reserve">
+    <div>
+      <div class="eyebrow in" data-es="Reserva con anticipación" data-en="Book ahead"></div>
+      <h1 class="in" style="--d:1" data-es="<em>Reserva</em> tu viaje<br>desde tu teléfono" data-en="<em>Book</em> your ride<br>from your phone"></h1>
+      <ol class="steps">
+        <li class="in" style="--d:2"><b>1</b><div>
+          <strong data-es="Elige el día y la hora" data-en="Pick the day and time"></strong>
+          <span data-es="Desde 40 minutos de anticipación" data-en="From 40 minutes ahead"></span></div></li>
+        <li class="in" style="--d:3"><b>2</b><div>
+          <strong data-es="Mira quién te recoge" data-en="See who's picking you up"></strong>
+          <span data-es="Nombre, carro y placa de tu conductor" data-en="Your driver's name, car and plate"></span></div></li>
+        <li class="in" style="--d:4"><b>3</b><div>
+          <strong data-es="Cancela gratis hasta 1 hora antes" data-en="Free cancellation up to 1 hour before"></strong>
+          <span data-es="Te avisamos cuando tu conductor va en camino" data-en="We'll let you know when your driver is on the way"></span></div></li>
+      </ol>
+      <div class="scan in" style="--d:5">
+        <div class="qr"><img src="img/qr_app.svg" alt=""></div>
+        <div>
+          <strong data-es="Escanea con tu cámara" data-en="Scan with your camera"></strong>
+          <span data-es="Descarga Cruise · iPhone y Android" data-en="Get Cruise · iPhone and Android"></span>
+          <small data-es="o reserva en cruiseinride.com" data-en="or book at cruiseinride.com"></small>
+        </div>
+      </div>
+    </div>
+    <div class="visual">
+      <div class="phone" id="phone">
+        <div class="screen">
+          <img src="img/reserva_buscando.jpg" alt="">
+          <img class="b" src="img/reserva_conductor.jpg" alt="">
+        </div>
+        <div class="island"></div>
+      </div>
+      <div class="toast"><i>✓</i><span data-es="Conductor asignado" data-en="Driver assigned"></span></div>
+    </div>
+  </section>
+
+  <!-- 2 · Descarga -->
+  <section class="slide s-download">
+    <div>
+      <div class="eyebrow in" data-es="Descarga la app" data-en="Get the app"></div>
+      <h1 class="in" style="--d:1" data-es="Viaja con <em>Cruise</em>" data-en="Ride with <em>Cruise</em>"></h1>
+      <p class="lead in" style="--d:2" data-es="Conductores verificados y el precio claro antes de pedir. Reserva en segundos." data-en="Verified drivers and a clear price before you book. Reserve in seconds."></p>
+      <div class="cars in" style="--d:3">
+        <figure><img src="/static/tiers/standard.png" alt=""><figcaption>STANDARD</figcaption></figure>
+        <figure><img src="/static/tiers/premium.png" alt=""><figcaption>PREMIUM</figcaption></figure>
+        <figure><img src="/static/tiers/vip.png" alt=""><figcaption>VIP</figcaption></figure>
+      </div>
+      <div class="stores in" style="--d:4">
+        <div class="store">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10.5 18.5h3"/></svg>
+          <div><small data-es="Disponible en" data-en="Download on the"></small><strong>App Store</strong></div>
+        </div>
+        <div class="store">
+          <svg viewBox="0 0 24 24" fill="#000"><path d="M5 3.2v17.6c0 .5.5.8.9.6L21 12.6c.4-.2.4-.9 0-1.1L5.9 2.6c-.4-.3-.9 0-.9.6z"/></svg>
+          <div><small data-es="Disponible en" data-en="Get it on"></small><strong>Google Play</strong></div>
+        </div>
+      </div>
+    </div>
+    <div class="bigscan in" style="--d:2">
+      <div class="qr pulse"><img src="img/qr_app.svg" alt=""></div>
+      <strong data-es="Escanea para descargar" data-en="Scan to download"></strong>
+      <span data-es="Abre la tienda de tu teléfono: iPhone o Android" data-en="Opens your phone's store: iPhone or Android"></span>
+    </div>
+  </section>
+
+  <!-- 3 · Promo $10 -->
+  <section class="slide s-promo">
+    <div class="ticket">
+      <div class="amt"><sup>$</sup>10</div>
+      <div class="off" data-es="de descuento" data-en="off"></div>
+      <div class="cut"></div>
+      <div class="tag" data-es="En tu primer viaje" data-en="Your first ride"></div>
+      <div class="shine"></div>
+    </div>
+    <div>
+      <div class="eyebrow in" data-es="No pierdas tu promoción" data-en="Don't miss your promo"></div>
+      <h1 class="in" style="--d:1" data-es="<em>$10 de descuento</em><br>en tu primer viaje" data-en="<em>$10 off</em><br>your first ride"></h1>
+      <p class="lead in" style="--d:2" data-es="Descarga Cruise, crea tu cuenta y el descuento se aplica solo cuando reservas." data-en="Download Cruise, create your account and the discount applies on its own when you book."></p>
+      <div class="promo-row in" style="--d:3">
+        <div class="qr pulse"><img src="img/qr_app.svg" alt=""></div>
+        <div>
+          <strong data-es="Escanea y reclámalo" data-en="Scan to claim it"></strong>
+          <span data-es="Tarda menos de un minuto" data-en="Takes less than a minute"></span>
+        </div>
+      </div>
+      <div class="fine in" style="--d:4" data-es="Solo cuentas nuevas · un uso por pasajero." data-en="New accounts only · one use per rider."></div>
+    </div>
+  </section>
+</main>
+
+<div class="bars" id="bars"></div>
+
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var mode = (q.get('lang') || 'both').toLowerCase();          // es | en | both
+  var secs = Math.max(5, Math.min(60, parseFloat(q.get('t')) || 12));
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var bars = document.getElementById('bars');
+  var phone = document.getElementById('phone');
+  var lang = mode === 'en' ? 'en' : 'es';
+  var idx = -1, loops = 0, timer = null, phoneTimer = null, startedAt = Date.now();
+
+  document.documentElement.style.setProperty('--t', secs + 's');
+  slides.forEach(function () { bars.appendChild(document.createElement('i')).appendChild(document.createElement('b')); });
+
+  function applyLang(root) {
+    document.documentElement.lang = lang;
+    root.querySelectorAll('[data-es]').forEach(function (el) {
+      var txt = el.getAttribute('data-' + lang);
+      if (txt != null) el.innerHTML = txt;
+    });
+  }
+
+  function show(next) {
+    if (next >= slides.length) {
+      next = 0; loops++;
+      if (mode === 'both') lang = lang === 'es' ? 'en' : 'es';
+      // Busca una versión nueva cada 3 h, entre un bucle y otro.
+      if (navigator.onLine && Date.now() - startedAt > 3 * 3600 * 1000) { location.reload(); return; }
+    }
+    var prev = slides[idx];
+    var el = slides[next];
+    applyLang(el);
+    if (prev && prev !== el) prev.classList.remove('on');
+    el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+    idx = next;
+    Array.prototype.forEach.call(bars.children, function (b, i) {
+      b.className = i < idx ? 'done' : '';
+      if (i === idx) { void b.offsetWidth; b.className = 'run'; }
+    });
+    clearTimeout(phoneTimer);
+    phone.classList.remove('assigned');
+    if (el.classList.contains('s-reserve')) {
+      phoneTimer = setTimeout(function () { phone.classList.add('assigned'); }, secs * 450);
+    }
+    clearTimeout(timer);
+    timer = setTimeout(function () { show(idx + 1); }, secs * 1000);
+  }
+
+  // Un toque pasa al siguiente anuncio (y pide pantalla completa en Chrome).
+  document.addEventListener('pointerdown', function () {
+    var d = document.documentElement;
+    if (!document.fullscreenElement && d.requestFullscreen) d.requestFullscreen().catch(function () {});
+    keepAwake();
+    show(idx + 1);
+  });
+
+  // Pantalla siempre prendida mientras se ve la página.
+  var lock = null;
+  function keepAwake() {
+    if (!('wakeLock' in navigator) || lock) return;
+    navigator.wakeLock.request('screen').then(function (l) {
+      lock = l; l.addEventListener('release', function () { lock = null; });
+    }).catch(function () {});
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') keepAwake();
+  });
+  keepAwake();
+
+  // Sin internet sigue funcionando: guarda la página y las imágenes.
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+
+  // Arranca cuando las imágenes ya están listas (nunca un teléfono vacío).
+  var imgs = Array.prototype.slice.call(document.images);
+  var ready = imgs.map(function (im) {
+    return im.complete ? Promise.resolve() : new Promise(function (r) { im.onload = im.onerror = r; });
+  });
+  if (document.fonts && document.fonts.ready) ready.push(document.fonts.ready);
+  Promise.race([Promise.all(ready), new Promise(function (r) { setTimeout(r, 4000); })])
+    .then(function () { show(0); });
+})();
+</script>
+</body>
+</html>

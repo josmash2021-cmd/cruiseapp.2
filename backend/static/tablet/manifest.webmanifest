@@ -1,0 +1,13 @@
+{
+  "name": "Cruise",
+  "short_name": "Cruise",
+  "start_url": "/tablet/",
+  "scope": "/tablet/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#07070A",
+  "theme_color": "#07070A",
+  "icons": [
+    { "src": "img/logo.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }
+  ]
+}

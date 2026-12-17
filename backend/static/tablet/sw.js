@@ -2,10 +2,10 @@
 // imágenes quedan guardadas en la tablet. La página se pide primero a la red
 // (así llega una versión nueva) y, si no contesta en 4 s, sale la guardada.
 // Las imágenes salen de lo guardado. Cambiar VERSION obliga a bajar todo.
-var VERSION = 'cruise-tablet-v5';
+var VERSION = 'cruise-tablet-v7';
 var FILES = [
   './', 'index.html', 'manifest.webmanifest',
-  'img/logo.png', 'img/qr_app.svg', 'img/qr_driver.svg',
+  'img/logo.png', 'img/app_icon.png', 'img/qr_app.svg', 'img/qr_driver.svg',
   'img/reserve_finding_en.jpg', 'img/reserve_driver_en.jpg', 'img/car_top.png', 'img/map_mia.jpg',
   'img/vip.jpg', 'img/driver.jpg',
   'fonts/cinzel.ttf', 'fonts/inter.woff2', 'fonts/poppins-600.woff2', 'fonts/poppins-700.woff2', 'fonts/poppins-800.woff2',

@@ -16,7 +16,7 @@
   Letras de la marca: Cinzel Black (el logo, como el splash), Poppins
   (títulos) e Inter (texto), guardadas aquí para funcionar sin internet.
   Íconos de línea sin círculo. Entre anuncios nada se corta: el fondo cambia
-  de color suave, la luz dorada y la marca de agua viajan, el contenido sale
+  de color suave, la luz dorada viaja, el contenido sale
   hacia la izquierda mientras el nuevo entra por la derecha.
   ?lang=es|en|both  ?t=segundos por anuncio  ?only=N (revisar uno).
 -->
@@ -36,7 +36,7 @@ html,body{margin:0;height:100%;background:var(--ink);color:#fff;overflow:hidden;
   -webkit-user-select:none;user-select:none;cursor:none;-webkit-tap-highlight-color:transparent}
 img{-webkit-user-drag:none}
 
-/* ── Mundo continuo: fondo, luz, marca de agua y grano ── */
+/* ── Mundo continuo: fondo, luz y grano ── */
 body{transition:--c1 1.6s ease,--c2 1.6s ease}
 body[data-theme=reserve]{--c1:#0A0A0F;--c2:#1C160A}
 body[data-theme=air]{--c1:#090E22;--c2:#3B2914}
@@ -49,16 +49,14 @@ body[data-theme=drive]{--c1:#07070A;--c2:#141009}
 .orb{position:fixed;left:0;top:0;width:70rem;height:70rem;margin:-35rem 0 0 -35rem;border-radius:50%;
   background:radial-gradient(closest-side,rgba(232,197,71,.20),rgba(232,197,71,.06) 55%,transparent);
   transform:translate(var(--ox,75vw),var(--oy,55vh));transition:transform 1.8s var(--ease);pointer-events:none}
-.mark{position:fixed;left:0;bottom:-4rem;white-space:nowrap;font:900 30rem/1 Cinzel,serif;letter-spacing:.12em;
-  color:rgba(255,255,255,.016);transform:translateX(var(--mx,0));transition:transform 1.8s var(--ease);pointer-events:none}
 .grain{position:fixed;inset:0;opacity:.05;pointer-events:none;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 
 /* Marca y barra de progreso */
-.brand{position:fixed;top:3.3rem;left:6rem;z-index:5;line-height:1;display:flex;align-items:center;gap:1.3rem}
-.brand img{width:4.6rem;height:4.6rem}
-.brand b{display:block;font:900 2.5rem/1 Cinzel,serif;letter-spacing:.16em;color:#fff}
-.brand i{display:block;margin-top:.7rem;font:600 .95rem/1 Inter,sans-serif;font-style:normal;letter-spacing:.62em;color:rgba(232,197,71,.8)}
+.brand{position:fixed;top:3.2rem;left:6rem;z-index:5;display:flex;align-items:center;gap:1.4rem}
+.brand img{width:4.8rem;height:4.8rem;border-radius:1.1rem;box-shadow:0 0 0 .1rem rgba(255,255,255,.14),0 .8rem 2rem rgba(0,0,0,.45)}
+.brand b{font:900 2.4rem/1 Cinzel,serif;letter-spacing:.14em;color:#fff;white-space:nowrap}
+.brand b i{font-style:normal;color:var(--gold)}
 .bars{position:fixed;left:6rem;right:6rem;bottom:2.6rem;display:flex;gap:.8rem;z-index:5}
 .bars i{flex:1;height:.3rem;border-radius:1rem;background:rgba(255,255,255,.14);overflow:hidden}
 .bars i b{display:block;height:100%;width:0;background:var(--gold)}
@@ -80,7 +78,33 @@ body[data-theme=drive]{--c1:#07070A;--c2:#141009}
 @keyframes leave{from{opacity:1;transform:none}to{opacity:0;transform:translate3d(-3.5rem,0,0)}}
 @keyframes heroIn{from{opacity:0;transform:translate3d(7rem,0,0) scale(.95)}to{opacity:1;transform:none}}
 @keyframes heroOut{from{opacity:1;transform:none}to{opacity:0;transform:translate3d(-6rem,0,0) scale(.97)}}
-.s-reserve h1{font-size:4.5rem}
+.s-reserve{grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr)}
+.s-reserve h1{font-size:4.4rem}
+.s-reserve .stagebox{place-items:center end;padding-right:6rem}
+.s-reserve .device{height:47rem}
+.fcard{position:absolute;z-index:6;opacity:0;transform:translate3d(0,1.6rem,0) scale(.94)}
+.slide.on .fcard{animation:cardIn .9s var(--ease) forwards;animation-delay:var(--fd,1s)}
+@keyframes cardIn{to{opacity:1;transform:none}}
+.fin{display:flex;align-items:center;gap:1.2rem;padding:1.3rem 2rem 1.3rem 1.5rem;border-radius:2.2rem;
+  background:linear-gradient(135deg,rgba(40,40,48,.93),rgba(18,18,23,.9));border:.1rem solid rgba(255,255,255,.13);
+  -webkit-backdrop-filter:blur(18px) saturate(150%);backdrop-filter:blur(18px) saturate(150%);
+  box-shadow:0 2.4rem 4.8rem rgba(0,0,0,.5),inset 0 .1rem 0 rgba(255,255,255,.12);animation:hover 6s ease-in-out infinite}
+.f3 .fin{animation-delay:-2s}.f2 .fin{animation-delay:-4s}
+@keyframes hover{50%{transform:translateY(-.7rem)}}
+.fin svg{flex:none;width:2.8rem;height:2.8rem;stroke:var(--gold);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.fin b{display:block;font:600 1.65rem/1.15 Poppins,sans-serif;white-space:nowrap}
+.fin b em{font-style:normal;font-weight:600;color:var(--gold);font-size:1.5rem}
+.fin span{display:block;margin-top:.25rem;font:400 1.35rem/1.2 Inter,sans-serif;color:#C9C9D2;white-space:nowrap}
+.f1{left:0;top:17%}
+.f3{left:2rem;bottom:15%}
+.f2{right:0;top:52%}
+.f2{animation:none!important;transition:opacity .6s var(--ease),transform .8s var(--ease)}
+.device.assigned ~ .f2{opacity:1;transform:none}
+.ava{flex:none;display:grid;place-items:center;width:4rem;height:4rem;border-radius:50%;border:.2rem solid var(--gold);
+  font:700 1.4rem/1 Poppins,sans-serif;font-style:normal;color:var(--gold)}
+.plate{flex:none;margin-left:.6rem;display:flex;flex-direction:column;align-items:center;padding:.35rem .9rem .45rem;border-radius:.6rem;
+  background:#fff;border:.18rem solid #1E7A3C;font:800 1.6rem/1 Inter,sans-serif;font-style:normal;color:#1E7A3C;letter-spacing:.06em}
+.plate small{font:700 .7rem/1 Inter,sans-serif;letter-spacing:.2em;color:#E8822A;margin-bottom:.2rem}
 .layer{position:absolute;inset:0;z-index:-1;opacity:0;transition:opacity .8s ease}
 .slide.on .layer{opacity:1}
 
@@ -217,9 +241,8 @@ h1 em{font-style:normal;color:var(--gold)}
 <body data-theme="reserve">
 <div class="world"></div>
 <div class="orb" id="orb"></div>
-<div class="mark" id="mark">CRUISE&nbsp;IN&nbsp;RIDE&nbsp;·&nbsp;CRUISE&nbsp;IN&nbsp;RIDE</div>
 <div class="grain"></div>
-<div class="brand"><img src="img/logo.png" alt=""><div><b>CRUISE</b><i>IN RIDE</i></div></div>
+<div class="brand"><img src="img/app_icon.png" alt=""><b>CRUISE <i>IN RIDE</i></b></div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.5v4M16 2.5v4M8 14h2M14 14h2M8 17.5h2"/></symbol>
@@ -237,15 +260,11 @@ h1 em{font-style:normal;color:var(--gold)}
 <main id="stage">
 
   <!-- 1 · Reserva en el teléfono -->
-  <section class="slide s-reserve" data-theme="reserve" data-orb="76,55">
+  <section class="slide s-reserve" data-theme="reserve" data-orb="68,50">
     <div>
       <h1 class="in" data-es="<em>Reserva</em> tu viaje<br>desde tu teléfono" data-en="<em>Book</em> your ride<br>from your phone"></h1>
-      <ul class="facts">
-        <li class="in" style="--d:1"><svg><use href="#i-cal"/></svg><span data-es="Elige día y hora" data-en="Pick the day and time"></span></li>
-        <li class="in" style="--d:2"><svg><use href="#i-car"/></svg><span data-es="Ves a tu conductor y su placa" data-en="See your driver and plate"></span></li>
-        <li class="in" style="--d:3"><svg><use href="#i-shield"/></svg><span data-es="Cancela gratis hasta 1 h antes" data-en="Free cancellation up to 1 h before"></span></li>
-      </ul>
-      <div class="scan in" style="--d:4">
+      <p class="sub in" style="--d:1" data-es="Reserva con tiempo.<br>Sabes quién te recoge." data-en="Schedule ahead.<br>Know who's coming."></p>
+      <div class="scan in" style="--d:2">
         <div class="qr"><img src="img/qr_app.svg" alt=""></div>
         <div><strong data-es="Escanea y descárgala" data-en="Scan to get the app"></strong>
           <span data-es="iPhone y Android" data-en="iPhone and Android"></span></div>
@@ -275,6 +294,19 @@ h1 em{font-style:normal;color:var(--gold)}
         </div>
         <div class="island"></div>
       </div>
+      <div class="fcard f1" style="--fd:.95s"><div class="fin">
+        <svg><use href="#i-cal"/></svg>
+        <div><b data-es="Elige día y hora" data-en="Pick the day &amp; time"></b><span data-es="Desde 40 min antes" data-en="From 40 min ahead"></span></div>
+      </div></div>
+      <div class="fcard f3" style="--fd:1.25s"><div class="fin">
+        <svg><use href="#i-shield"/></svg>
+        <div><b data-es="Cancela gratis" data-en="Free cancellation"></b><span data-es="Hasta 1 h antes" data-en="Up to 1 h before"></span></div>
+      </div></div>
+      <div class="fcard f2"><div class="fin">
+        <i class="ava">JM</i>
+        <div><b>Jhon M. <em>★ 4.9</em></b><span data-es="Toyota Camry gris" data-en="Gray Toyota Camry"></span></div>
+        <i class="plate"><small>FLORIDA</small>QXR4821</i>
+      </div></div>
     </div>
   </section>
 
@@ -503,12 +535,11 @@ h1 em{font-style:normal;color:var(--gold)}
     el.classList.remove('out', 'on'); void el.offsetWidth; el.classList.add('on');
     idx = next;
 
-    // El mundo sigue: color del fondo, luz dorada y marca de agua viajan.
+    // El mundo sigue: el color del fondo y la luz dorada viajan.
     document.body.setAttribute('data-theme', el.getAttribute('data-theme'));
     var o = (el.getAttribute('data-orb') || '75,55').split(',');
     root.style.setProperty('--ox', o[0] + 'vw');
     root.style.setProperty('--oy', o[1] + 'vh');
-    root.style.setProperty('--mx', (-idx * 9) + 'rem');
 
     Array.prototype.forEach.call(bars.children, function (b, i) {
       b.className = i < idx ? 'done' : '';

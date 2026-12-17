@@ -155,5 +155,16 @@ def test_the_airport_ad_is_the_real_map():
     # for descenders ("Going" over "cruise").
     assert 'href="img/map_mia.jpg"' in _PAGE and (_DIR / "img" / "map_mia.jpg").exists()
     assert 'id="carRoute"' in _PAGE and "LeJeune" in _PAGE
-    assert '<div class="brand"><img src="img/logo.png"' in _PAGE
+    # Owner: "cruise in ride y el logo de la app" — the app icon + the full name.
+    assert '<div class="brand"><img src="img/app_icon.png" alt=""><b>CRUISE <i>IN RIDE</i></b></div>' in _PAGE
     assert "font:700 5.3rem/1.16 Poppins" in _PAGE
+
+
+def test_the_booking_ad_is_the_modern_one():
+    # Owner 2026-12-16: "necesito que se vea más moderna esta página" — the
+    # facts float as glass cards off the phone; the driver card shows up
+    # with the "Driver assigned" banner; no giant watermark behind.
+    for card in ('class="fcard f1"', 'class="fcard f2"', 'class="fcard f3"'):
+        assert card in _PAGE
+    assert ".device.assigned ~ .f2" in _PAGE
+    assert 'id="mark"' not in _PAGE

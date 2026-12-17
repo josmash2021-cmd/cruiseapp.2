@@ -257,10 +257,11 @@ def test_the_home_video_plays_from_the_offline_copy_and_home_leaves_an_app():
     # Owner 2026-12-17: "el video del homescreen no se ve" — the player asks for
     # byte ranges and a full 200 from the cache failed with MEDIA_ERR_NETWORK.
     assert "if (req.headers.has('range'))" in _SW and "status: 206" in _SW and "'Content-Range': 'bytes ' + start" in _SW
-    # "¿cómo cierro?": inside YouTube/Netflix the Home button brings Cruise back.
+    # No system bar ("quita la barra de abajo"): gesture navigation + no lock-task
+    # features; the back swipe walks out of an app back to Cruise.
     java = (Path(__file__).resolve().parents[2] / "tool" / "tablet_kiosk" / "src" / "com" / "cruiseinride"
             / "kiosk" / "MainActivity.java").read_text(encoding="utf-8")
-    assert "LOCK_TASK_FEATURE_HOME" in java and "LOCK_TASK_FEATURE_NONE" not in java
+    assert "setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)" in java
 
 
 def test_the_home_video_fades_in_from_the_left():

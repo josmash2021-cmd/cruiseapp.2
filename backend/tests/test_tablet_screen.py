@@ -220,13 +220,15 @@ def test_each_ad_lasts_seven_seconds():
 def test_the_kiosk_home_opens_youtube_and_spotify():
     # Owner 2026-12-17: a modern home with a background that fits the brand,
     # and YouTube or Spotify open from it. The video plays only on the home.
-    assert '<video id="hvid" src="img/home_bg.webm" poster="img/home_bg.jpg"' in _PAGE
+    assert '<video id="hvid" src="img/home_bg.mp4" poster="img/home_bg.jpg"' in _PAGE
     assert 'id="tYoutube"' in _PAGE and 'id="tSpotify"' in _PAGE
     assert "openApp('youtube')" in _PAGE and "openApp('spotify')" in _PAGE
     # Owner 2026-12-17: "agrega Disney, Netflix".
     for app in ("netflix", "disney", "videolite"):
         assert f"openApp('{app}')" in _PAGE
-    for f in ("home_bg.webm", "home_bg.jpg", "app_youtube.png", "app_spotify.png", "app_netflix.png", "app_disney.png", "app_videolite.png"):
+    # H.264 (the tablet decodes it in hardware; VP9 went in software and lagged).
+    assert not (_DIR / "img" / "home_bg.webm").exists()
+    for f in ("home_bg.mp4", "home_bg.jpg", "app_youtube.png", "app_spotify.png", "app_netflix.png", "app_disney.png", "app_videolite.png"):
         assert (_DIR / "img" / f).exists(), f
         assert f"'img/{f}'" in _SW, f
     kiosk = Path(__file__).resolve().parents[2] / "tool" / "tablet_kiosk"

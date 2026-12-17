@@ -261,3 +261,11 @@ def test_the_home_video_plays_from_the_offline_copy_and_home_leaves_an_app():
     java = (Path(__file__).resolve().parents[2] / "tool" / "tablet_kiosk" / "src" / "com" / "cruiseinride"
             / "kiosk" / "MainActivity.java").read_text(encoding="utf-8")
     assert "LOCK_TASK_FEATURE_HOME" in java and "LOCK_TASK_FEATURE_NONE" not in java
+
+
+def test_the_home_video_fades_in_from_the_left():
+    # Owner 2026-12-17: "la parte izquierda del video debe estar difuminada, no así"
+    # — the clip starts at 14 % of the screen, so the shade is solid past that
+    # edge and then fades into the video.
+    assert ".hbg video{position:absolute;top:0;left:14%;" in _PAGE
+    assert "linear-gradient(90deg,#050508 0%,#050508 15%,rgba(5,5,8,.86) 26%" in _PAGE

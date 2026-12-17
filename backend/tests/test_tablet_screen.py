@@ -87,9 +87,29 @@ def test_the_promo_says_only_what_the_server_does():
     # Rule #69: $10 off the first ride, new riders, one use, applied by
     # itself. Instant rides are paused for riders (rule #99): nothing on the
     # screen may promise a ride "now".
-    assert "En tu primer viaje" in _PAGE and "Your first ride" in _PAGE
-    assert "Solo cuentas nuevas" in _PAGE and "New accounts only" in _PAGE
+    assert "$10 off" in _PAGE and "YOUR FIRST RIDE" in _PAGE
+    assert "Applied automatically · new accounts · one use" in _PAGE
     assert "Ahora o con reserva" not in _PAGE
+
+
+def test_everything_is_in_english():
+    # Owner 2026-12-16: "todo debe ser en inglés" — the loop, the store
+    # badges and the phone itself (the app's real reservation page rendered
+    # in English, not the Spanish capture).
+    assert "(q.get('lang') || 'en')" in _PAGE
+    assert '<html lang="en">' in _PAGE
+    assert 'src="img/reserve_finding_en.jpg"' in _PAGE and 'src="img/reserve_driver_en.jpg"' in _PAGE
+    assert "reserva_buscando" not in _PAGE and "reserva_conductor" not in _PAGE
+    assert 'src="img/badge_appstore_en.svg"' in _PAGE
+
+
+def test_logos_are_hd():
+    # Owner 2026-12-16: some cruise logos were not HD (192 px stretched).
+    from PIL import Image
+    for f in (_DIR / "img" / "cruise").iterdir():
+        assert min(Image.open(f).size) >= 512, f.name
+    for f in (_DIR / "img" / "airlines").iterdir():
+        assert min(Image.open(f).size) >= 320, f.name
 
 
 def test_store_badges_are_the_official_ones_in_each_language():

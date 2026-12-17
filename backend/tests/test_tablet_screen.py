@@ -146,3 +146,14 @@ def test_the_brand_fonts_ship_with_the_page():
     for fam in ("font-family:Cinzel", "font-family:Poppins", "font-family:Inter"):
         assert fam in _PAGE, fam
     assert "font:900" in _PAGE  # the wordmark is Cinzel Black, not Regular
+
+
+def test_the_airport_ad_is_the_real_map():
+    # Owner 2026-12-16: "que sea el mapa real" — a Mapbox render in the app's
+    # navy/gold theme with the real Directions route to MIA, its attribution
+    # baked in; the brand logo sits next to the wordmark; titles leave room
+    # for descenders ("Going" over "cruise").
+    assert 'href="img/map_mia.jpg"' in _PAGE and (_DIR / "img" / "map_mia.jpg").exists()
+    assert 'id="carRoute"' in _PAGE and "LeJeune" in _PAGE
+    assert '<div class="brand"><img src="img/logo.png"' in _PAGE
+    assert "font:700 5.3rem/1.16 Poppins" in _PAGE

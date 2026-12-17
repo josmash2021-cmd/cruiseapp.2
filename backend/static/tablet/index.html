@@ -75,25 +75,29 @@ img{-webkit-user-drag:none}
 .fcard{position:absolute;z-index:6;opacity:0;transform:translate3d(0,1.6rem,0) scale(.94)}
 .slide.on .fcard{animation:cardIn .9s var(--ease) forwards;animation-delay:var(--fd,1s)}
 @keyframes cardIn{to{opacity:1;transform:none}}
-.fin{display:flex;align-items:center;gap:1.2rem;padding:1.3rem 2rem 1.3rem 1.5rem;border-radius:2.2rem;
-  background:linear-gradient(135deg,rgba(40,40,48,.93),rgba(18,18,23,.9));border:.1rem solid rgba(255,255,255,.13);
-  box-shadow:0 2.4rem 4.8rem rgba(0,0,0,.5),inset 0 .1rem 0 rgba(255,255,255,.12);animation:hover 6s ease-in-out infinite}
+/* Tarjetas flotantes = widgets claros estilo iPhone (dueño 2026-12-17: "más modernos"):
+   chicas, nítidas, letra oscura, ícono dorado, sombra en dos capas. */
+.fin{display:flex;align-items:center;gap:1.1rem;padding:1.05rem 1.7rem 1.05rem 1.2rem;border-radius:1.9rem;
+  background:linear-gradient(180deg,rgba(255,255,255,.98),rgba(240,240,244,.95));border:.1rem solid rgba(255,255,255,.95);
+  box-shadow:0 2rem 4rem rgba(0,0,0,.5),0 .35rem .9rem rgba(0,0,0,.28),inset 0 -.12rem 0 rgba(0,0,0,.05);
+  animation:hover 6s ease-in-out infinite}
 .f3 .fin{animation-delay:-2s}.f2 .fin{animation-delay:-4s}
 @keyframes hover{50%{transform:translateY(-.7rem)}}
-.fin svg{flex:none;width:2.8rem;height:2.8rem;stroke:var(--gold);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.fin b{display:block;font:600 1.65rem/1.15 Inter,sans-serif;white-space:nowrap}
-.fin b em{font-style:normal;font-weight:600;color:var(--gold);font-size:1.5rem}
-.fin span{display:block;margin-top:.25rem;font:400 1.35rem/1.2 Inter,sans-serif;color:#C9C9D2;white-space:nowrap}
-.f1{left:0;top:17%}
-.f3{left:2rem;bottom:15%}
-.f2{right:0;top:52%}
+.fin svg{flex:none;width:2.5rem;height:2.5rem;stroke:#B8902A;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.fin b{display:block;font:650 1.55rem/1.15 Inter,sans-serif;color:#0B0B10;letter-spacing:-.01em;white-space:nowrap}
+.fin b em{font-style:normal;font-weight:650;color:#B8902A;font-size:1.4rem}
+.fin span{display:block;margin-top:.2rem;font:500 1.22rem/1.2 Inter,sans-serif;color:#6E6E78;white-space:nowrap}
+.f1{left:1rem;top:19%}
+.f3{left:3rem;bottom:17%}
+.f2{right:1rem;top:54%}
 .f2{animation:none!important;transition:opacity .6s var(--ease),transform .8s var(--ease)}
 .device.assigned ~ .f2{opacity:1;transform:none}
-.ava{flex:none;display:grid;place-items:center;width:4rem;height:4rem;border-radius:50%;border:.2rem solid var(--gold);
-  font:700 1.4rem/1 Inter,sans-serif;font-style:normal;color:var(--gold)}
-.plate{flex:none;margin-left:.6rem;display:flex;flex-direction:column;align-items:center;padding:.35rem .9rem .45rem;border-radius:.6rem;
-  background:#fff;border:.18rem solid #1E7A3C;font:800 1.6rem/1 Inter,sans-serif;font-style:normal;color:#1E7A3C;letter-spacing:.06em}
-.plate small{font:700 .7rem/1 Inter,sans-serif;letter-spacing:.2em;color:#E8822A;margin-bottom:.2rem}
+.ava{flex:none;display:grid;place-items:center;width:3.6rem;height:3.6rem;border-radius:50%;border:.2rem solid #C9A227;
+  background:#FFF7DC;font:700 1.25rem/1 Inter,sans-serif;font-style:normal;color:#9A7614}
+.plate{flex:none;margin-left:.5rem;display:flex;flex-direction:column;align-items:center;padding:.3rem .8rem .4rem;border-radius:.55rem;
+  background:#fff;border:.16rem solid #1E7A3C;box-shadow:0 .2rem .5rem rgba(0,0,0,.12);
+  font:800 1.4rem/1 Inter,sans-serif;font-style:normal;color:#1E7A3C;letter-spacing:.06em}
+.plate small{font:700 .62rem/1 Inter,sans-serif;letter-spacing:.2em;color:#E8822A;margin-bottom:.18rem}
 .layer{position:absolute;inset:0;z-index:-1;opacity:0;transition:opacity .8s ease}
 .slide.on .layer{opacity:1}
 

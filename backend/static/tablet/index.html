@@ -12,70 +12,102 @@
   2026-12-16, Lenovo Tab M10 Plus 3rd Gen, 2000×1200 acostada). Regla #139.
   Siete anuncios en bucle, una vuelta en español y otra en inglés: reserva
   (la página real en un teléfono), aeropuertos, cruceros, VIP, $10 en el
-  primer viaje (regla #69), descarga (botones oficiales de las tiendas) y
-  maneja con Cruise. Poco texto: una frase grande y lo justo debajo.
-  Funciona sin internet (sw.js) y mantiene la pantalla prendida (Wake Lock).
+  primer viaje (regla #69), descarga (botones oficiales) y maneja con Cruise.
+  Letras de la marca: Cinzel Black (el logo, como el splash), Poppins
+  (títulos) e Inter (texto), guardadas aquí para funcionar sin internet.
+  Íconos de línea sin círculo. Entre anuncios nada se corta: el fondo cambia
+  de color suave, la luz dorada y la marca de agua viajan, el contenido sale
+  hacia la izquierda mientras el nuevo entra por la derecha.
   ?lang=es|en|both  ?t=segundos por anuncio  ?only=N (revisar uno).
 -->
 <style>
-@font-face{font-family:Cinzel;src:url(/static/store/Cinzel-Regular.ttf) format("truetype");font-display:block}
-:root{--gold:#E8C547;--ink:#07070A;--mute:#A9A9B3}
+@font-face{font-family:Cinzel;src:url(fonts/cinzel.ttf) format("truetype");font-weight:400 900;font-display:block}
+@font-face{font-family:Poppins;src:url(fonts/poppins-600.woff2) format("woff2");font-weight:600;font-display:block}
+@font-face{font-family:Poppins;src:url(fonts/poppins-700.woff2) format("woff2");font-weight:700;font-display:block}
+@font-face{font-family:Poppins;src:url(fonts/poppins-800.woff2) format("woff2");font-weight:800;font-display:block}
+@font-face{font-family:Inter;src:url(fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:block}
+@property --c1{syntax:"<color>";inherits:true;initial-value:#0B0B10}
+@property --c2{syntax:"<color>";inherits:true;initial-value:#17130B}
+:root{--gold:#E8C547;--ink:#07070A;--mute:#A6A6B0;--ease:cubic-bezier(.16,1,.3,1)}
 *{box-sizing:border-box}
 html{font-size:min(calc(100vh / 60),calc(100vw / 100))}
 html,body{margin:0;height:100%;background:var(--ink);color:#fff;overflow:hidden;
-  font-family:Roboto,"Segoe UI",system-ui,-apple-system,sans-serif;
+  font-family:Inter,Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased;
   -webkit-user-select:none;user-select:none;cursor:none;-webkit-tap-highlight-color:transparent}
 img{-webkit-user-drag:none}
 
-/* Marca y barra de progreso, comunes a todos */
-.brand{position:fixed;top:3.4rem;left:6rem;display:flex;align-items:center;gap:1.4rem;z-index:5}
-.brand img{width:4.2rem;height:4.2rem}
-.brand span{font-family:Cinzel,Georgia,serif;font-size:2.6rem;letter-spacing:.42em;color:var(--gold)}
+/* ── Mundo continuo: fondo, luz, marca de agua y grano ── */
+body{transition:--c1 1.6s ease,--c2 1.6s ease}
+body[data-theme=reserve]{--c1:#0A0A0F;--c2:#1C160A}
+body[data-theme=air]{--c1:#090E22;--c2:#3B2914}
+body[data-theme=sea]{--c1:#04111F;--c2:#0A3A54}
+body[data-theme=vip]{--c1:#060608;--c2:#15110A}
+body[data-theme=promo]{--c1:#0A0805;--c2:#2B2008}
+body[data-theme=get]{--c1:#0A0A0E;--c2:#18140A}
+body[data-theme=drive]{--c1:#07070A;--c2:#141009}
+.world{position:fixed;inset:0;background:linear-gradient(165deg,var(--c1) 0%,var(--c1) 35%,var(--c2) 100%)}
+.orb{position:fixed;left:0;top:0;width:70rem;height:70rem;margin:-35rem 0 0 -35rem;border-radius:50%;
+  background:radial-gradient(closest-side,rgba(232,197,71,.20),rgba(232,197,71,.06) 55%,transparent);
+  transform:translate(var(--ox,75vw),var(--oy,55vh));transition:transform 1.8s var(--ease);pointer-events:none}
+.mark{position:fixed;left:0;bottom:-4rem;white-space:nowrap;font:900 30rem/1 Cinzel,serif;letter-spacing:.12em;
+  color:rgba(255,255,255,.025);transform:translateX(var(--mx,0));transition:transform 1.8s var(--ease);pointer-events:none}
+.grain{position:fixed;inset:0;opacity:.05;pointer-events:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+
+/* Marca y barra de progreso */
+.brand{position:fixed;top:3.6rem;left:6rem;z-index:5;line-height:1}
+.brand b{display:block;font:900 2.5rem/1 Cinzel,serif;letter-spacing:.16em;color:#fff}
+.brand i{display:block;margin-top:.7rem;font:600 .95rem/1 Inter,sans-serif;font-style:normal;letter-spacing:.62em;color:rgba(232,197,71,.8)}
 .bars{position:fixed;left:6rem;right:6rem;bottom:2.6rem;display:flex;gap:.8rem;z-index:5}
-.bars i{flex:1;height:.4rem;border-radius:1rem;background:rgba(255,255,255,.16);overflow:hidden}
+.bars i{flex:1;height:.3rem;border-radius:1rem;background:rgba(255,255,255,.14);overflow:hidden}
 .bars i b{display:block;height:100%;width:0;background:var(--gold)}
 .bars i.done b{width:100%}
 .bars i.run b{animation:fill var(--t,10s) linear forwards}
 @keyframes fill{to{width:100%}}
 
-/* Cada anuncio */
-.slide{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:4rem;
-  padding:10rem 6rem 6rem;opacity:0;visibility:hidden;overflow:hidden;isolation:isolate;transition:opacity .9s ease,visibility 0s .9s}
-.slide.on{opacity:1;visibility:visible;transition:opacity .9s ease}
-.bgfill{position:absolute;inset:0;z-index:-1}
-.s-reserve h1{font-size:4.6rem}
-.s-reserve .chips,.s-reserve .scan,.s-drive .scan{margin-top:2.4rem}
-h1{margin:0;font-size:5.6rem;line-height:1.04;font-weight:800;letter-spacing:-.015em}
-h1 em{font-style:normal;color:var(--gold)}
-.sub{margin:1.8rem 0 0;font-size:2.3rem;line-height:1.35;color:#DADAE2}
-.in{opacity:0;transform:translateY(1.6rem)}
-.slide.on .in{animation:rise .8s cubic-bezier(.2,.8,.2,1) forwards;animation-delay:calc(.15s + var(--d,0) * .12s)}
-@keyframes rise{to{opacity:1;transform:none}}
+/* ── Cada anuncio y su entrada / salida conectadas ── */
+.slide{position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:4rem;
+  padding:10rem 6rem 6rem;visibility:hidden;overflow:hidden;isolation:isolate}
+.slide.on,.slide.out{visibility:visible}
+.slide.out{z-index:1}.slide.on{z-index:2}
+.in,.hero{opacity:0}
+.slide.on .in{animation:enter 1s var(--ease) both;animation-delay:calc(.3s + var(--d,0) * .09s)}
+.slide.on .hero{animation:heroIn 1.25s var(--ease) both;animation-delay:.22s}
+.slide.out .in{animation:leave .6s cubic-bezier(.55,0,.75,.2) both;animation-delay:calc(var(--d,0) * .035s)}
+.slide.out .hero{animation:heroOut .7s cubic-bezier(.55,0,.75,.2) both}
+@keyframes enter{from{opacity:0;transform:translate3d(4.5rem,0,0);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+@keyframes leave{from{opacity:1;transform:none}to{opacity:0;transform:translate3d(-3.5rem,0,0)}}
+@keyframes heroIn{from{opacity:0;transform:translate3d(7rem,0,0) scale(.95)}to{opacity:1;transform:none}}
+@keyframes heroOut{from{opacity:1;transform:none}to{opacity:0;transform:translate3d(-6rem,0,0) scale(.97)}}
+.s-reserve h1{font-size:4.5rem}
+#plane{opacity:0}
+.slide.on #plane{opacity:1}
+.layer{position:absolute;inset:0;z-index:-1;opacity:0;transition:opacity .8s ease}
+.slide.on .layer{opacity:1}
 
-/* Chips cortos con su ícono */
-.chips{margin-top:3rem;display:flex;flex-direction:column;align-items:flex-start;gap:1.2rem}
-.chip{display:inline-flex;align-items:center;gap:1.2rem;padding:1rem 2rem 1rem 1.2rem;border-radius:4rem;
-  background:rgba(255,255,255,.07);border:.1rem solid rgba(255,255,255,.12);font-size:2rem;font-weight:600}
-.chip svg{flex:none;width:3.4rem;height:3.4rem;padding:.7rem;border-radius:50%;background:rgba(232,197,71,.16);
-  stroke:var(--gold);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* Tipografía */
+h1{margin:0;font:700 5.3rem/1.04 Poppins,sans-serif;letter-spacing:-.025em}
+h1 em{font-style:normal;color:var(--gold)}
+.sub{margin:2rem 0 0;font:400 2.2rem/1.4 Inter,sans-serif;color:#D4D4DC;letter-spacing:-.005em}
+.note{margin-top:1.6rem;font:500 1.6rem/1.3 Inter,sans-serif;color:var(--mute)}
+
+/* Datos cortos: ícono de línea + texto, sin círculos */
+.facts{margin:3rem 0 0;padding:0;list-style:none;display:grid;gap:1.6rem}
+.facts li{display:flex;align-items:center;gap:1.4rem;font:500 2.05rem/1.2 Inter,sans-serif;color:#EDEDF2}
+.facts svg{flex:none;width:2.7rem;height:2.7rem;stroke:var(--gold);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 
 /* QR */
-.qr{flex:none;background:#fff;border-radius:1.6rem;padding:1.1rem;box-shadow:0 0 0 .3rem rgba(232,197,71,.55),0 1.6rem 4rem rgba(0,0,0,.5)}
+.qr{flex:none;background:#fff;border-radius:1.8rem;padding:1.1rem;box-shadow:0 0 0 .2rem rgba(232,197,71,.7),0 0 4rem rgba(232,197,71,.25),0 1.6rem 4rem rgba(0,0,0,.5)}
 .qr img{display:block;width:100%;height:100%}
 .scan{margin-top:3rem;display:flex;align-items:center;gap:2rem}
 .scan .qr{width:11rem;height:11rem}
-.scan strong{display:block;font-size:2.1rem}
-.scan span{display:block;margin-top:.4rem;font-size:1.6rem;color:var(--mute)}
-.pulse{position:relative}
-.pulse::before{content:"";position:absolute;inset:-1.1rem;border-radius:2.6rem;border:.3rem solid var(--gold);opacity:0}
-.slide.on .pulse::before{animation:ring 2.4s ease-out 1s infinite}
-@keyframes ring{0%{opacity:.8;transform:scale(.96)}100%{opacity:0;transform:scale(1.08)}}
+.scan strong{display:block;font:600 2.1rem/1.2 Poppins,sans-serif}
+.scan span{display:block;margin-top:.4rem;font:400 1.6rem/1.3 Inter,sans-serif;color:var(--mute)}
 
 /* ── Teléfono realista (proporciones de un iPhone 15 Pro: 393×852 pt) ── */
 .stagebox{position:relative;height:100%;display:grid;place-items:center;perspective:170rem}
 .device{position:relative;height:44rem;aspect-ratio:.49;transform-style:preserve-3d;
-  transform:rotateY(-16deg) rotateX(5deg) rotateZ(-2deg)}
-.slide.on .device{animation:sway 9s ease-in-out infinite}
+  transform:rotateY(-16deg) rotateX(5deg) rotateZ(-2deg);animation:sway 9s ease-in-out infinite}
 @keyframes sway{50%{transform:rotateY(-10deg) rotateX(3deg) rotateZ(-1deg) translateY(-.6rem)}}
 .device .edge{position:absolute;inset:0;border-radius:3.5rem;background:linear-gradient(90deg,#141416,#55555b 50%,#141416);transform:translateZ(-1rem) translateX(.5rem)}
 .device .frame{position:absolute;inset:0;border-radius:3.5rem;
@@ -91,117 +123,122 @@ h1 em{font-style:normal;color:var(--gold)}
 .device .island::after{content:"";position:absolute;right:.55rem;top:.45rem;width:.9rem;height:.9rem;border-radius:50%;
   background:radial-gradient(circle at 35% 35%,#3b4a6b,#0b0e16 60%)}
 .device .status{position:absolute;top:.85rem;left:0;right:0;height:1.8rem;display:flex;justify-content:space-between;align-items:center;
-  padding:0 1.7rem 0 2.4rem;font:600 1.05rem/1 -apple-system,"SF Pro Text",Roboto,sans-serif;color:#fff;z-index:2}
+  padding:0 1.7rem 0 2.4rem;font:600 1.05rem/1 Inter,sans-serif;color:#fff;z-index:2}
 .device .status svg{height:.78rem;fill:#fff;margin-left:.35rem}
 .device .btn{position:absolute;width:.32rem;border-radius:.2rem;background:linear-gradient(90deg,#2a2a2e,#9a9aa0 55%,#323236)}
 .device .btn.l{left:-.22rem}.device .btn.r{right:-.22rem}
 .device .notif{position:absolute;top:3.2rem;left:.55rem;right:.55rem;z-index:4;display:flex;gap:.8rem;align-items:center;
   padding:.85rem .9rem;border-radius:1.5rem;background:rgba(245,245,248,.93);color:#111;
   box-shadow:0 .8rem 2.4rem rgba(0,0,0,.35);transform:translateY(-9rem);opacity:0;
-  transition:transform .7s cubic-bezier(.2,1.3,.4,1),opacity .4s}
+  transition:transform .8s var(--ease),opacity .4s}
 .device.assigned .notif{transform:none;opacity:1}
 .notif img{flex:none;width:2.6rem;height:2.6rem;border-radius:.6rem;background:#000;padding:.25rem}
 .notif div{min-width:0}
-.notif b{display:block;font-size:1.1rem;white-space:nowrap}
-.notif span{display:block;font-size:.95rem;color:#444;margin-top:.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.notif b{display:block;font:600 1.1rem/1.2 Inter,sans-serif;white-space:nowrap}
+.notif span{display:block;font:400 .95rem/1.25 Inter,sans-serif;color:#444;margin-top:.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .floor{position:absolute;bottom:2rem;left:50%;width:24rem;height:3.6rem;margin-left:-12rem;border-radius:50%;
   background:radial-gradient(closest-side,rgba(0,0,0,.8),transparent);filter:blur(.6rem)}
 
-/* ── Aeropuerto ── */
-.s-air .bgfill{background:linear-gradient(180deg,#0A0F22 0%,#151A33 45%,#3A2A1A 82%,#6B4A1D 100%)}
-.stars{position:absolute;inset:0 0 40% 0;opacity:.6;background-image:radial-gradient(.12rem .12rem at 20% 30%,#fff,transparent),
+/* ── Aeropuerto: el avión vuela por su ruta ── */
+.stars{position:absolute;inset:0 0 45% 0;opacity:.55;background-image:radial-gradient(.12rem .12rem at 20% 30%,#fff,transparent),
   radial-gradient(.1rem .1rem at 70% 18%,#fff,transparent),radial-gradient(.14rem .14rem at 85% 40%,#fff,transparent),
-  radial-gradient(.1rem .1rem at 45% 12%,#fff,transparent),radial-gradient(.12rem .12rem at 60% 55%,#fff,transparent)}
-.plane{position:absolute;width:56rem;right:-3rem;top:17rem;z-index:-1;filter:drop-shadow(0 2rem 3rem rgba(0,0,0,.5))}
-.slide.on .plane{animation:fly 10s cubic-bezier(.3,.1,.2,1) forwards}
-@keyframes fly{from{transform:translate(18rem,10rem) rotate(-3deg) scale(.9)}to{transform:translate(-4rem,-4rem) rotate(-7deg) scale(1.04)}}
-.logos{margin-top:3rem;display:flex;gap:1.1rem}
+  radial-gradient(.1rem .1rem at 45% 12%,#fff,transparent),radial-gradient(.12rem .12rem at 60% 55%,#fff,transparent),
+  radial-gradient(.1rem .1rem at 92% 12%,#fff,transparent),radial-gradient(.12rem .12rem at 33% 48%,#fff,transparent)}
+.flight{width:100%;height:100%;overflow:visible}
+.flight .track{fill:none;stroke:rgba(255,255,255,.22);stroke-width:2;stroke-dasharray:1 12;stroke-linecap:round}
+.flight .trail{fill:none;stroke:url(#trailGrad);stroke-width:3;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1}
+.slide.on .flight .trail{animation:draw 6.5s cubic-bezier(.45,0,.2,1) forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+.flight .dest{fill:var(--gold)}
+.flight .ping{fill:none;stroke:var(--gold);stroke-width:2;transform-box:fill-box;transform-origin:center;opacity:0}
+.slide.on .flight .ping{animation:ping 2.2s ease-out 1s infinite}
+@keyframes ping{0%{opacity:.9;transform:scale(.6)}100%{opacity:0;transform:scale(3)}}
+.logos{margin-top:3.2rem;display:flex;gap:1.1rem}
 .logos img{width:5.9rem;height:5.9rem;border-radius:1.5rem;background:#fff;box-shadow:0 1rem 2.4rem rgba(0,0,0,.45)}
-.tagline{margin-top:1.6rem;font-size:1.8rem;color:var(--mute)}
 
 /* ── Cruceros ── */
-.s-sea .bgfill{background:linear-gradient(180deg,#05101F 0%,#08223A 55%,#0B3550 100%)}
 .waves{position:absolute;left:0;right:0;bottom:0;height:16rem;overflow:hidden}
-.waves svg{position:absolute;bottom:0;left:0;width:200%;height:100%}
-.slide.on .waves svg{animation:drift 14s linear infinite}
-.slide.on .waves svg.w2{animation-duration:22s;animation-direction:reverse}
+.waves svg{position:absolute;bottom:0;left:0;width:200%;height:100%;animation:drift 14s linear infinite}
+.waves svg.w2{animation-duration:22s;animation-direction:reverse}
 @keyframes drift{to{transform:translateX(-50%)}}
 .grid8{display:grid;grid-template-columns:repeat(4,10.4rem);gap:2rem;justify-content:center}
-.grid8 img{width:10.4rem;height:10.4rem;border-radius:2.4rem;background:#fff;box-shadow:0 1.4rem 3rem rgba(0,0,0,.5)}
-.slide.on .grid8 img{animation:bob 5s ease-in-out infinite;animation-delay:calc(var(--i) * -.6s)}
+.grid8 img{width:10.4rem;height:10.4rem;border-radius:2.4rem;background:#fff;box-shadow:0 1.4rem 3rem rgba(0,0,0,.5);
+  animation:bob 5s ease-in-out infinite;animation-delay:calc(var(--i) * -.6s)}
 @keyframes bob{50%{transform:translateY(-.8rem)}}
 
 /* ── Fotos a sangre (VIP y conductor) ── */
-.photo{position:absolute;top:0;right:0;bottom:0;width:54%;z-index:-1;overflow:hidden;
-  -webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 32%);mask-image:linear-gradient(90deg,transparent 0%,#000 32%)}
-.photo img{width:100%;height:100%;object-fit:cover}
-.slide.on .photo img{animation:kb 12s ease-out forwards}
-@keyframes kb{from{transform:scale(1.12)}to{transform:scale(1)}}
-.vip{font-family:Cinzel,Georgia,serif;font-size:13rem;line-height:.9;letter-spacing:.12em;
+.photo{position:absolute;top:0;right:0;bottom:0;width:56%;z-index:-1;overflow:hidden;opacity:0;transition:opacity .8s ease;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 34%);mask-image:linear-gradient(90deg,transparent 0%,#000 34%)}
+.slide.on .photo{opacity:1}
+.photo img{width:100%;height:100%;object-fit:cover;transform:scale(1.1);transition:transform 12s ease-out}
+.slide.on .photo img{transform:scale(1)}
+.vip{font:900 12rem/.95 Cinzel,serif;letter-spacing:.1em;
   background:linear-gradient(100deg,#B8902A,#F6DA6E 45%,#C9A227 60%,#F2D46A);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.model{margin-top:1.4rem;font:600 2.8rem/1.2 Poppins,sans-serif}
 
 /* ── Promo $10 ── */
-.s-promo{grid-template-columns:1fr 1.1fr}
-.s-promo .bgfill{background:radial-gradient(55rem 40rem at 26% 55%,rgba(232,197,71,.20),transparent 65%)}
-.ticket{position:relative;justify-self:center;width:38rem;padding:4rem 3rem 3.4rem;border-radius:2.8rem;color:#140F00;text-align:center;
+.s-promo{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
+.ticketbox{display:grid;place-items:center}
+.ticket{position:relative;width:38rem;padding:4rem 3rem 3.4rem;border-radius:2.8rem;color:#140F00;text-align:center;
   background:linear-gradient(135deg,#F6DA6E,#E8C547 40%,#C9A227);overflow:hidden;
   box-shadow:0 3rem 7rem rgba(0,0,0,.6),0 0 10rem rgba(232,197,71,.3);transform:rotate(-3deg)}
-.ticket::before,.ticket::after{content:"";position:absolute;top:62%;width:4rem;height:4rem;border-radius:50%;background:var(--ink)}
+.ticket::before,.ticket::after{content:"";position:absolute;top:62%;width:4rem;height:4rem;border-radius:50%;background:#0A0805}
 .ticket::before{left:-2rem}.ticket::after{right:-2rem}
-.ticket .amt{font-size:15rem;line-height:.9;font-weight:900;letter-spacing:-.04em}
+.ticket .amt{font:800 15rem/.9 Poppins,sans-serif;letter-spacing:-.05em}
 .ticket .amt sup{font-size:7rem;vertical-align:top;position:relative;top:1.4rem;margin-right:.4rem}
-.ticket .off{margin-top:1rem;font-size:2.4rem;font-weight:800;letter-spacing:.2em;text-transform:uppercase}
-.ticket .cut{margin:2.6rem 0 2rem;border-top:.3rem dashed rgba(20,15,0,.35)}
-.ticket .tag{font-size:1.8rem;font-weight:700}
-.ticket .shine{position:absolute;inset:-50%;background:linear-gradient(105deg,transparent 42%,rgba(255,255,255,.55) 50%,transparent 58%);transform:translateX(-60%)}
-.slide.on .ticket .shine{animation:shine 3.2s ease-in-out .8s infinite}
+.ticket .off{margin-top:1rem;font:700 2.2rem/1 Poppins,sans-serif;letter-spacing:.22em;text-transform:uppercase}
+.ticket .cut{margin:2.6rem 0 2rem;border-top:.3rem dashed rgba(20,15,0,.3)}
+.ticket .tag{font:600 1.8rem/1 Inter,sans-serif}
+.ticket .shine{position:absolute;inset:-50%;background:linear-gradient(105deg,transparent 42%,rgba(255,255,255,.55) 50%,transparent 58%);
+  transform:translateX(-60%);animation:shine 3.4s ease-in-out 1s infinite}
 @keyframes shine{0%{transform:translateX(-60%)}55%,100%{transform:translateX(60%)}}
-.slide.on .ticket{animation:pop .9s cubic-bezier(.3,1.5,.5,1) both}
-@keyframes pop{from{opacity:0;transform:rotate(-12deg) scale(.7)}to{opacity:1;transform:rotate(-3deg) scale(1)}}
 
 /* ── Descarga ── */
-.s-get .bgfill{background:radial-gradient(60rem 40rem at 78% 50%,rgba(232,197,71,.14),transparent 62%)}
 .stores{margin-top:3.4rem;display:flex;gap:1.6rem;align-items:center}
 .stores img{height:6.4rem;width:auto}
-.cars{margin-top:3.4rem;display:flex;gap:2.4rem;align-items:flex-end}
-.cars img{width:15rem;height:5.6rem;object-fit:contain;filter:drop-shadow(0 1rem 1.2rem rgba(0,0,0,.6))}
+.cars{margin-top:3.6rem;display:flex;gap:1.6rem;align-items:flex-end}
+.cars img{width:12.6rem;height:4.8rem;object-fit:contain;filter:drop-shadow(0 1rem 1.2rem rgba(0,0,0,.6))}
 .bigscan{display:flex;flex-direction:column;align-items:center;text-align:center}
 .bigscan .qr{width:30rem;height:30rem;padding:2.2rem;border-radius:2.6rem}
-.bigscan strong{margin-top:2.8rem;font-size:2.8rem}
-.bigscan span{margin-top:.6rem;font-size:1.8rem;color:var(--mute)}
+.bigscan strong{margin-top:2.8rem;font:600 2.8rem/1.2 Poppins,sans-serif}
+.bigscan span{margin-top:.6rem;font:400 1.8rem/1.3 Inter,sans-serif;color:var(--mute)}
 </style>
 </head>
-<body>
-<div class="brand"><img src="img/logo.png" alt=""><span>CRUISE</span></div>
+<body data-theme="reserve">
+<div class="world"></div>
+<div class="orb" id="orb"></div>
+<div class="mark" id="mark">CRUISE&nbsp;IN&nbsp;RIDE&nbsp;·&nbsp;CRUISE&nbsp;IN&nbsp;RIDE</div>
+<div class="grain"></div>
+<div class="brand"><b>CRUISE</b><i>IN RIDE</i></div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
-  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.2-3.6 4-5.4 7.5-5.4s6.3 1.8 7.5 5.4"/></symbol>
-  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/><path d="M8.8 12.2l2.3 2.3 4.2-4.4"/></symbol>
-  <symbol id="i-seats" viewBox="0 0 24 24"><circle cx="8" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M2.5 19c.8-3.2 2.9-4.8 5.5-4.8s4.7 1.6 5.5 4.8M14 14.6c.8-.3 1.6-.5 2.5-.5 2.2 0 3.9 1.4 4.6 4.4"/></symbol>
-  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
-  <symbol id="i-wallet" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M16 14.5h2"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.5v4M16 2.5v4M8 14h2M14 14h2M8 17.5h2"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="M5 17v2.5M19 17v2.5M3.5 12.5l2-5.2A2 2 0 0 1 7.4 6h9.2a2 2 0 0 1 1.9 1.3l2 5.2"/><rect x="3" y="12" width="18" height="5.5" rx="2"/><path d="M7 14.8h.01M17 14.8h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.8l7.5 2.9v5.6c0 4.6-3.2 8.2-7.5 9.9-4.3-1.7-7.5-5.3-7.5-9.9V5.7z"/><path d="M8.8 12.1l2.3 2.3 4.3-4.5"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 20.5v-1.6a3.9 3.9 0 0 0-3.9-3.9H6.4a3.9 3.9 0 0 0-3.9 3.9v1.6"/><path d="M9.2 11.4a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2zM21.5 20.5v-1.6a3.9 3.9 0 0 0-2.9-3.8M15.6 4.3a3.6 3.6 0 0 1 0 6.9"/></symbol>
+  <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M6 2.5h12M6 21.5h12M7.5 2.5v3.3c0 1.6.8 3 2.1 3.9L12 11.5l2.4-1.8a4.8 4.8 0 0 0 2.1-3.9V2.5M7.5 21.5v-3.3c0-1.6.8-3 2.1-3.9l2.4-1.8 2.4 1.8a4.8 4.8 0 0 1 2.1 3.9v3.3"/></symbol>
+  <symbol id="i-calcheck" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.5v4M16 2.5v4M9 15l2 2 4-4"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7.5V5.5a2 2 0 0 0-2-2H5.5a2 2 0 0 0 0 4H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2v-13"/><path d="M16.5 14h.01"/></symbol>
 </svg>
 
 <main id="stage">
 
   <!-- 1 · Reserva en el teléfono -->
-  <section class="slide s-reserve">
-    <div class="bgfill" style="background:radial-gradient(55rem 40rem at 76% 55%,rgba(232,197,71,.16),transparent 62%)"></div>
+  <section class="slide s-reserve" data-theme="reserve" data-orb="76,55">
     <div>
       <h1 class="in" data-es="<em>Reserva</em> tu viaje<br>desde tu teléfono" data-en="<em>Book</em> your ride<br>from your phone"></h1>
-      <div class="chips">
-        <div class="chip in" style="--d:1"><svg><use href="#i-cal"/></svg><span data-es="Elige día y hora" data-en="Pick the day and time"></span></div>
-        <div class="chip in" style="--d:2"><svg><use href="#i-user"/></svg><span data-es="Ves a tu conductor y su placa" data-en="See your driver and plate"></span></div>
-        <div class="chip in" style="--d:3"><svg><use href="#i-shield"/></svg><span data-es="Cancela gratis hasta 1 h antes" data-en="Free cancellation up to 1 h before"></span></div>
-      </div>
+      <ul class="facts">
+        <li class="in" style="--d:1"><svg><use href="#i-cal"/></svg><span data-es="Elige día y hora" data-en="Pick the day and time"></span></li>
+        <li class="in" style="--d:2"><svg><use href="#i-car"/></svg><span data-es="Ves a tu conductor y su placa" data-en="See your driver and plate"></span></li>
+        <li class="in" style="--d:3"><svg><use href="#i-shield"/></svg><span data-es="Cancela gratis hasta 1 h antes" data-en="Free cancellation up to 1 h before"></span></li>
+      </ul>
       <div class="scan in" style="--d:4">
         <div class="qr"><img src="img/qr_app.svg" alt=""></div>
         <div><strong data-es="Escanea y descárgala" data-en="Scan to get the app"></strong>
           <span data-es="iPhone y Android" data-en="iPhone and Android"></span></div>
       </div>
     </div>
-    <div class="stagebox">
+    <div class="stagebox hero">
       <div class="floor"></div>
       <div class="device" id="phone">
         <div class="edge"></div>
@@ -220,8 +257,7 @@ h1 em{font-style:normal;color:var(--gold)}
             <svg viewBox="0 0 27 12"><rect x=".5" y=".5" width="23" height="11" rx="3" fill="none" stroke="#fff" stroke-opacity=".5"/><rect x="2.2" y="2.2" width="17" height="7.6" rx="1.6"/><rect x="24.6" y="4" width="1.8" height="4" rx=".8" fill-opacity=".5"/></svg>
           </span></div>
           <div class="notif"><img src="img/logo.png" alt="">
-            <div><b data-es="Conductor asignado" data-en="Driver assigned"></b><span>Jhon M. · Toyota Camry</span></div>
-            </div>
+            <div><b data-es="Conductor asignado" data-en="Driver assigned"></b><span>Jhon M. · Toyota Camry</span></div></div>
           <div class="glare"></div>
         </div>
         <div class="island"></div>
@@ -230,9 +266,8 @@ h1 em{font-style:normal;color:var(--gold)}
   </section>
 
   <!-- 2 · Aeropuertos -->
-  <section class="slide s-air">
-    <div class="bgfill"><div class="stars"></div></div>
-    <img class="plane" src="img/plane.png" alt="">
+  <section class="slide s-air" data-theme="air" data-orb="82,30">
+    <div class="layer"><div class="stars"></div></div>
     <div>
       <h1 class="in" data-es="¿Vas al<br><em>aeropuerto?</em>" data-en="Heading to<br>the <em>airport?</em>"></h1>
       <p class="sub in" style="--d:1" data-es="Resérvalo con tiempo y llega tranquilo." data-en="Book it ahead and arrive relaxed."></p>
@@ -240,14 +275,46 @@ h1 em{font-style:normal;color:var(--gold)}
         <img src="img/airlines/AA.png" alt=""><img src="img/airlines/DL.png" alt=""><img src="img/airlines/UA.png" alt="">
         <img src="img/airlines/WN.png" alt=""><img src="img/airlines/B6.png" alt=""><img src="img/airlines/NK.png" alt="">
       </div>
-      <div class="tagline in" style="--d:3" data-es="Eliges tu aerolínea al reservar" data-en="Choose your airline when you book"></div>
+      <div class="note in" style="--d:3" data-es="Eliges tu aerolínea al reservar" data-en="Choose your airline when you book"></div>
     </div>
-    <div></div>
+    <div class="hero" style="height:100%">
+      <svg class="flight" viewBox="0 0 600 460" preserveAspectRatio="xMidYMid meet">
+        <defs>
+          <linearGradient id="trailGrad" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0" stop-color="#E8C547" stop-opacity="0"/><stop offset=".6" stop-color="#E8C547"/><stop offset="1" stop-color="#FFF3C4"/>
+          </linearGradient>
+          <linearGradient id="planeGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9CCD6"/>
+          </linearGradient>
+          <filter id="planeGlow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+        </defs>
+        <path id="route" class="track" d="M30 420 C 180 410, 300 260, 400 180 S 540 60, 570 50"/>
+        <path class="trail" pathLength="1" d="M30 420 C 180 410, 300 260, 400 180 S 540 60, 570 50"/>
+        <circle cx="30" cy="420" r="5" fill="#fff" opacity=".7"/>
+        <circle class="ping" cx="570" cy="50" r="9"/>
+        <circle class="dest" cx="570" cy="50" r="7"/>
+        <g id="plane">
+          <g transform="scale(1.35) translate(-31,0)">
+            <ellipse cx="31" cy="0" rx="34" ry="18" fill="#E8C547" opacity=".18" filter="url(#planeGlow)"/>
+            <path fill="url(#planeGrad)" d="M62 0C61 -2.6 58 -3.3 54 -3.3L11 -3.3 5 -2.1C2 -1.3 0 -.6 0 0 0 .6 2 1.3 5 2.1L11 3.3 54 3.3C58 3.3 61 2.6 62 0Z
+              M40 -3.2 24 -27 18.5 -27 26.5 -3.2Z M40 3.2 24 27 18.5 27 26.5 3.2Z
+              M11.5 -3.2 4 -11.5 .8 -11.5 4.8 -3.2Z M11.5 3.2 4 11.5 .8 11.5 4.8 3.2Z"/>
+            <rect x="27.5" y="-15.2" width="8" height="3.4" rx="1.7" fill="#AEB2BE"/>
+            <rect x="27.5" y="11.8" width="8" height="3.4" rx="1.7" fill="#AEB2BE"/>
+            <path d="M58.5 -1.6C57.5 -2.2 56.4 -2.4 55.2 -2.4" stroke="#0A0F22" stroke-width="1" fill="none" opacity=".55"/>
+          </g>
+          <animateMotion id="fly" dur="6.5s" begin="indefinite" fill="freeze" rotate="auto"
+            calcMode="spline" keyPoints="0;1" keyTimes="0;1" keySplines=".45 0 .2 1">
+            <mpath href="#route"/>
+          </animateMotion>
+        </g>
+      </svg>
+    </div>
   </section>
 
   <!-- 3 · Cruceros -->
-  <section class="slide s-sea">
-    <div class="bgfill">
+  <section class="slide s-sea" data-theme="sea" data-orb="70,62">
+    <div class="layer">
       <div class="waves">
         <svg class="w2" viewBox="0 0 1600 160" preserveAspectRatio="none"><path fill="rgba(232,197,71,.10)" d="M0 70 Q100 30 200 70 T400 70 T600 70 T800 70 T1000 70 T1200 70 T1400 70 T1600 70 V160 H0z"/></svg>
         <svg viewBox="0 0 1600 160" preserveAspectRatio="none"><path fill="rgba(255,255,255,.06)" d="M0 95 Q100 60 200 95 T400 95 T600 95 T800 95 T1000 95 T1200 95 T1400 95 T1600 95 V160 H0z"/></svg>
@@ -256,9 +323,9 @@ h1 em{font-style:normal;color:var(--gold)}
     <div>
       <h1 class="in" data-es="¿Vas de<br><em>crucero?</em>" data-en="Going on<br>a <em>cruise?</em>"></h1>
       <p class="sub in" style="--d:1" data-es="Te llevamos a PortMiami y Port Everglades." data-en="We take you to PortMiami and Port Everglades."></p>
-      <div class="tagline in" style="--d:2" data-es="Eliges tu naviera al reservar" data-en="Choose your cruise line when you book"></div>
+      <div class="note in" style="--d:2" data-es="Eliges tu naviera al reservar" data-en="Choose your cruise line when you book"></div>
     </div>
-    <div class="grid8 in" style="--d:2">
+    <div class="grid8 hero">
       <img style="--i:0" src="img/cruise/carnival.png" alt=""><img style="--i:1" src="img/cruise/royal_caribbean.png" alt="">
       <img style="--i:2" src="img/cruise/norwegian.png" alt=""><img style="--i:3" src="img/cruise/msc.png" alt="">
       <img style="--i:4" src="img/cruise/celebrity.png" alt=""><img style="--i:5" src="img/cruise/princess.png" alt="">
@@ -267,34 +334,35 @@ h1 em{font-style:normal;color:var(--gold)}
   </section>
 
   <!-- 4 · VIP -->
-  <section class="slide s-vip">
+  <section class="slide s-vip" data-theme="vip" data-orb="30,40">
     <div class="photo"><img src="img/vip.jpg" alt=""></div>
     <div>
       <div class="vip in">VIP</div>
-      <p class="sub in" style="--d:1;font-size:2.8rem;color:#fff;font-weight:700" data-es="Suburban o Escalade" data-en="Suburban or Escalade"></p>
-      <div class="chips">
-        <div class="chip in" style="--d:2"><svg><use href="#i-seats"/></svg><span data-es="Hasta 7 pasajeros" data-en="Up to 7 passengers"></span></div>
-        <div class="chip in" style="--d:3"><svg><use href="#i-clock"/></svg><span data-es="10 min de espera gratis" data-en="10 min free waiting"></span></div>
-      </div>
+      <div class="model in" style="--d:1" data-es="Suburban o Escalade" data-en="Suburban or Escalade"></div>
+      <ul class="facts">
+        <li class="in" style="--d:2"><svg><use href="#i-users"/></svg><span data-es="Hasta 7 pasajeros" data-en="Up to 7 passengers"></span></li>
+        <li class="in" style="--d:3"><svg><use href="#i-hourglass"/></svg><span data-es="10 min de espera gratis" data-en="10 min free waiting"></span></li>
+      </ul>
     </div>
     <div></div>
   </section>
 
   <!-- 5 · $10 en el primer viaje -->
-  <section class="slide s-promo">
-    <div class="bgfill"></div>
-    <div class="ticket">
-      <div class="amt"><sup>$</sup>10</div>
-      <div class="off" data-es="de descuento" data-en="off"></div>
-      <div class="cut"></div>
-      <div class="tag" data-es="En tu primer viaje" data-en="Your first ride"></div>
-      <div class="shine"></div>
+  <section class="slide s-promo" data-theme="promo" data-orb="26,55">
+    <div class="ticketbox hero">
+      <div class="ticket">
+        <div class="amt"><sup>$</sup>10</div>
+        <div class="off" data-es="de descuento" data-en="off"></div>
+        <div class="cut"></div>
+        <div class="tag" data-es="En tu primer viaje" data-en="Your first ride"></div>
+        <div class="shine"></div>
+      </div>
     </div>
     <div>
       <h1 class="in" data-es="No pierdas<br>tus <em>$10</em>" data-en="Don't miss<br>your <em>$10</em>"></h1>
       <p class="sub in" style="--d:1" data-es="Crea tu cuenta y se aplica solo en tu primer viaje." data-en="Sign up and it applies on its own to your first ride."></p>
       <div class="scan in" style="--d:2">
-        <div class="qr pulse" style="width:14rem;height:14rem"><img src="img/qr_app.svg" alt=""></div>
+        <div class="qr" style="width:14rem;height:14rem"><img src="img/qr_app.svg" alt=""></div>
         <div><strong data-es="Escanea y reclámalo" data-en="Scan to claim it"></strong>
           <span data-es="Solo cuentas nuevas · un uso" data-en="New accounts only · one use"></span></div>
       </div>
@@ -302,8 +370,7 @@ h1 em{font-style:normal;color:var(--gold)}
   </section>
 
   <!-- 6 · Descarga -->
-  <section class="slide s-get">
-    <div class="bgfill"></div>
+  <section class="slide s-get" data-theme="get" data-orb="78,50">
     <div>
       <h1 class="in" data-es="Descarga<br><em>Cruise</em>" data-en="Get<br><em>Cruise</em>"></h1>
       <p class="sub in" style="--d:1" data-es="Reserva en segundos." data-en="Book in seconds."></p>
@@ -315,24 +382,24 @@ h1 em{font-style:normal;color:var(--gold)}
         <img src="/static/tiers/standard.png" alt=""><img src="/static/tiers/premium.png" alt=""><img src="/static/tiers/vip.png" alt="">
       </div>
     </div>
-    <div class="bigscan in" style="--d:2">
-      <div class="qr pulse"><img src="img/qr_app.svg" alt=""></div>
+    <div class="bigscan hero">
+      <div class="qr"><img src="img/qr_app.svg" alt=""></div>
       <strong data-es="Escanea para descargar" data-en="Scan to download"></strong>
       <span data-es="Abre la tienda de tu teléfono" data-en="Opens your phone's store"></span>
     </div>
   </section>
 
   <!-- 7 · Maneja con Cruise -->
-  <section class="slide s-drive">
+  <section class="slide s-drive" data-theme="drive" data-orb="24,70">
     <div class="photo"><img src="img/driver.jpg" alt="" style="object-position:50% 30%"></div>
     <div>
       <h1 class="in" data-es="Maneja con<br><em>Cruise</em>" data-en="Drive with<br><em>Cruise</em>"></h1>
-      <div class="chips">
-        <div class="chip in" style="--d:1"><svg><use href="#i-clock"/></svg><span data-es="Tú eliges tu horario" data-en="You choose your hours"></span></div>
-        <div class="chip in" style="--d:2"><svg><use href="#i-wallet"/></svg><span data-es="Cobras cada semana" data-en="Get paid every week"></span></div>
-      </div>
+      <ul class="facts">
+        <li class="in" style="--d:1"><svg><use href="#i-calcheck"/></svg><span data-es="Tú eliges tu horario" data-en="You choose your hours"></span></li>
+        <li class="in" style="--d:2"><svg><use href="#i-wallet"/></svg><span data-es="Cobras cada semana" data-en="Get paid every week"></span></li>
+      </ul>
       <div class="scan in" style="--d:3">
-        <div class="qr pulse" style="width:11.5rem;height:11.5rem"><img src="img/qr_driver.svg" alt=""></div>
+        <div class="qr" style="width:11.5rem;height:11.5rem"><img src="img/qr_driver.svg" alt=""></div>
         <div><strong data-es="Escanea y regístrate" data-en="Scan to sign up"></strong>
           <span data-es="Elige «Conductor» en la app" data-en="Choose “Driver” in the app"></span></div>
       </div>
@@ -352,21 +419,23 @@ h1 em{font-style:normal;color:var(--gold)}
   var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
   var bars = document.getElementById('bars');
   var phone = document.getElementById('phone');
+  var fly = document.getElementById('fly');
+  var root = document.documentElement;
   var lang = mode === 'en' ? 'en' : 'es';
-  var idx = -1, timer = null, phoneTimer = null, startedAt = Date.now();
+  var idx = -1, timer = null, phoneTimer = null, outTimer = null, startedAt = Date.now();
 
-  document.documentElement.style.setProperty('--t', secs + 's');
+  root.style.setProperty('--t', secs + 's');
   slides.forEach(function () { bars.appendChild(document.createElement('i')).appendChild(document.createElement('b')); });
 
-  function applyLang(root) {
-    document.documentElement.lang = lang;
-    root.querySelectorAll('[data-es]').forEach(function (el) {
-      var txt = el.getAttribute('data-' + lang);
-      if (txt != null) el.innerHTML = txt;
+  function applyLang(el) {
+    root.lang = lang;
+    el.querySelectorAll('[data-es]').forEach(function (n) {
+      var txt = n.getAttribute('data-' + lang);
+      if (txt != null) n.innerHTML = txt;
     });
-    root.querySelectorAll('[data-src-es]').forEach(function (el) {
-      var src = el.getAttribute('data-src-' + lang);
-      if (src && el.getAttribute('src') !== src) el.setAttribute('src', src);
+    el.querySelectorAll('[data-src-es]').forEach(function (n) {
+      var src = n.getAttribute('data-src-' + lang);
+      if (src && n.getAttribute('src') !== src) n.setAttribute('src', src);
     });
   }
 
@@ -380,10 +449,23 @@ h1 em{font-style:normal;color:var(--gold)}
     }
     var prev = slides[idx];
     var el = slides[next];
+    if (prev && prev !== el) {
+      clearTimeout(outTimer);
+      slides.forEach(function (s) { s.classList.remove('out'); });
+      prev.classList.remove('on'); prev.classList.add('out');
+      outTimer = setTimeout(function () { prev.classList.remove('out'); }, 900);
+    }
     applyLang(el);
-    if (prev && prev !== el) prev.classList.remove('on');
-    el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+    el.classList.remove('out', 'on'); void el.offsetWidth; el.classList.add('on');
     idx = next;
+
+    // El mundo sigue: color del fondo, luz dorada y marca de agua viajan.
+    document.body.setAttribute('data-theme', el.getAttribute('data-theme'));
+    var o = (el.getAttribute('data-orb') || '75,55').split(',');
+    root.style.setProperty('--ox', o[0] + 'vw');
+    root.style.setProperty('--oy', o[1] + 'vh');
+    root.style.setProperty('--mx', (-idx * 9) + 'rem');
+
     Array.prototype.forEach.call(bars.children, function (b, i) {
       b.className = i < idx ? 'done' : '';
       if (i === idx) { void b.offsetWidth; b.className = 'run'; }
@@ -393,14 +475,16 @@ h1 em{font-style:normal;color:var(--gold)}
     if (el.classList.contains('s-reserve')) {
       phoneTimer = setTimeout(function () { phone.classList.add('assigned'); }, secs * 420);
     }
+    if (el.classList.contains('s-air') && fly && fly.beginElement) {
+      try { fly.beginElement(); } catch (e) { /* sin SMIL: el avión no vuela, la ruta sí se dibuja */ }
+    }
     clearTimeout(timer);
     timer = setTimeout(function () { show(idx + 1); }, secs * 1000);
   }
 
   // Un toque pasa al siguiente anuncio (y pide pantalla completa en Chrome).
   document.addEventListener('pointerdown', function () {
-    var d = document.documentElement;
-    if (!document.fullscreenElement && d.requestFullscreen) d.requestFullscreen().catch(function () {});
+    if (!document.fullscreenElement && root.requestFullscreen) root.requestFullscreen().catch(function () {});
     keepAwake();
     show(idx + 1);
   });
@@ -418,15 +502,17 @@ h1 em{font-style:normal;color:var(--gold)}
   });
   keepAwake();
 
-  // Sin internet sigue funcionando: guarda la página y las imágenes.
+  // Sin internet sigue funcionando: guarda la página, las letras y las imágenes.
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
 
-  // Arranca cuando las imágenes ya están listas (nunca un teléfono vacío).
-  var imgs = Array.prototype.slice.call(document.images);
-  var ready = imgs.map(function (im) {
+  // Arranca con las imágenes y las letras listas (nunca un teléfono vacío).
+  var ready = Array.prototype.slice.call(document.images).map(function (im) {
     return im.complete ? Promise.resolve() : new Promise(function (r) { im.onload = im.onerror = r; });
   });
-  if (document.fonts && document.fonts.ready) ready.push(document.fonts.ready);
+  if (document.fonts && document.fonts.load) {
+    ['900 1rem Cinzel', '700 1rem Poppins', '800 1rem Poppins', '600 1rem Poppins', '400 1rem Inter', '500 1rem Inter']
+      .forEach(function (f) { ready.push(document.fonts.load(f)); });
+  }
   Promise.race([Promise.all(ready), new Promise(function (r) { setTimeout(r, 4000); })])
     .then(function () { show(0); });
 })();

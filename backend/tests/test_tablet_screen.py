@@ -113,3 +113,16 @@ def test_the_driver_ad_names_the_button_the_app_shows():
     l10n = (Path(__file__).resolve().parents[2] / "lib" / "l10n" / "app_localizations.dart").read_text(encoding="utf-8")
     assert "String get driver => _es ? 'Conductor' : 'Driver';" in l10n
     assert "«Conductor»" in _PAGE and "“Driver”" in _PAGE
+
+
+def test_the_brand_fonts_ship_with_the_page():
+    # Owner 2026-12-16: "las letras de cruise no es la tipografía que
+    # utilizamos". The app: Poppins titles + Inter body (app_theme.dart);
+    # the wordmark: Cinzel Black like the splash. Kept here, never a font
+    # CDN: the tablet runs offline.
+    assert "fonts.googleapis" not in _PAGE and "fonts.gstatic" not in _PAGE
+    for url in re.findall(r"url\((fonts/[^)]+)\)", _PAGE):
+        assert (_DIR / url).exists(), url
+    for fam in ("font-family:Cinzel", "font-family:Poppins", "font-family:Inter"):
+        assert fam in _PAGE, fam
+    assert "font:900" in _PAGE  # the wordmark is Cinzel Black, not Regular

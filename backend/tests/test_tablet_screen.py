@@ -224,18 +224,18 @@ def test_the_kiosk_home_opens_youtube_and_spotify():
     assert 'id="tYoutube"' in _PAGE and 'id="tSpotify"' in _PAGE
     assert "openApp('youtube')" in _PAGE and "openApp('spotify')" in _PAGE
     # Owner 2026-12-17: "agrega Disney, Netflix".
-    for app in ("netflix", "disney"):
+    for app in ("netflix", "disney", "videolite"):
         assert f"openApp('{app}')" in _PAGE
-    for f in ("home_bg.webm", "home_bg.jpg", "app_youtube.png", "app_spotify.png", "app_netflix.png", "app_disney.png"):
+    for f in ("home_bg.webm", "home_bg.jpg", "app_youtube.png", "app_spotify.png", "app_netflix.png", "app_disney.png", "app_videolite.png"):
         assert (_DIR / "img" / f).exists(), f
         assert f"'img/{f}'" in _SW, f
     kiosk = Path(__file__).resolve().parents[2] / "tool" / "tablet_kiosk"
     java = (kiosk / "src" / "com" / "cruiseinride" / "kiosk" / "MainActivity.java").read_text(encoding="utf-8")
     manifest = (kiosk / "AndroidManifest.xml").read_text(encoding="utf-8")
     assert "public boolean openApp(String which)" in java and "SPOTIFY" in java
-    for pkg in ("com.spotify.music", "com.netflix.mediaclient", "com.disney.disneyplus"):
+    for pkg in ("com.spotify.music", "com.netflix.mediaclient", "com.disney.disneyplus", "com.videolite"):
         assert f'android:name="{pkg}"' in manifest, pkg
-    assert "NETFLIX, DISNEY}" in java
+    assert "NETFLIX, DISNEY, VIDEOLITE}" in java
 
 
 def test_one_tap_next_ad_two_taps_home():

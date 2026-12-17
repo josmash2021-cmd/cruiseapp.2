@@ -34,7 +34,7 @@ import java.nio.charset.StandardCharsets;
  * The tablet's home app. It shows the Cruise screen (/tablet/?kiosk=1: home
  * screen with YouTube + the ads when idle) in a WebView and, as device owner,
  * keeps the tablet in Android's own lock-task mode: only Cruise and YouTube
- * may run, no status bar, no Home/Recents, no notifications, screen always on
+ * (and Spotify) may run, no status bar, no Home/Recents, no notifications, screen always on
  * while charging, and it comes back by itself after a reboot.
  *
  * Way out for the owner: long-press the logo on the home screen, type the PIN
@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     static final String HOST = "cruiseapp2-production.up.railway.app";
     static final String HOME_URL = "https://" + HOST + "/tablet/?kiosk=1";
     static final String YOUTUBE = "com.google.android.youtube";
+    static final String SPOTIFY = "com.spotify.music";
     static final String DEFAULT_PIN = "2580";
 
     private WebView web;
@@ -101,7 +102,7 @@ public class MainActivity extends Activity {
     /** Device-owner settings: what may run and what the passenger can touch. */
     private void applyPolicies() {
         try {
-            dpm.setLockTaskPackages(admin, new String[] {getPackageName(), YOUTUBE});
+            dpm.setLockTaskPackages(admin, new String[] {getPackageName(), YOUTUBE, SPOTIFY});
             if (Build.VERSION.SDK_INT >= 28) {
                 dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
             }
@@ -189,13 +190,24 @@ public class MainActivity extends Activity {
         public boolean isKiosk() { return true; }
 
         @JavascriptInterface
-        public void openYouTube() {
+        public void openYouTube() { open(YOUTUBE); }
+
+        /** "youtube" or "spotify": the only apps the page may open. */
+        @JavascriptInterface
+        public boolean openApp(String which) {
+            String pkg = "spotify".equals(which) ? SPOTIFY : "youtube".equals(which) ? YOUTUBE : null;
+            if (pkg == null || getPackageManager().getLaunchIntentForPackage(pkg) == null) return false;
+            open(pkg);
+            return true;
+        }
+
+        private void open(final String pkg) {
             runOnUiThread(new Runnable() {
                 @Override public void run() {
-                    Intent i = getPackageManager().getLaunchIntentForPackage(YOUTUBE);
+                    Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
                     if (i == null) return;
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    try { startActivity(i); } catch (Exception e) { Log.w(TAG, "YouTube did not open", e); }
+                    try { startActivity(i); } catch (Exception e) { Log.w(TAG, pkg + " did not open", e); }
                 }
             });
         }

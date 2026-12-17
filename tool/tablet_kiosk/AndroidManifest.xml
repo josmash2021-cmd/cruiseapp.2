@@ -5,11 +5,17 @@
      testOnly: se instala con `adb install -t` y el modo dueño se puede quitar con adb. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.cruiseinride.kiosk"
-    android:versionCode="1"
-    android:versionName="1.0">
+    android:versionCode="2"
+    android:versionName="1.1">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Android 11+: sin esto la app no "ve" YouTube ni Spotify y no los puede abrir. -->
+    <queries>
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.spotify.music" />
+    </queries>
 
     <application
         android:label="Cruise Kiosk"

@@ -210,3 +210,24 @@ def test_the_phone_is_real_3d_and_titles_are_upright():
     assert "from './vendor/three.module.min.js'" in js and "box.classList.add('is3d')" in js
     assert "from './three.module.min.js'" in (_DIR / "vendor" / "RoomEnvironment.js").read_text(encoding="utf-8")
     assert "italic" not in _PAGE
+
+
+def test_each_ad_lasts_seven_seconds():
+    # Owner 2026-12-17: "que cada página dure 7 segundos" — the airport one too.
+    assert "|| 7)" in _PAGE and 'data-secs="' not in _PAGE
+
+
+def test_the_kiosk_home_opens_youtube_and_spotify():
+    # Owner 2026-12-17: a modern home with a background that fits the brand,
+    # and YouTube or Spotify open from it. The video plays only on the home.
+    assert '<video id="hvid" src="img/home_bg.webm" poster="img/home_bg.jpg"' in _PAGE
+    assert 'id="tYoutube"' in _PAGE and 'id="tSpotify"' in _PAGE
+    assert "openApp('youtube')" in _PAGE and "openApp('spotify')" in _PAGE
+    for f in ("home_bg.webm", "home_bg.jpg", "app_youtube.png", "app_spotify.png"):
+        assert (_DIR / "img" / f).exists(), f
+        assert f"'img/{f}'" in _SW, f
+    kiosk = Path(__file__).resolve().parents[2] / "tool" / "tablet_kiosk"
+    java = (kiosk / "src" / "com" / "cruiseinride" / "kiosk" / "MainActivity.java").read_text(encoding="utf-8")
+    manifest = (kiosk / "AndroidManifest.xml").read_text(encoding="utf-8")
+    assert "public boolean openApp(String which)" in java and "SPOTIFY" in java
+    assert 'android:name="com.spotify.music"' in manifest

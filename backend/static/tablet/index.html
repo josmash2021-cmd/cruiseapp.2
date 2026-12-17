@@ -19,7 +19,7 @@
   nada anima el ancho, el desenfoque ni repinta la pantalla entera): el fondo cambia
   de color suave, la luz dorada viaja, el contenido sale
   hacia la izquierda mientras el nuevo entra por la derecha.
-  ?lang=es|en|both  ?t=segundos por anuncio  ?only=N (revisar uno).
+  ?lang=es|en|both  ?t=segundos por anuncio (7 por defecto)  ?only=N (revisar uno).
 -->
 <style>
 @font-face{font-family:Cinzel;src:url(fonts/cinzel.ttf) format("truetype");font-weight:400 900;font-display:block}
@@ -98,35 +98,43 @@ img{-webkit-user-drag:none}
   background:#fff;border:.16rem solid #1E7A3C;box-shadow:0 .2rem .5rem rgba(0,0,0,.12);
   font:800 1.4rem/1 Inter,sans-serif;font-style:normal;color:#1E7A3C;letter-spacing:.06em}
 .plate small{font:700 .62rem/1 Inter,sans-serif;letter-spacing:.2em;color:#E8822A;margin-bottom:.18rem}
-/* ── Homescreen del kiosco ── */
-.home{position:fixed;inset:0;z-index:8;display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:2.2rem;padding:3rem 5.6rem 4rem;
-  background:radial-gradient(60rem 40rem at 82% 18%,rgba(232,197,71,.13),transparent 60%),linear-gradient(165deg,#0A0A0F 35%,#1C160A);
-  opacity:0;transition:opacity .6s ease}
+/* ── Homescreen del kiosco: video de la Suburban de fondo, saludo y una fila de tarjetas ── */
+.home{position:fixed;inset:0;z-index:8;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:3rem 5.6rem 4.4rem;
+  background:#050508;opacity:0;transition:opacity .6s ease;overflow:hidden}
 .home.show{opacity:1}
 .home[hidden],.pin[hidden]{display:none}
 body.homeon .brand,body.homeon .bars{opacity:0;transition:opacity .4s}
+.hbg{position:absolute;inset:0;z-index:-1;overflow:hidden}
+.hbg video{position:absolute;top:0;left:14%;width:118%;height:100%;object-fit:cover}
+.hbg::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,rgba(5,5,8,.94) 0%,rgba(5,5,8,.72) 34%,rgba(5,5,8,.18) 70%,rgba(5,5,8,.35) 100%),
+    linear-gradient(180deg,rgba(5,5,8,.55) 0%,transparent 30%,transparent 52%,rgba(5,5,8,.92) 100%),
+    radial-gradient(50rem 30rem at 12% 60%,rgba(232,197,71,.12),transparent 70%)}
 .htop{display:flex;justify-content:space-between;align-items:center}
 .hlogo{height:6.8rem;width:auto}
-.hclock{text-align:right}
+.hclock{text-align:right;text-shadow:0 .2rem 1.2rem rgba(0,0,0,.6)}
 .hclock b{display:block;font:600 4.4rem/1 Inter,sans-serif;letter-spacing:-.02em}
-.hclock span{display:block;margin-top:.7rem;font:500 1.6rem/1 Inter,sans-serif;color:var(--mute)}
-.hgreet h2{margin:0;font:600 4.6rem/1.1 "Playfair Display",Georgia,serif}
+.hclock span{display:block;margin-top:.7rem;font:500 1.6rem/1 Inter,sans-serif;color:#D4D4DC}
+.hgreet{align-self:center}
+.hgreet h2{margin:0;font:600 6.4rem/1.05 "Playfair Display",Georgia,serif;letter-spacing:-.01em;text-shadow:0 .3rem 2rem rgba(0,0,0,.5)}
 .hgreet h2 em{font-style:normal;color:var(--gold)}
-.hgreet p{margin:.8rem 0 0;font:400 2rem/1.3 Inter,sans-serif;color:#D4D4DC}
-.htiles{display:grid;grid-template-columns:1.2fr 1fr;grid-template-rows:1fr 1fr;gap:2rem;min-height:0}
-.tile{all:unset;box-sizing:border-box;border-radius:2.6rem;padding:2.2rem 2.6rem;display:flex;align-items:center;gap:2.2rem;min-height:0;
-  background:linear-gradient(180deg,rgba(255,255,255,.98),rgba(240,240,244,.95));color:#0B0B10;
-  box-shadow:0 2rem 4rem rgba(0,0,0,.45),0 .35rem .9rem rgba(0,0,0,.25);transition:transform .18s ease}
-.tile:active{transform:scale(.97)}
-.tile b{display:block;font:650 2.4rem/1.15 Inter,sans-serif;letter-spacing:-.01em}
-.tile span{display:block;margin-top:.5rem;font:500 1.55rem/1.3 Inter,sans-serif;color:#6E6E78}
-.tyt{grid-row:1/3;flex-direction:column;align-items:flex-start;justify-content:space-between}
-.tyt b{font-size:3.6rem}
-.ytlogo{width:13rem;height:auto}
-.tqr{flex:none;width:11.5rem;height:11.5rem;padding:.9rem;border-radius:1.6rem;background:#fff;box-shadow:inset 0 0 0 .22rem #E8C547}
+.hgreet p{margin:1.2rem 0 0;font:400 2.2rem/1.3 Inter,sans-serif;color:#E2E2E8}
+.hdock{display:grid;grid-template-columns:15rem 15rem minmax(0,1.35fr) minmax(0,1fr);gap:1.6rem;height:16rem}
+.tile{all:unset;box-sizing:border-box;border-radius:2.6rem;min-height:0;transition:transform .18s ease;
+  background:linear-gradient(160deg,rgba(38,38,46,.82),rgba(14,14,18,.78));border:.1rem solid rgba(255,255,255,.14);
+  box-shadow:0 2rem 4rem rgba(0,0,0,.45),inset 0 .1rem 0 rgba(255,255,255,.1);color:#fff}
+.tile:active{transform:scale(.96)}
+.tile b{display:block;font:650 2.1rem/1.15 Inter,sans-serif;letter-spacing:-.01em}
+.tile span{display:block;margin-top:.4rem;font:500 1.4rem/1.3 Inter,sans-serif;color:#B9B9C4}
+.tapp{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:.2rem}
+.tapp img{width:7.6rem;height:7.6rem;border-radius:1.9rem;margin-bottom:1.1rem;box-shadow:0 1rem 2rem rgba(0,0,0,.45)}
+.tbook,.tpromo{display:flex;align-items:center;gap:1.8rem;padding:2rem 2.4rem}
+.tqr{flex:none;width:10.6rem;height:10.6rem;padding:.9rem;border-radius:1.6rem;background:#fff;box-shadow:0 0 0 .22rem rgba(232,197,71,.8)}
 .tqr img{display:block;width:100%;height:100%}
-.tamt{flex:none;font:700 8rem/.9 "Playfair Display",Georgia,serif;color:#B8902A;letter-spacing:-.02em}
-.tamt sup{font-size:3.4rem;vertical-align:top;position:relative;top:.8rem;margin-right:.2rem}
+.tpromo{background:linear-gradient(135deg,#F6DA6E,#E8C547 45%,#C9A227);border-color:rgba(255,255,255,.35);color:#140F00}
+.tpromo span{color:rgba(20,15,0,.7)}
+.tamt{flex:none;font:700 7rem/.9 "Playfair Display",Georgia,serif;letter-spacing:-.02em}
+.tamt sup{font-size:3.2rem;vertical-align:top;position:relative;top:.7rem;margin-right:.2rem}
 .pin{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.72)}
 .pinbox{width:34rem;padding:3rem;border-radius:2.8rem;background:#fff;color:#0B0B10;text-align:center;box-shadow:0 3rem 6rem rgba(0,0,0,.6)}
 .pinbox>b{font:650 2.4rem/1 Inter,sans-serif}
@@ -208,19 +216,19 @@ h1 em{font-style:normal;color:var(--gold)}
 .mapwrap svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .mapfx{position:absolute;left:0;top:0;width:600px;height:460px;transform-origin:0 0;transform:scale(var(--k,1));pointer-events:none}
 .carfx{position:absolute;left:0;top:0;width:44px;height:21px;offset-rotate:auto;offset-anchor:center;offset-distance:0%}
-.slide.on .carfx{animation:driveTo 6.5s cubic-bezier(.35,0,.3,1) forwards}
+.slide.on .carfx{animation:driveTo 4.2s cubic-bezier(.35,0,.3,1) forwards}
 @keyframes driveTo{to{offset-distance:100%}}
 .jetfx{position:absolute;left:0;top:0;width:140px;height:60px;offset-rotate:auto;offset-anchor:96px 30px;offset-distance:0%;opacity:0}
 .jetfx svg{display:block;overflow:visible}
-.slide.on .jetfx{animation:liftOff 3s cubic-bezier(.45,0,.7,1) 6.7s forwards}
+.slide.on .jetfx{animation:liftOff 2.4s cubic-bezier(.45,0,.7,1) 4.4s forwards}
 @keyframes liftOff{0%{offset-distance:0%;opacity:0;transform:scale(1)}10%{opacity:1}82%{opacity:1}100%{offset-distance:100%;opacity:0;transform:scale(1.7)}}
 .road-case{fill:none;stroke:rgba(10,17,40,.85);stroke-width:9;stroke-linecap:round;stroke-linejoin:round}
 .road-route{fill:none;stroke:rgba(255,255,255,.18);stroke-width:4.5;stroke-linecap:round;stroke-linejoin:round}
 .road-trail{fill:none;stroke:url(#routeGrad);stroke-width:4.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1}
-.slide.on .road-trail{animation:draw 6.5s cubic-bezier(.35,0,.3,1) forwards}
+.slide.on .road-trail{animation:draw 4.2s cubic-bezier(.35,0,.3,1) forwards}
 @keyframes draw{to{stroke-dashoffset:0}}
 .ping{fill:none;stroke:#fff;stroke-width:2;transform-box:fill-box;transform-origin:center;opacity:0}
-.slide.on .ping{animation:ping 2.2s ease-out 6.4s infinite}
+.slide.on .ping{animation:ping 2.2s ease-out 4.1s infinite}
 @keyframes ping{0%{opacity:.9;transform:scale(.7)}100%{opacity:0;transform:scale(2.6)}}
 .logos{margin-top:3.2rem;display:flex;gap:1.1rem}
 .logos img{width:5.9rem;height:5.9rem;border-radius:1.5rem;background:#fff;box-shadow:0 1rem 2.4rem rgba(0,0,0,.45)}
@@ -378,7 +386,7 @@ h1 em{font-style:normal;color:var(--gold)}
   </section>
 
   <!-- 2 · Aeropuertos: el carro de Cruise te lleva y ahí despega el avión -->
-  <section class="slide s-air" data-theme="air" data-orb="80,40" data-secs="12">
+  <section class="slide s-air" data-theme="air" data-orb="80,40">
     <div class="layer"><div class="stars"></div></div>
     <div>
       <h1 class="in" data-es="¿Vas al<br><em>aeropuerto?</em>" data-en="Heading to<br>the <em>airport?</em>"></h1>
@@ -547,23 +555,28 @@ h1 em{font-style:normal;color:var(--gold)}
 <!-- Homescreen del modo kiosco (app Cruise Kiosk o ?kiosk=1): YouTube, reservar y la promo;
      los anuncios salen solos tras 60 s sin tocar y un toque vuelve aquí. -->
 <section class="home" id="home" hidden>
+  <div class="hbg">
+    <video id="hvid" src="img/home_bg.webm" poster="img/home_bg.jpg" muted loop playsinline preload="auto"></video>
+  </div>
   <header class="htop">
     <img class="hlogo" id="hlogo" src="img/brand_logo.png" alt="Cruise in Ride">
     <div class="hclock"><b id="hTime"></b><span id="hDate"></span></div>
   </header>
   <div class="hgreet"><h2>Welcome <em>aboard</em></h2><p>Sit back and enjoy the ride.</p></div>
-  <div class="htiles">
-    <button type="button" class="tile tyt" id="tYoutube">
-      <svg class="ytlogo" viewBox="0 0 28 20" aria-hidden="true"><path fill="#FF0000" d="M27.4 3.1a3.5 3.5 0 0 0-2.5-2.5C22.7 0 14 0 14 0S5.3 0 3.1.6A3.5 3.5 0 0 0 .6 3.1C0 5.3 0 10 0 10s0 4.7.6 6.9a3.5 3.5 0 0 0 2.5 2.5C5.3 20 14 20 14 20s8.7 0 10.9-.6a3.5 3.5 0 0 0 2.5-2.5C28 14.7 28 10 28 10s0-4.7-.6-6.9z"/><path fill="#fff" d="M11.2 14.3 18.4 10l-7.2-4.3z"/></svg>
-      <div><b>YouTube</b><span>Watch videos while you ride</span></div>
+  <div class="hdock">
+    <button type="button" class="tile tapp" id="tYoutube">
+      <img src="img/app_youtube.png" alt=""><b>YouTube</b><span>Watch videos</span>
+    </button>
+    <button type="button" class="tile tapp" id="tSpotify">
+      <img src="img/app_spotify.png" alt=""><b>Spotify</b><span>Play music</span>
     </button>
     <button type="button" class="tile tbook" id="tBook">
       <div class="tqr"><img src="img/qr_app.svg" alt=""></div>
-      <div><b>Book your next ride</b><span>Scan with your phone camera</span></div>
+      <div><b>Book your next ride</b><span>Scan with your camera</span></div>
     </button>
     <button type="button" class="tile tpromo" id="tPromo">
       <div class="tamt"><sup>$</sup>10</div>
-      <div><b>Off your first ride</b><span>New accounts · applied automatically</span></div>
+      <div><b>off your first ride</b><span>Applied automatically</span></div>
     </button>
   </div>
 </section>
@@ -585,7 +598,7 @@ h1 em{font-style:normal;color:var(--gold)}
 (function () {
   var q = new URLSearchParams(location.search);
   var mode = (q.get('lang') || 'en').toLowerCase();            // en (default) | es | both
-  var secs = Math.max(5, Math.min(60, parseFloat(q.get('t')) || 10));
+  var secs = Math.max(5, Math.min(60, parseFloat(q.get('t')) || 7));   // dueño 2026-12-17: 7 s por anuncio
   var only = parseInt(q.get('only'), 10);                       // revisar un anuncio: ?only=3
   var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
   var bars = document.getElementById('bars');
@@ -708,12 +721,12 @@ h1 em{font-style:normal;color:var(--gold)}
   function goHome() {
     stopAds(); inHome = true; document.body.classList.add('homeon');
     homeEl.hidden = false; void homeEl.offsetWidth; homeEl.classList.add('show');
-    tickClock(); armIdle();
+    playBg(true); tickClock(); armIdle();
   }
   function startAds(at) {
     inHome = false; clearTimeout(idleTimer);
     homeEl.classList.remove('show'); document.body.classList.remove('homeon');
-    setTimeout(function () { if (!inHome) homeEl.hidden = true; }, 650);
+    setTimeout(function () { if (!inHome) { homeEl.hidden = true; playBg(false); } }, 650);
     show(at || 0);
   }
   function tickClock() {
@@ -722,9 +735,14 @@ h1 em{font-style:normal;color:var(--gold)}
     document.getElementById('hDate').textContent = d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
   }
   setInterval(function () { if (inHome) tickClock(); }, 15000);
-  document.getElementById('tYoutube').addEventListener('click', function () {
-    if (window.CruiseKiosk && CruiseKiosk.openYouTube) CruiseKiosk.openYouTube();
-  });
+  function openApp(which) {
+    if (window.CruiseKiosk && CruiseKiosk.openApp) CruiseKiosk.openApp(which);
+    else if (which === 'youtube' && window.CruiseKiosk && CruiseKiosk.openYouTube) CruiseKiosk.openYouTube();
+  }
+  document.getElementById('tYoutube').addEventListener('click', function () { openApp('youtube'); });
+  document.getElementById('tSpotify').addEventListener('click', function () { openApp('spotify'); });
+  var hvid = document.getElementById('hvid');
+  function playBg(on) { if (!hvid) return; if (on) { var p = hvid.play(); if (p && p.catch) p.catch(function () {}); } else hvid.pause(); }
   document.getElementById('tBook').addEventListener('click', function () { startAds(5); });
   document.getElementById('tPromo').addEventListener('click', function () { startAds(4); });
   // Al volver de YouTube, de vuelta al homescreen.

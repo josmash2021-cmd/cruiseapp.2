@@ -98,6 +98,46 @@ img{-webkit-user-drag:none}
   background:#fff;border:.16rem solid #1E7A3C;box-shadow:0 .2rem .5rem rgba(0,0,0,.12);
   font:800 1.4rem/1 Inter,sans-serif;font-style:normal;color:#1E7A3C;letter-spacing:.06em}
 .plate small{font:700 .62rem/1 Inter,sans-serif;letter-spacing:.2em;color:#E8822A;margin-bottom:.18rem}
+/* ── Homescreen del kiosco ── */
+.home{position:fixed;inset:0;z-index:8;display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:2.2rem;padding:3rem 5.6rem 4rem;
+  background:radial-gradient(60rem 40rem at 82% 18%,rgba(232,197,71,.13),transparent 60%),linear-gradient(165deg,#0A0A0F 35%,#1C160A);
+  opacity:0;transition:opacity .6s ease}
+.home.show{opacity:1}
+.home[hidden],.pin[hidden]{display:none}
+body.homeon .brand,body.homeon .bars{opacity:0;transition:opacity .4s}
+.htop{display:flex;justify-content:space-between;align-items:center}
+.hlogo{height:6.8rem;width:auto}
+.hclock{text-align:right}
+.hclock b{display:block;font:600 4.4rem/1 Inter,sans-serif;letter-spacing:-.02em}
+.hclock span{display:block;margin-top:.7rem;font:500 1.6rem/1 Inter,sans-serif;color:var(--mute)}
+.hgreet h2{margin:0;font:600 4.6rem/1.1 "Playfair Display",Georgia,serif}
+.hgreet h2 em{font-style:normal;color:var(--gold)}
+.hgreet p{margin:.8rem 0 0;font:400 2rem/1.3 Inter,sans-serif;color:#D4D4DC}
+.htiles{display:grid;grid-template-columns:1.2fr 1fr;grid-template-rows:1fr 1fr;gap:2rem;min-height:0}
+.tile{all:unset;box-sizing:border-box;border-radius:2.6rem;padding:2.2rem 2.6rem;display:flex;align-items:center;gap:2.2rem;min-height:0;
+  background:linear-gradient(180deg,rgba(255,255,255,.98),rgba(240,240,244,.95));color:#0B0B10;
+  box-shadow:0 2rem 4rem rgba(0,0,0,.45),0 .35rem .9rem rgba(0,0,0,.25);transition:transform .18s ease}
+.tile:active{transform:scale(.97)}
+.tile b{display:block;font:650 2.4rem/1.15 Inter,sans-serif;letter-spacing:-.01em}
+.tile span{display:block;margin-top:.5rem;font:500 1.55rem/1.3 Inter,sans-serif;color:#6E6E78}
+.tyt{grid-row:1/3;flex-direction:column;align-items:flex-start;justify-content:space-between}
+.tyt b{font-size:3.6rem}
+.ytlogo{width:13rem;height:auto}
+.tqr{flex:none;width:11.5rem;height:11.5rem;padding:.9rem;border-radius:1.6rem;background:#fff;box-shadow:inset 0 0 0 .22rem #E8C547}
+.tqr img{display:block;width:100%;height:100%}
+.tamt{flex:none;font:700 8rem/.9 "Playfair Display",Georgia,serif;color:#B8902A;letter-spacing:-.02em}
+.tamt sup{font-size:3.4rem;vertical-align:top;position:relative;top:.8rem;margin-right:.2rem}
+.pin{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.72)}
+.pinbox{width:34rem;padding:3rem;border-radius:2.8rem;background:#fff;color:#0B0B10;text-align:center;box-shadow:0 3rem 6rem rgba(0,0,0,.6)}
+.pinbox>b{font:650 2.4rem/1 Inter,sans-serif}
+.pdots{margin:2.2rem 0;display:flex;justify-content:center;gap:1.6rem}
+.pdots i{width:1.6rem;height:1.6rem;border-radius:50%;border:.2rem solid #B8902A}
+.pdots i.on{background:#B8902A}
+.pdots.bad{animation:shake .4s}
+@keyframes shake{25%{transform:translateX(-1rem)}75%{transform:translateX(1rem)}}
+.pkeys{display:grid;grid-template-columns:repeat(3,1fr);gap:1.2rem}
+.pkeys button{all:unset;padding:1.6rem 0;border-radius:1.6rem;background:#F1F1F4;font:600 2.6rem/1 Inter,sans-serif;text-align:center}
+.pkeys button[data-k]{font-size:1.6rem;color:#6E6E78;background:none}
 .layer{position:absolute;inset:0;z-index:-1;opacity:0;transition:opacity .8s ease}
 .slide.on .layer{opacity:1}
 
@@ -504,6 +544,41 @@ h1 em{font-style:normal;color:var(--gold)}
   </section>
 </main>
 
+<!-- Homescreen del modo kiosco (app Cruise Kiosk o ?kiosk=1): YouTube, reservar y la promo;
+     los anuncios salen solos tras 60 s sin tocar y un toque vuelve aquí. -->
+<section class="home" id="home" hidden>
+  <header class="htop">
+    <img class="hlogo" id="hlogo" src="img/brand_logo.png" alt="Cruise in Ride">
+    <div class="hclock"><b id="hTime"></b><span id="hDate"></span></div>
+  </header>
+  <div class="hgreet"><h2>Welcome <em>aboard</em></h2><p>Sit back and enjoy the ride.</p></div>
+  <div class="htiles">
+    <button type="button" class="tile tyt" id="tYoutube">
+      <svg class="ytlogo" viewBox="0 0 28 20" aria-hidden="true"><path fill="#FF0000" d="M27.4 3.1a3.5 3.5 0 0 0-2.5-2.5C22.7 0 14 0 14 0S5.3 0 3.1.6A3.5 3.5 0 0 0 .6 3.1C0 5.3 0 10 0 10s0 4.7.6 6.9a3.5 3.5 0 0 0 2.5 2.5C5.3 20 14 20 14 20s8.7 0 10.9-.6a3.5 3.5 0 0 0 2.5-2.5C28 14.7 28 10 28 10s0-4.7-.6-6.9z"/><path fill="#fff" d="M11.2 14.3 18.4 10l-7.2-4.3z"/></svg>
+      <div><b>YouTube</b><span>Watch videos while you ride</span></div>
+    </button>
+    <button type="button" class="tile tbook" id="tBook">
+      <div class="tqr"><img src="img/qr_app.svg" alt=""></div>
+      <div><b>Book your next ride</b><span>Scan with your phone camera</span></div>
+    </button>
+    <button type="button" class="tile tpromo" id="tPromo">
+      <div class="tamt"><sup>$</sup>10</div>
+      <div><b>Off your first ride</b><span>New accounts · applied automatically</span></div>
+    </button>
+  </div>
+</section>
+<div class="pin" id="pin" hidden>
+  <div class="pinbox">
+    <b>Enter PIN</b>
+    <div class="pdots" id="pinDots"><i></i><i></i><i></i><i></i></div>
+    <div class="pkeys" id="pinKeys">
+      <button type="button">1</button><button type="button">2</button><button type="button">3</button>
+      <button type="button">4</button><button type="button">5</button><button type="button">6</button>
+      <button type="button">7</button><button type="button">8</button><button type="button">9</button>
+      <button type="button" data-k="x">Cancel</button><button type="button">0</button><button type="button" data-k="del">⌫</button>
+    </div>
+  </div>
+</div>
 <div class="bars" id="bars"></div>
 
 <script>
@@ -612,9 +687,71 @@ h1 em{font-style:normal;color:var(--gold)}
 
   // Un toque pasa al siguiente anuncio (y pide pantalla completa en Chrome).
   document.addEventListener('pointerdown', function () {
+    if (KIOSK) { if (inHome) armIdle(); else goHome(); return; }
     if (!document.fullscreenElement && root.requestFullscreen) root.requestFullscreen().catch(function () {});
     keepAwake();
     show(idx + 1);
+  });
+
+  // ── Modo kiosco: homescreen con YouTube; anuncios cuando nadie toca ──
+  var KIOSK = !!window.CruiseKiosk || q.get('kiosk') === '1';
+  var homeEl = document.getElementById('home'), inHome = false, idleTimer = null, IDLE_MS = 60000;
+  function stopAds() {
+    clearTimeout(timer); clearTimeout(phoneTimer);
+    slides.forEach(function (s) { s.classList.remove('on', 'out'); });
+    idx = -1;
+  }
+  function armIdle() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(function () { if (inHome && document.visibilityState === 'visible') startAds(0); }, IDLE_MS);
+  }
+  function goHome() {
+    stopAds(); inHome = true; document.body.classList.add('homeon');
+    homeEl.hidden = false; void homeEl.offsetWidth; homeEl.classList.add('show');
+    tickClock(); armIdle();
+  }
+  function startAds(at) {
+    inHome = false; clearTimeout(idleTimer);
+    homeEl.classList.remove('show'); document.body.classList.remove('homeon');
+    setTimeout(function () { if (!inHome) homeEl.hidden = true; }, 650);
+    show(at || 0);
+  }
+  function tickClock() {
+    var d = new Date();
+    document.getElementById('hTime').textContent = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    document.getElementById('hDate').textContent = d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+  }
+  setInterval(function () { if (inHome) tickClock(); }, 15000);
+  document.getElementById('tYoutube').addEventListener('click', function () {
+    if (window.CruiseKiosk && CruiseKiosk.openYouTube) CruiseKiosk.openYouTube();
+  });
+  document.getElementById('tBook').addEventListener('click', function () { startAds(5); });
+  document.getElementById('tPromo').addEventListener('click', function () { startAds(4); });
+  // Al volver de YouTube, de vuelta al homescreen.
+  document.addEventListener('visibilitychange', function () {
+    if (KIOSK && document.visibilityState === 'visible') goHome();
+  });
+  // Salida del dueño: mantener presionado el logo 3 s → PIN.
+  var pinEl = document.getElementById('pin'), pinDots = document.getElementById('pinDots'), pinCode = '', pressT = null;
+  var hlogo = document.getElementById('hlogo');
+  hlogo.addEventListener('pointerdown', function () { clearTimeout(pressT); pressT = setTimeout(openPin, 3000); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (e) { hlogo.addEventListener(e, function () { clearTimeout(pressT); }); });
+  function paintPin() { Array.prototype.forEach.call(pinDots.children, function (d, i) { d.className = i < pinCode.length ? 'on' : ''; }); }
+  function openPin() { pinCode = ''; paintPin(); pinEl.hidden = false; clearTimeout(idleTimer); }
+  function closePin() { pinEl.hidden = true; armIdle(); }
+  document.getElementById('pinKeys').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var k = b.getAttribute('data-k');
+    if (k === 'x') { closePin(); return; }
+    if (k === 'del') { pinCode = pinCode.slice(0, -1); paintPin(); return; }
+    if (pinCode.length >= 4) return;
+    pinCode += b.textContent.trim(); paintPin();
+    if (pinCode.length === 4) {
+      var ok = !!(window.CruiseKiosk && CruiseKiosk.unlock && CruiseKiosk.unlock(pinCode));
+      if (ok) { closePin(); return; }
+      pinDots.classList.remove('bad'); void pinDots.offsetWidth; pinDots.classList.add('bad');
+      setTimeout(function () { pinCode = ''; paintPin(); }, 450);
+    }
   });
 
   // Pantalla siempre prendida mientras se ve la página.
@@ -643,7 +780,7 @@ h1 em{font-style:normal;color:var(--gold)}
       .forEach(function (f) { ready.push(document.fonts.load(f)); });
   }
   Promise.race([Promise.all(ready), new Promise(function (r) { setTimeout(r, 4000); })])
-    .then(function () { fitFx(); show(0); });
+    .then(function () { fitFx(); if (KIOSK) goHome(); else show(0); });
 })();
 </script>
 <!-- El teléfono 3D (three.js); sin WebGL se queda el de CSS. -->

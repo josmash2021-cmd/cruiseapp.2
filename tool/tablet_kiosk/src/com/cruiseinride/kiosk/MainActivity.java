@@ -107,7 +107,9 @@ public class MainActivity extends Activity {
         try {
             dpm.setLockTaskPackages(admin, new String[] {getPackageName(), YOUTUBE, SPOTIFY, NETFLIX, DISNEY, VIDEOLITE});
             if (Build.VERSION.SDK_INT >= 28) {
-                dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
+                // Only the Home button: inside YouTube/Netflix it brings the passenger back
+                // to Cruise (the kiosk is the device's home app). No recents, no status bar.
+                dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_HOME);
             }
             dpm.setStatusBarDisabled(admin, true);
             dpm.setKeyguardDisabled(admin, true);

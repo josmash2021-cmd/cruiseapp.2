@@ -2,7 +2,7 @@
 // imágenes quedan guardadas en la tablet. La página se pide primero a la red
 // (así llega una versión nueva) y, si no contesta en 4 s, sale la guardada.
 // Las imágenes salen de lo guardado. Cambiar VERSION obliga a bajar todo.
-var VERSION = 'cruise-tablet-v13';
+var VERSION = 'cruise-tablet-v14';
 var FILES = [
   './', 'index.html', 'manifest.webmanifest',
   'img/logo.png', 'img/store_icon.png', 'img/brand_logo.png',
@@ -58,6 +58,12 @@ self.addEventListener('fetch', function (e) {
     }));
     return;
   }
+  // The background video asks for byte ranges: answer them from the cached copy
+  // (a full 200 to a range request made the player fail with a network error).
+  if (req.headers.has('range')) {
+    e.respondWith(caches.match(req.url).then(function (hit) { return hit ? ranged(req, hit) : fetch(req); }));
+    return;
+  }
   e.respondWith(caches.match(req).then(function (hit) {
     return hit || fetch(req).then(function (res) {
       if (res.ok) { var copy = res.clone(); caches.open(VERSION).then(function (c) { c.put(req, copy); }); }
@@ -65,3 +71,19 @@ self.addEventListener('fetch', function (e) {
     });
   }));
 });
+
+function ranged(req, hit) {
+  return hit.arrayBuffer().then(function (buf) {
+    var size = buf.byteLength, m = /bytes=(\d*)-(\d*)/.exec(req.headers.get('range') || '');
+    var start = 0, end = size - 1;
+    if (m && m[1]) { start = +m[1]; if (m[2]) end = Math.min(+m[2], size - 1); }
+    else if (m && m[2]) { start = Math.max(0, size - +m[2]); }
+    if (start >= size || start > end) {
+      return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + size } });
+    }
+    return new Response(buf.slice(start, end + 1), { status: 206, headers: {
+      'Content-Type': hit.headers.get('Content-Type') || 'application/octet-stream',
+      'Content-Range': 'bytes ' + start + '-' + end + '/' + size,
+      'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes' } });
+  });
+}

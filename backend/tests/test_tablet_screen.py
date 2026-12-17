@@ -249,3 +249,13 @@ def test_the_promo_card_on_the_home_is_black_and_gold():
     # Owner 2026-12-17: "moderniza el botón de $10 off your first ride".
     assert '<span class="tp-tag">Welcome offer</span>' in _PAGE and 'class="tp-off">OFF<' in _PAGE
     assert "<b>Your first ride</b><span>Applied automatically</span>" in _PAGE
+
+
+def test_the_home_video_plays_from_the_offline_copy_and_home_leaves_an_app():
+    # Owner 2026-12-17: "el video del homescreen no se ve" — the player asks for
+    # byte ranges and a full 200 from the cache failed with MEDIA_ERR_NETWORK.
+    assert "if (req.headers.has('range'))" in _SW and "status: 206" in _SW and "'Content-Range': 'bytes ' + start" in _SW
+    # "¿cómo cierro?": inside YouTube/Netflix the Home button brings Cruise back.
+    java = (Path(__file__).resolve().parents[2] / "tool" / "tablet_kiosk" / "src" / "com" / "cruiseinride"
+            / "kiosk" / "MainActivity.java").read_text(encoding="utf-8")
+    assert "LOCK_TASK_FEATURE_HOME" in java and "LOCK_TASK_FEATURE_NONE" not in java

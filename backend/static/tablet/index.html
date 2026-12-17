@@ -135,6 +135,11 @@ body.homeon .brand,body.homeon .bars{opacity:0;transition:opacity .4s}
 .tpromo span{color:rgba(20,15,0,.7)}
 .tamt{flex:none;font:700 7rem/.9 "Playfair Display",Georgia,serif;letter-spacing:-.02em}
 .tamt sup{font-size:3.2rem;vertical-align:top;position:relative;top:.7rem;margin-right:.2rem}
+.taphint{position:fixed;left:50%;bottom:4.2rem;z-index:7;padding:1rem 2.2rem;border-radius:99rem;background:rgba(10,10,14,.82);
+  border:.1rem solid rgba(255,255,255,.16);font:600 1.6rem/1 Inter,sans-serif;color:#fff;letter-spacing:.01em;pointer-events:none;
+  opacity:0;transform:translate(-50%,1rem);transition:opacity .35s ease,transform .35s ease}
+.taphint.on{opacity:1;transform:translate(-50%,0)}
+body.homeon .taphint{display:none}
 .pin{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.72)}
 .pinbox{width:34rem;padding:3rem;border-radius:2.8rem;background:#fff;color:#0B0B10;text-align:center;box-shadow:0 3rem 6rem rgba(0,0,0,.6)}
 .pinbox>b{font:650 2.4rem/1 Inter,sans-serif}
@@ -580,6 +585,7 @@ h1 em{font-style:normal;color:var(--gold)}
     </button>
   </div>
 </section>
+<div class="taphint" id="tapHint">Tap twice for home</div>
 <div class="pin" id="pin" hidden>
   <div class="pinbox">
     <b>Enter PIN</b>
@@ -699,8 +705,22 @@ h1 em{font-style:normal;color:var(--gold)}
   }
 
   // Un toque pasa al siguiente anuncio (y pide pantalla completa en Chrome).
+  // En el kiosco: un toque = siguiente anuncio, dos toques = inicio (dueño
+  // 2026-12-17). El toque espera 320 ms (el doble toque de Android) por si llega el segundo.
+  var tapT = null, lastTap = 0, hintT = null, hintEl = document.getElementById('tapHint');
   document.addEventListener('pointerdown', function () {
-    if (KIOSK) { if (inHome) armIdle(); else goHome(); return; }
+    if (KIOSK) {
+      if (inHome || !pinEl.hidden) { if (inHome) armIdle(); return; }
+      var now = Date.now();
+      if (now - lastTap < 320) { clearTimeout(tapT); lastTap = 0; hintEl.classList.remove('on'); goHome(); return; }
+      lastTap = now;
+      tapT = setTimeout(function () {
+        show(idx + 1);
+        hintEl.classList.add('on'); clearTimeout(hintT);
+        hintT = setTimeout(function () { hintEl.classList.remove('on'); }, 2600);
+      }, 320);
+      return;
+    }
     if (!document.fullscreenElement && root.requestFullscreen) root.requestFullscreen().catch(function () {});
     keepAwake();
     show(idx + 1);

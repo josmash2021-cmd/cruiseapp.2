@@ -231,3 +231,10 @@ def test_the_kiosk_home_opens_youtube_and_spotify():
     manifest = (kiosk / "AndroidManifest.xml").read_text(encoding="utf-8")
     assert "public boolean openApp(String which)" in java and "SPOTIFY" in java
     assert 'android:name="com.spotify.music"' in manifest
+
+
+def test_one_tap_next_ad_two_taps_home():
+    # Owner 2026-12-17: "si le dan dos toques llevará al homescreen, pero si le
+    # dan uno podrán pasar las páginas de la publicidad".
+    assert "if (now - lastTap < 320) { clearTimeout(tapT);" in _PAGE and "goHome(); return; }" in _PAGE
+    assert "show(idx + 1);" in _PAGE and 'id="tapHint">Tap twice for home<' in _PAGE

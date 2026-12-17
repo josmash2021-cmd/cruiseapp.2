@@ -223,14 +223,19 @@ def test_the_kiosk_home_opens_youtube_and_spotify():
     assert '<video id="hvid" src="img/home_bg.webm" poster="img/home_bg.jpg"' in _PAGE
     assert 'id="tYoutube"' in _PAGE and 'id="tSpotify"' in _PAGE
     assert "openApp('youtube')" in _PAGE and "openApp('spotify')" in _PAGE
-    for f in ("home_bg.webm", "home_bg.jpg", "app_youtube.png", "app_spotify.png"):
+    # Owner 2026-12-17: "agrega Disney, Netflix".
+    for app in ("netflix", "disney"):
+        assert f"openApp('{app}')" in _PAGE
+    for f in ("home_bg.webm", "home_bg.jpg", "app_youtube.png", "app_spotify.png", "app_netflix.png", "app_disney.png"):
         assert (_DIR / "img" / f).exists(), f
         assert f"'img/{f}'" in _SW, f
     kiosk = Path(__file__).resolve().parents[2] / "tool" / "tablet_kiosk"
     java = (kiosk / "src" / "com" / "cruiseinride" / "kiosk" / "MainActivity.java").read_text(encoding="utf-8")
     manifest = (kiosk / "AndroidManifest.xml").read_text(encoding="utf-8")
     assert "public boolean openApp(String which)" in java and "SPOTIFY" in java
-    assert 'android:name="com.spotify.music"' in manifest
+    for pkg in ("com.spotify.music", "com.netflix.mediaclient", "com.disney.disneyplus"):
+        assert f'android:name="{pkg}"' in manifest, pkg
+    assert "NETFLIX, DISNEY}" in java
 
 
 def test_one_tap_next_ad_two_taps_home():
@@ -238,3 +243,9 @@ def test_one_tap_next_ad_two_taps_home():
     # dan uno podrán pasar las páginas de la publicidad".
     assert "if (now - lastTap < 320) { clearTimeout(tapT);" in _PAGE and "goHome(); return; }" in _PAGE
     assert "show(idx + 1);" in _PAGE and 'id="tapHint">Tap twice for home<' in _PAGE
+
+
+def test_the_promo_card_on_the_home_is_black_and_gold():
+    # Owner 2026-12-17: "moderniza el botón de $10 off your first ride".
+    assert '<span class="tp-tag">Welcome offer</span>' in _PAGE and 'class="tp-off">OFF<' in _PAGE
+    assert "<b>Your first ride</b><span>Applied automatically</span>" in _PAGE

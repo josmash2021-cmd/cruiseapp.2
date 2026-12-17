@@ -47,6 +47,8 @@ public class MainActivity extends Activity {
     static final String HOME_URL = "https://" + HOST + "/tablet/?kiosk=1";
     static final String YOUTUBE = "com.google.android.youtube";
     static final String SPOTIFY = "com.spotify.music";
+    static final String NETFLIX = "com.netflix.mediaclient";
+    static final String DISNEY = "com.disney.disneyplus";
     static final String DEFAULT_PIN = "2580";
 
     private WebView web;
@@ -102,7 +104,7 @@ public class MainActivity extends Activity {
     /** Device-owner settings: what may run and what the passenger can touch. */
     private void applyPolicies() {
         try {
-            dpm.setLockTaskPackages(admin, new String[] {getPackageName(), YOUTUBE, SPOTIFY});
+            dpm.setLockTaskPackages(admin, new String[] {getPackageName(), YOUTUBE, SPOTIFY, NETFLIX, DISNEY});
             if (Build.VERSION.SDK_INT >= 28) {
                 dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
             }
@@ -192,10 +194,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openYouTube() { open(YOUTUBE); }
 
-        /** "youtube" or "spotify": the only apps the page may open. */
+        /** "youtube", "spotify", "netflix" or "disney": the only apps the page may open. */
         @JavascriptInterface
         public boolean openApp(String which) {
-            String pkg = "spotify".equals(which) ? SPOTIFY : "youtube".equals(which) ? YOUTUBE : null;
+            String pkg = "spotify".equals(which) ? SPOTIFY : "youtube".equals(which) ? YOUTUBE
+                : "netflix".equals(which) ? NETFLIX : "disney".equals(which) ? DISNEY : null;
             if (pkg == null || getPackageManager().getLaunchIntentForPackage(pkg) == null) return false;
             open(pkg);
             return true;

@@ -1,20 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Cruise Kiosk: la pantalla de la tablet del asiento de atrás (dueño 2026-12-17).
      Es la app de inicio de la tablet, muestra /tablet/ (homescreen + anuncios) y,
-     como dueña del dispositivo, la deja en modo kiosco: solo Cruise y YouTube.
+     como dueña del dispositivo, la deja en modo kiosco: solo Cruise, YouTube, Spotify, Netflix y Disney+.
      testOnly: se instala con `adb install -t` y el modo dueño se puede quitar con adb. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.cruiseinride.kiosk"
-    android:versionCode="2"
-    android:versionName="1.1">
+    android:versionCode="3"
+    android:versionName="1.2">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Android 11+: sin esto la app no "ve" YouTube ni Spotify y no los puede abrir. -->
+    <!-- Android 11+: sin esto la app no "ve" las apps y no las puede abrir. -->
     <queries>
         <package android:name="com.google.android.youtube" />
         <package android:name="com.spotify.music" />
+        <package android:name="com.netflix.mediaclient" />
+        <package android:name="com.disney.disneyplus" />
     </queries>
 
     <application

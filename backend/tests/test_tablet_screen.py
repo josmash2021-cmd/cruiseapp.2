@@ -106,8 +106,10 @@ def test_everything_is_in_english():
 def test_logos_are_hd():
     # Owner 2026-12-16: some cruise logos were not HD (192 px stretched).
     from PIL import Image
+    # 320 px: sharp at the size they show on the tablet, light for the GPU
+    # (512 px tiles cost frames on the Lenovo, owner 2026-12-16 "fluido").
     for f in (_DIR / "img" / "cruise").iterdir():
-        assert min(Image.open(f).size) >= 512, f.name
+        assert min(Image.open(f).size) >= 320, f.name
     for f in (_DIR / "img" / "airlines").iterdir():
         assert min(Image.open(f).size) >= 320, f.name
 
@@ -143,9 +145,12 @@ def test_the_brand_fonts_ship_with_the_page():
     assert "fonts.googleapis" not in _PAGE and "fonts.gstatic" not in _PAGE
     for url in re.findall(r"url\((fonts/[^)]+)\)", _PAGE):
         assert (_DIR / url).exists(), url
-    for fam in ("font-family:Cinzel", "font-family:Poppins", "font-family:Inter"):
+    # Owner 2026-12-16: titles "más profesional, no genérica" → Playfair
+    # Display (the app's welcome-screen serif), Inter for the rest.
+    for fam in ('font-family:Cinzel', 'font-family:"Playfair Display"', "font-family:Inter"):
         assert fam in _PAGE, fam
-    assert "font:900" in _PAGE  # the wordmark is Cinzel Black, not Regular
+    assert "Poppins" not in _PAGE
+    assert 'h1{margin:0;font:600 5.6rem/1.1 "Playfair Display"' in _PAGE
 
 
 def test_the_airport_ad_is_the_real_map():
@@ -153,11 +158,13 @@ def test_the_airport_ad_is_the_real_map():
     # navy/gold theme with the real Directions route to MIA, its attribution
     # baked in; the brand logo sits next to the wordmark; titles leave room
     # for descenders ("Going" over "cruise").
-    assert 'href="img/map_mia.jpg"' in _PAGE and (_DIR / "img" / "map_mia.jpg").exists()
-    assert 'id="carRoute"' in _PAGE and "LeJeune" in _PAGE
+    assert 'src="img/map_mia.jpg"' in _PAGE and (_DIR / "img" / "map_mia.jpg").exists()
+    assert 'class="carfx"' in _PAGE and "Miami Beach → I-195 → MIA" in _PAGE
+    # The driver shown is not "Jhon" (owner 2026-12-16).
+    assert "Jhon" not in _PAGE and "Michael R." in _PAGE
     # Owner: "cruise in ride y el logo de la app" — the app icon + the full name.
-    assert '<div class="brand"><img src="img/store_icon.png" alt=""><b>CRUISE <i>IN RIDE</i></b></div>' in _PAGE
-    assert "font:700 5.3rem/1.16 Poppins" in _PAGE
+    # The header is the website's own logo lockup (cruiseinride.com).
+    assert '<div class="brand"><img src="img/brand_logo.png" alt="Cruise in Ride"></div>' in _PAGE
 
 
 def test_the_booking_ad_is_the_modern_one():
@@ -175,3 +182,18 @@ def test_the_download_ad_is_the_store_listing():
     # it, seller "Cruise in Ride, inc") and its store icon must show.
     assert "<b>Cruise in Ride</b>" in _PAGE and "Cruise in Ride, inc" in _PAGE
     assert 'class="sicon" src="img/store_icon.png"' in _PAGE
+
+
+def test_it_moves_on_the_gpu():
+    # Owner 2026-12-16: "necesito que se vea fluido" on a mid-range tablet.
+    # Nothing animates layout or full-screen repaints: the progress bar
+    # scales, the background crossfades pre-painted layers, no blur/backdrop
+    # filters, and the map photo is outside the animated SVG.
+    assert "@keyframes fill{to{transform:none}}" in _PAGE
+    assert "@property" not in _PAGE and "backdrop-filter" not in _PAGE
+    assert "blur(6px)" not in _PAGE and 'class="grain"' not in _PAGE
+    assert '<img class="mapimg" src="img/map_mia.jpg"' in _PAGE and '<image href="img/map_mia.jpg"' not in _PAGE
+    # The car and the plane move as their own layers (offset-path), never SMIL
+    # inside the map SVG; hidden ads pause their endless animations.
+    assert 'class="carfx"' in _PAGE and 'class="jetfx"' in _PAGE and "animateMotion" not in _PAGE
+    assert ".slide:not(.on):not(.out) *{animation-play-state:paused!important}" in _PAGE

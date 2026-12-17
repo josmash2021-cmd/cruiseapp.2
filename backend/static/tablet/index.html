@@ -13,21 +13,20 @@
   Siete anuncios en bucle, una vuelta en español y otra en inglés: reserva
   (la página real en un teléfono), aeropuertos, cruceros, VIP, $10 en el
   primer viaje (regla #69), descarga (botones oficiales) y maneja con Cruise.
-  Letras de la marca: Cinzel Black (el logo, como el splash), Poppins
-  (títulos) e Inter (texto), guardadas aquí para funcionar sin internet.
-  Íconos de línea sin círculo. Entre anuncios nada se corta: el fondo cambia
+  Letras: el logo de la página web, Playfair Display (títulos, como la
+  bienvenida de la app) e Inter (texto), guardadas aquí para funcionar sin internet.
+  Íconos de línea sin círculo. Entre anuncios nada se corta (y todo se mueve con la tarjeta gráfica:
+  nada anima el ancho, el desenfoque ni repinta la pantalla entera): el fondo cambia
   de color suave, la luz dorada viaja, el contenido sale
   hacia la izquierda mientras el nuevo entra por la derecha.
   ?lang=es|en|both  ?t=segundos por anuncio  ?only=N (revisar uno).
 -->
 <style>
 @font-face{font-family:Cinzel;src:url(fonts/cinzel.ttf) format("truetype");font-weight:400 900;font-display:block}
-@font-face{font-family:Poppins;src:url(fonts/poppins-600.woff2) format("woff2");font-weight:600;font-display:block}
-@font-face{font-family:Poppins;src:url(fonts/poppins-700.woff2) format("woff2");font-weight:700;font-display:block}
-@font-face{font-family:Poppins;src:url(fonts/poppins-800.woff2) format("woff2");font-weight:800;font-display:block}
+@font-face{font-family:"Playfair Display";src:url(fonts/playfair-600.ttf) format("truetype");font-weight:600;font-display:block}
+@font-face{font-family:"Playfair Display";src:url(fonts/playfair-700.ttf) format("truetype");font-weight:700;font-display:block}
+@font-face{font-family:"Playfair Display";src:url(fonts/playfair-500i.ttf) format("truetype");font-weight:500;font-style:italic;font-display:block}
 @font-face{font-family:Inter;src:url(fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:block}
-@property --c1{syntax:"<color>";inherits:true;initial-value:#0B0B10}
-@property --c2{syntax:"<color>";inherits:true;initial-value:#17130B}
 :root{--gold:#E8C547;--ink:#07070A;--mute:#A6A6B0;--ease:cubic-bezier(.16,1,.3,1)}
 *{box-sizing:border-box}
 html{font-size:min(calc(100vh / 60),calc(100vw / 100))}
@@ -37,44 +36,36 @@ html,body{margin:0;height:100%;background:var(--ink);color:#fff;overflow:hidden;
 img{-webkit-user-drag:none}
 
 /* ── Mundo continuo: fondo, luz y grano ── */
-body{transition:--c1 1.6s ease,--c2 1.6s ease}
-body[data-theme=reserve]{--c1:#0A0A0F;--c2:#1C160A}
-body[data-theme=air]{--c1:#090E22;--c2:#3B2914}
-body[data-theme=sea]{--c1:#04111F;--c2:#0A3A54}
-body[data-theme=vip]{--c1:#060608;--c2:#15110A}
-body[data-theme=promo]{--c1:#0A0805;--c2:#2B2008}
-body[data-theme=get]{--c1:#0A0A0E;--c2:#18140A}
-body[data-theme=drive]{--c1:#07070A;--c2:#141009}
-.world{position:fixed;inset:0;background:linear-gradient(165deg,var(--c1) 0%,var(--c1) 35%,var(--c2) 100%)}
+.world{position:fixed;inset:0;background:#07070A}
+.world i{position:absolute;inset:0;opacity:0;transition:opacity 1.6s ease}
+.world i.on{opacity:1}
 .orb{position:fixed;left:0;top:0;width:70rem;height:70rem;margin:-35rem 0 0 -35rem;border-radius:50%;
   background:radial-gradient(closest-side,rgba(232,197,71,.20),rgba(232,197,71,.06) 55%,transparent);
   transform:translate(var(--ox,75vw),var(--oy,55vh));transition:transform 1.8s var(--ease);pointer-events:none}
-.grain{position:fixed;inset:0;opacity:.05;pointer-events:none;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 
 /* Marca y barra de progreso */
-.brand{position:fixed;top:3.2rem;left:6rem;z-index:5;display:flex;align-items:center;gap:1.4rem}
-.brand img{width:4.8rem;height:4.8rem;border-radius:1.1rem;box-shadow:0 0 0 .1rem rgba(255,255,255,.14),0 .8rem 2rem rgba(0,0,0,.45)}
-.brand b{font:900 2.4rem/1 Cinzel,serif;letter-spacing:.14em;color:#fff;white-space:nowrap}
-.brand b i{font-style:normal;color:var(--gold)}
+.brand{position:fixed;top:2.8rem;left:5.6rem;z-index:5}
+.brand img{display:block;height:6.8rem;width:auto}
 .bars{position:fixed;left:6rem;right:6rem;bottom:2.6rem;display:flex;gap:.8rem;z-index:5}
 .bars i{flex:1;height:.3rem;border-radius:1rem;background:rgba(255,255,255,.14);overflow:hidden}
-.bars i b{display:block;height:100%;width:0;background:var(--gold)}
-.bars i.done b{width:100%}
+.bars i b{display:block;height:100%;width:100%;background:var(--gold);transform:scaleX(0);transform-origin:left}
+.bars i.done b{transform:none}
 .bars i.run b{animation:fill var(--t,10s) linear forwards}
-@keyframes fill{to{width:100%}}
+@keyframes fill{to{transform:none}}
 
 /* ── Cada anuncio y su entrada / salida conectadas ── */
 .slide{position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:4rem;
   padding:10rem 6rem 6rem;visibility:hidden;overflow:hidden;isolation:isolate}
 .slide.on,.slide.out{visibility:visible}
+/* Lo que flota o brilla sin parar solo corre en el anuncio que se ve. */
+.slide:not(.on):not(.out) *{animation-play-state:paused!important}
 .slide.out{z-index:1}.slide.on{z-index:2}
 .in,.hero{opacity:0}
 .slide.on .in{animation:enter 1s var(--ease) both;animation-delay:calc(.3s + var(--d,0) * .09s)}
 .slide.on .hero{animation:heroIn 1.25s var(--ease) both;animation-delay:.22s}
 .slide.out .in{animation:leave .6s cubic-bezier(.55,0,.75,.2) both;animation-delay:calc(var(--d,0) * .035s)}
 .slide.out .hero{animation:heroOut .7s cubic-bezier(.55,0,.75,.2) both}
-@keyframes enter{from{opacity:0;transform:translate3d(4.5rem,0,0);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+@keyframes enter{from{opacity:0;transform:translate3d(4.5rem,0,0)}to{opacity:1;transform:none}}
 @keyframes leave{from{opacity:1;transform:none}to{opacity:0;transform:translate3d(-3.5rem,0,0)}}
 @keyframes heroIn{from{opacity:0;transform:translate3d(7rem,0,0) scale(.95)}to{opacity:1;transform:none}}
 @keyframes heroOut{from{opacity:1;transform:none}to{opacity:0;transform:translate3d(-6rem,0,0) scale(.97)}}
@@ -87,12 +78,11 @@ body[data-theme=drive]{--c1:#07070A;--c2:#141009}
 @keyframes cardIn{to{opacity:1;transform:none}}
 .fin{display:flex;align-items:center;gap:1.2rem;padding:1.3rem 2rem 1.3rem 1.5rem;border-radius:2.2rem;
   background:linear-gradient(135deg,rgba(40,40,48,.93),rgba(18,18,23,.9));border:.1rem solid rgba(255,255,255,.13);
-  -webkit-backdrop-filter:blur(18px) saturate(150%);backdrop-filter:blur(18px) saturate(150%);
   box-shadow:0 2.4rem 4.8rem rgba(0,0,0,.5),inset 0 .1rem 0 rgba(255,255,255,.12);animation:hover 6s ease-in-out infinite}
 .f3 .fin{animation-delay:-2s}.f2 .fin{animation-delay:-4s}
 @keyframes hover{50%{transform:translateY(-.7rem)}}
 .fin svg{flex:none;width:2.8rem;height:2.8rem;stroke:var(--gold);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.fin b{display:block;font:600 1.65rem/1.15 Poppins,sans-serif;white-space:nowrap}
+.fin b{display:block;font:600 1.65rem/1.15 Inter,sans-serif;white-space:nowrap}
 .fin b em{font-style:normal;font-weight:600;color:var(--gold);font-size:1.5rem}
 .fin span{display:block;margin-top:.25rem;font:400 1.35rem/1.2 Inter,sans-serif;color:#C9C9D2;white-space:nowrap}
 .f1{left:0;top:17%}
@@ -101,7 +91,7 @@ body[data-theme=drive]{--c1:#07070A;--c2:#141009}
 .f2{animation:none!important;transition:opacity .6s var(--ease),transform .8s var(--ease)}
 .device.assigned ~ .f2{opacity:1;transform:none}
 .ava{flex:none;display:grid;place-items:center;width:4rem;height:4rem;border-radius:50%;border:.2rem solid var(--gold);
-  font:700 1.4rem/1 Poppins,sans-serif;font-style:normal;color:var(--gold)}
+  font:700 1.4rem/1 Inter,sans-serif;font-style:normal;color:var(--gold)}
 .plate{flex:none;margin-left:.6rem;display:flex;flex-direction:column;align-items:center;padding:.35rem .9rem .45rem;border-radius:.6rem;
   background:#fff;border:.18rem solid #1E7A3C;font:800 1.6rem/1 Inter,sans-serif;font-style:normal;color:#1E7A3C;letter-spacing:.06em}
 .plate small{font:700 .7rem/1 Inter,sans-serif;letter-spacing:.2em;color:#E8822A;margin-bottom:.2rem}
@@ -109,8 +99,8 @@ body[data-theme=drive]{--c1:#07070A;--c2:#141009}
 .slide.on .layer{opacity:1}
 
 /* Tipografía */
-h1{margin:0;font:700 5.3rem/1.16 Poppins,sans-serif;letter-spacing:-.025em}
-h1 em{font-style:normal;color:var(--gold)}
+h1{margin:0;font:600 5.6rem/1.1 "Playfair Display",Georgia,serif;letter-spacing:-.012em}
+h1 em{font-style:italic;font-weight:500;color:var(--gold)}
 .sub{margin:2rem 0 0;font:400 2.2rem/1.4 Inter,sans-serif;color:#D4D4DC;letter-spacing:-.005em}
 .note{margin-top:1.6rem;font:500 1.6rem/1.3 Inter,sans-serif;color:var(--mute)}
 
@@ -124,7 +114,7 @@ h1 em{font-style:normal;color:var(--gold)}
 .qr img{display:block;width:100%;height:100%}
 .scan{margin-top:3rem;display:flex;align-items:center;gap:2rem}
 .scan .qr{width:11rem;height:11rem}
-.scan strong{display:block;font:600 2.1rem/1.2 Poppins,sans-serif}
+.scan strong{display:block;font:600 2.1rem/1.2 Inter,sans-serif}
 .scan span{display:block;margin-top:.4rem;font:400 1.6rem/1.3 Inter,sans-serif;color:var(--mute)}
 
 /* ── Teléfono realista (proporciones de un iPhone 15 Pro: 393×852 pt) ── */
@@ -167,14 +157,24 @@ h1 em{font-style:normal;color:var(--gold)}
   radial-gradient(.1rem .1rem at 70% 18%,#fff,transparent),radial-gradient(.14rem .14rem at 85% 40%,#fff,transparent),
   radial-gradient(.1rem .1rem at 45% 12%,#fff,transparent),radial-gradient(.12rem .12rem at 33% 48%,#fff,transparent)}
 .airmap{display:grid;place-items:center;height:100%}
-.airmap svg{width:100%;max-height:44rem;overflow:visible;filter:drop-shadow(0 2.4rem 4rem rgba(0,0,0,.55))}
-.road-case{fill:none;stroke:rgba(10,17,40,.85);stroke-width:11;stroke-linecap:round;stroke-linejoin:round}
-.road-route{fill:none;stroke:rgba(255,255,255,.18);stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
-.road-trail{fill:none;stroke:url(#routeGrad);stroke-width:6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1}
-.slide.on .road-trail{animation:draw 5.4s cubic-bezier(.45,0,.25,1) forwards}
+.mapwrap{position:relative;width:100%;max-width:58rem;aspect-ratio:600/460;border-radius:3.4rem;box-shadow:0 2.4rem 4rem rgba(0,0,0,.55)}
+.mapimg{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit}
+.mapwrap svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.mapfx{position:absolute;left:0;top:0;width:600px;height:460px;transform-origin:0 0;transform:scale(var(--k,1));pointer-events:none}
+.carfx{position:absolute;left:0;top:0;width:44px;height:21px;offset-rotate:auto;offset-anchor:center;offset-distance:0%}
+.slide.on .carfx{animation:driveTo 6.5s cubic-bezier(.35,0,.3,1) forwards}
+@keyframes driveTo{to{offset-distance:100%}}
+.jetfx{position:absolute;left:0;top:0;width:140px;height:60px;offset-rotate:auto;offset-anchor:96px 30px;offset-distance:0%;opacity:0}
+.jetfx svg{display:block;overflow:visible}
+.slide.on .jetfx{animation:liftOff 3s cubic-bezier(.45,0,.7,1) 6.7s forwards}
+@keyframes liftOff{0%{offset-distance:0%;opacity:0;transform:scale(1)}10%{opacity:1}82%{opacity:1}100%{offset-distance:100%;opacity:0;transform:scale(1.7)}}
+.road-case{fill:none;stroke:rgba(10,17,40,.85);stroke-width:9;stroke-linecap:round;stroke-linejoin:round}
+.road-route{fill:none;stroke:rgba(255,255,255,.18);stroke-width:4.5;stroke-linecap:round;stroke-linejoin:round}
+.road-trail{fill:none;stroke:url(#routeGrad);stroke-width:4.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1}
+.slide.on .road-trail{animation:draw 6.5s cubic-bezier(.35,0,.3,1) forwards}
 @keyframes draw{to{stroke-dashoffset:0}}
 .ping{fill:none;stroke:#fff;stroke-width:2;transform-box:fill-box;transform-origin:center;opacity:0}
-.slide.on .ping{animation:ping 2.2s ease-out 5.2s infinite}
+.slide.on .ping{animation:ping 2.2s ease-out 6.4s infinite}
 @keyframes ping{0%{opacity:.9;transform:scale(.7)}100%{opacity:0;transform:scale(2.6)}}
 .logos{margin-top:3.2rem;display:flex;gap:1.1rem}
 .logos img{width:5.9rem;height:5.9rem;border-radius:1.5rem;background:#fff;box-shadow:0 1rem 2.4rem rgba(0,0,0,.45)}
@@ -197,31 +197,45 @@ h1 em{font-style:normal;color:var(--gold)}
 .slide.on .photo img{transform:scale(1)}
 .vip{font:900 12rem/.95 Cinzel,serif;letter-spacing:.1em;
   background:linear-gradient(100deg,#B8902A,#F6DA6E 45%,#C9A227 60%,#F2D46A);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
-.model{margin-top:1.4rem;font:600 2.8rem/1.2 Poppins,sans-serif}
+.model{margin-top:1.4rem;font:600 2.8rem/1.2 Inter,sans-serif}
 
 /* ── Promo $10: tarjeta negra con dorado ── */
 .s-promo{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}
 .cardbox{position:relative;height:100%;display:grid;place-items:center;perspective:160rem}
-.gcard{position:relative;width:40rem;aspect-ratio:1.586;border-radius:2.4rem;padding:2.8rem 3rem;overflow:hidden;
-  display:flex;flex-direction:column;justify-content:space-between;
-  background:radial-gradient(120% 90% at 0% 0%,#2a2a31 0%,#121216 45%,#08080a 100%),
-    repeating-linear-gradient(115deg,rgba(255,255,255,.025) 0 .1rem,transparent .1rem .5rem);
-  box-shadow:inset 0 0 0 .12rem rgba(232,197,71,.45),inset 0 .1rem 0 rgba(255,255,255,.15),0 3rem 6rem rgba(0,0,0,.65),0 0 9rem rgba(232,197,71,.18);
+.gback,.gcard{grid-area:1/1;width:40rem;aspect-ratio:1.586;border-radius:2.4rem}
+.gback{background:linear-gradient(135deg,#F8E08A,#D4AF37 45%,#8E6D17);box-shadow:0 2.4rem 5rem rgba(0,0,0,.55);
+  transform:rotateY(14deg) rotateX(6deg) rotateZ(-13deg) translate3d(-2.6rem,2.2rem,-4rem)}
+.gcard{position:relative;padding:2.6rem 3rem 2.4rem;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;
+  border:.16rem solid transparent;
+  background:radial-gradient(120% 95% at 0% 0%,#2b2b33 0%,#121216 48%,#070709 100%) padding-box,
+    linear-gradient(135deg,#F8E08A,#8A6A16 35%,#F2D46A 60%,#6E5210) border-box;
+  box-shadow:inset 0 .1rem 0 rgba(255,255,255,.14),0 3rem 6rem rgba(0,0,0,.65),0 0 9rem rgba(232,197,71,.2);
   transform:rotateY(14deg) rotateX(6deg) rotateZ(-4deg);animation:cardSway 8s ease-in-out infinite}
 @keyframes cardSway{50%{transform:rotateY(4deg) rotateX(3deg) rotateZ(-2deg) translateY(-.8rem)}}
-.gtop{display:flex;justify-content:space-between;align-items:flex-start}
-.gmark{font:900 2rem/1 Cinzel,serif;letter-spacing:.16em;color:#fff}
-.gmark i{display:block;margin-top:.5rem;font:600 .8rem/1 Inter,sans-serif;font-style:normal;letter-spacing:.6em;color:rgba(232,197,71,.85)}
-.gtag{font:600 1.1rem/1 Inter,sans-serif;letter-spacing:.32em;color:rgba(255,255,255,.55)}
-.gamt{display:flex;align-items:flex-start;gap:.6rem;line-height:.82;
-  background:linear-gradient(100deg,#B8902A,#F8E08A 40%,#C9A227 62%,#F2D46A);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
-.gamt sup{font:700 4.6rem/1 Poppins,sans-serif;margin-top:.8rem}
-.gamt b{font:800 12.5rem/.82 Poppins,sans-serif;letter-spacing:-.05em;font-variant-numeric:tabular-nums}
-.gamt span{align-self:flex-end;margin:0 0 .6rem .6rem;font:700 3rem/1 Poppins,sans-serif;letter-spacing:.04em}
-.gfoot{font:600 1.35rem/1 Inter,sans-serif;letter-spacing:.32em;color:rgba(255,255,255,.75)}
-.gsheen{position:absolute;inset:-40%;background:linear-gradient(110deg,transparent 40%,rgba(255,236,170,.22) 50%,transparent 60%);
+.gpat{position:absolute;inset:0;opacity:.13;pointer-events:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='40'%3E%3Cg fill='none' stroke='%23E8C547' stroke-width='.8'%3E%3Cpath d='M0 20 Q20 2 40 20 T80 20 T120 20 T160 20'/%3E%3Cpath d='M0 28 Q20 10 40 28 T80 28 T120 28 T160 28'/%3E%3Cpath d='M0 12 Q20 -6 40 12 T80 12 T120 12 T160 12'/%3E%3C/g%3E%3C/svg%3E");
+  background-size:16rem 4rem;-webkit-mask-image:linear-gradient(100deg,#000 0%,transparent 75%);mask-image:linear-gradient(100deg,#000 0%,transparent 75%)}
+.gtop,.gmid,.gbot{position:relative;display:flex;justify-content:space-between;align-items:center}
+.glogo{height:3.6rem;width:auto}
+.gtag{font:600 1rem/1 Inter,sans-serif;letter-spacing:.3em;color:rgba(232,197,71,.85)}
+.gmid{justify-content:flex-start;align-items:flex-end;gap:1.6rem}
+.gamt{display:flex;align-items:flex-start;line-height:.8;
+  background:linear-gradient(100deg,#A9821F,#FBE7A1 38%,#C9A227 58%,#F4D772 80%,#B48C22);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.gamt sup{font:700 5rem/1 "Playfair Display",serif;margin:.9rem .2rem 0 0}
+.gamt b{font:700 13.5rem/.8 "Playfair Display",serif;letter-spacing:-.02em;font-variant-numeric:lining-nums tabular-nums}
+.goff{display:flex;flex-direction:column;gap:.6rem;margin-bottom:1.2rem}
+.goff span{font:800 3.4rem/1 Inter,sans-serif;letter-spacing:.1em;color:#F6E7B4}
+.goff small{font:600 1.15rem/1 Inter,sans-serif;letter-spacing:.3em;color:rgba(255,255,255,.72)}
+.gbot span{font:600 1rem/1 Inter,sans-serif;letter-spacing:.3em;color:rgba(255,255,255,.5)}
+.holo{width:5.6rem;height:3.6rem;border-radius:.9rem;opacity:.9;
+  background:conic-gradient(from 30deg,#F6DA6E,#9BE7FF,#F4B6FF,#FFF3B0,#A8FFCF,#F6DA6E);
+  box-shadow:inset 0 0 0 .1rem rgba(255,255,255,.35)}
+.gsheen{position:absolute;inset:-40%;background:linear-gradient(110deg,transparent 40%,rgba(255,236,170,.24) 50%,transparent 60%);
   transform:translateX(-70%);animation:sheen 4.2s ease-in-out 1.2s infinite;pointer-events:none}
 @keyframes sheen{0%{transform:translateX(-70%)}55%,100%{transform:translateX(70%)}}
+.spark{position:absolute;width:2.8rem;height:2.8rem;fill:#FBE7A1;
+  opacity:0;animation:twinkle 2.8s ease-in-out infinite;animation-delay:var(--k)}
+@keyframes twinkle{0%,100%{opacity:0;transform:scale(.3) rotate(0)}45%{opacity:1;transform:scale(1) rotate(45deg)}}
 .steps3{margin:3rem 0 0;padding:0;list-style:none;display:flex;align-items:center;gap:1.4rem}
 .steps3 li{display:flex;flex-direction:column;align-items:center;gap:.9rem;font:500 1.8rem/1.1 Inter,sans-serif;color:#EDEDF2}
 .steps3 li svg{width:3.6rem;height:3.6rem;stroke:var(--gold);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
@@ -232,7 +246,7 @@ h1 em{font-style:normal;color:var(--gold)}
   background:linear-gradient(135deg,rgba(40,40,48,.9),rgba(18,18,23,.86));border:.1rem solid rgba(255,255,255,.12);
   box-shadow:0 2.4rem 4.8rem rgba(0,0,0,.45),inset 0 .1rem 0 rgba(255,255,255,.1)}
 .sicon{width:10rem;height:10rem;border-radius:2.3rem;box-shadow:0 0 0 .1rem rgba(255,255,255,.14),0 1.2rem 2.8rem rgba(0,0,0,.55)}
-.listing b{display:block;font:700 3.4rem/1.1 Poppins,sans-serif;letter-spacing:-.01em}
+.listing b{display:block;font:700 3.4rem/1.1 Inter,sans-serif;letter-spacing:-.01em}
 .listing .seller{display:block;margin-top:.4rem;font:500 1.6rem/1.2 Inter,sans-serif;color:var(--gold)}
 .listing .meta{margin-top:1.2rem;display:flex;gap:.8rem}
 .listing .meta i{font:600 1.35rem/1 Inter,sans-serif;font-style:normal;padding:.6rem 1.2rem;border-radius:2rem;border:.12rem solid rgba(255,255,255,.18);color:#E6E6EC}
@@ -241,15 +255,14 @@ h1 em{font-style:normal;color:var(--gold)}
 .stores img{height:6.4rem;width:auto}
 .bigscan{display:flex;flex-direction:column;align-items:center;text-align:center}
 .bigscan .qr{width:30rem;height:30rem;padding:2.2rem;border-radius:2.6rem}
-.bigscan strong{margin-top:2.8rem;font:600 2.8rem/1.2 Poppins,sans-serif}
+.bigscan strong{margin-top:2.8rem;font:600 2.8rem/1.2 Inter,sans-serif}
 .bigscan span{margin-top:.6rem;font:400 1.8rem/1.3 Inter,sans-serif;color:var(--mute)}
 </style>
 </head>
-<body data-theme="reserve">
-<div class="world"></div>
+<body>
+<div class="world" id="world"><i class="on"></i><i></i></div>
 <div class="orb" id="orb"></div>
-<div class="grain"></div>
-<div class="brand"><img src="img/store_icon.png" alt=""><b>CRUISE <i>IN RIDE</i></b></div>
+<div class="brand"><img src="img/brand_logo.png" alt="Cruise in Ride"></div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.5v4M16 2.5v4M8 14h2M14 14h2M8 17.5h2"/></symbol>
@@ -258,6 +271,7 @@ h1 em{font-style:normal;color:var(--gold)}
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 20.5v-1.6a3.9 3.9 0 0 0-3.9-3.9H6.4a3.9 3.9 0 0 0-3.9 3.9v1.6"/><path d="M9.2 11.4a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2zM21.5 20.5v-1.6a3.9 3.9 0 0 0-2.9-3.8M15.6 4.3a3.6 3.6 0 0 1 0 6.9"/></symbol>
   <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M6 2.5h12M6 21.5h12M7.5 2.5v3.3c0 1.6.8 3 2.1 3.9L12 11.5l2.4-1.8a4.8 4.8 0 0 0 2.1-3.9V2.5M7.5 21.5v-3.3c0-1.6.8-3 2.1-3.9l2.4-1.8 2.4 1.8a4.8 4.8 0 0 1 2.1 3.9v3.3"/></symbol>
   <symbol id="i-calcheck" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.5v4M16 2.5v4M9 15l2 2 4-4"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 1.5 13.9 10.1 22.5 12 13.9 13.9 12 22.5 10.1 13.9 1.5 12 10.1 10.1Z"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.5v11.5M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 16.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2"/></symbol>
   <symbol id="i-userplus" viewBox="0 0 24 24"><path d="M15.5 20.5v-1.6a3.9 3.9 0 0 0-3.9-3.9H6.4a3.9 3.9 0 0 0-3.9 3.9v1.6"/><path d="M9 11.4a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2zM19 8v6M22 11h-6"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M13.5 6.5 19 12l-5.5 5.5"/></symbol>
@@ -296,7 +310,7 @@ h1 em{font-style:normal;color:var(--gold)}
             <svg viewBox="0 0 27 12"><rect x=".5" y=".5" width="23" height="11" rx="3" fill="none" stroke="#fff" stroke-opacity=".5"/><rect x="2.2" y="2.2" width="17" height="7.6" rx="1.6"/><rect x="24.6" y="4" width="1.8" height="4" rx=".8" fill-opacity=".5"/></svg>
           </span></div>
           <div class="notif"><img src="img/logo.png" alt="">
-            <div><b data-es="Conductor asignado" data-en="Driver assigned"></b><span>Jhon M. · Toyota Camry</span></div></div>
+            <div><b data-es="Conductor asignado" data-en="Driver assigned"></b><span>Michael R. · Toyota Camry</span></div></div>
           <div class="glare"></div>
         </div>
         <div class="island"></div>
@@ -310,15 +324,15 @@ h1 em{font-style:normal;color:var(--gold)}
         <div><b data-es="Cancela gratis" data-en="Free cancellation"></b><span data-es="Hasta 1 h antes" data-en="Up to 1 h before"></span></div>
       </div></div>
       <div class="fcard f2"><div class="fin">
-        <i class="ava">JM</i>
-        <div><b>Jhon M. <em>★ 4.9</em></b><span data-es="Toyota Camry gris" data-en="Gray Toyota Camry"></span></div>
+        <i class="ava">MR</i>
+        <div><b>Michael R. <em>★ 4.9</em></b><span data-es="Toyota Camry gris" data-en="Gray Toyota Camry"></span></div>
         <i class="plate"><small>FLORIDA</small>QXR4821</i>
       </div></div>
     </div>
   </section>
 
   <!-- 2 · Aeropuertos: el carro de Cruise te lleva y ahí despega el avión -->
-  <section class="slide s-air" data-theme="air" data-orb="80,40">
+  <section class="slide s-air" data-theme="air" data-orb="80,40" data-secs="12">
     <div class="layer"><div class="stars"></div></div>
     <div>
       <h1 class="in" data-es="¿Vas al<br><em>aeropuerto?</em>" data-en="Heading to<br>the <em>airport?</em>"></h1>
@@ -329,50 +343,43 @@ h1 em{font-style:normal;color:var(--gold)}
       </div>
       <div class="note in" style="--d:3" data-es="Eliges tu aerolínea al reservar" data-en="Choose your airline when you book"></div>
     </div>
-    <div class="hero airmap">
-      <svg viewBox="0 0 600 460" preserveAspectRatio="xMidYMid meet">
+    <div class="hero airmap"><div class="mapwrap">
+      <img class="mapimg" src="img/map_mia.jpg" alt="">
+      <svg viewBox="0 0 600 460" preserveAspectRatio="none">
         <defs>
           <clipPath id="mapClip"><rect x="0" y="0" width="600" height="460" rx="34"/></clipPath>
-          <linearGradient id="routeGrad" gradientUnits="userSpaceOnUse" x1="352" y1="400" x2="248" y2="89">
+          <linearGradient id="routeGrad" gradientUnits="userSpaceOnUse" x1="540" y1="260" x2="202" y2="245">
             <stop offset="0" stop-color="#E8C547"/><stop offset="1" stop-color="#FFFFFF"/>
-          </linearGradient>
-          <linearGradient id="planeGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9CCD6"/>
           </linearGradient>
         </defs>
         <g clip-path="url(#mapClip)">
-          <!-- El mapa real de Mapbox con el tema navy/dorado de la app (map_theme.dart) -->
-          <image href="img/map_mia.jpg" x="0" y="0" width="600" height="460" preserveAspectRatio="none"/>
-          <!-- La ruta real de Mapbox Directions: Coral Gables → LeJeune Rd → MIA -->
-          <path class="road-case" d="M351.8 399.4 L345.4 400.0 L342.2 295.5 L337.9 202.9 L336.3 104.0 L337.3 88.6 L339.1 86.9 L341.1 87.2 L342.2 88.5 L341.3 91.6 L337.9 92.4 L295.6 93.1 L287.3 91.0 L270.6 80.0 L254.4 80.8 L249.4 84.2 L248.3 89.2"/>
-          <path id="carRoute" class="road-route" d="M351.8 399.4 L345.4 400.0 L342.2 295.5 L337.9 202.9 L336.3 104.0 L337.3 88.6 L339.1 86.9 L341.1 87.2 L342.2 88.5 L341.3 91.6 L337.9 92.4 L295.6 93.1 L287.3 91.0 L270.6 80.0 L254.4 80.8 L249.4 84.2 L248.3 89.2"/>
-          <path class="road-trail" pathLength="1" d="M351.8 399.4 L345.4 400.0 L342.2 295.5 L337.9 202.9 L336.3 104.0 L337.3 88.6 L339.1 86.9 L341.1 87.2 L342.2 88.5 L341.3 91.6 L337.9 92.4 L295.6 93.1 L287.3 91.0 L270.6 80.0 L254.4 80.8 L249.4 84.2 L248.3 89.2"/>
-          <circle cx="351.8" cy="399.4" r="11" fill="#0A1128" stroke="#E8C547" stroke-width="4"/>
-          <circle cx="351.8" cy="399.4" r="4.5" fill="#E8C547"/>
-          <circle class="ping" cx="248.3" cy="89.2" r="11"/>
-          <circle cx="248.3" cy="89.2" r="11" fill="#0A1128" stroke="#fff" stroke-width="4"/>
-          <g id="car">
-            <image href="img/car_top.png" x="-27" y="-13" width="54" height="26"/>
-            <animateMotion id="drive" dur="5.4s" begin="indefinite" fill="freeze" rotate="auto"
-              calcMode="spline" keyPoints="0;1" keyTimes="0;1" keySplines=".45 0 .25 1"><mpath href="#carRoute"/></animateMotion>
-          </g>
+          <!-- La ruta real de Mapbox Directions: Miami Beach → I-195 → MIA -->
+          <path class="road-case" d="M540.0 260.3 L539.9 255.6 L523.0 256.2 L523.1 248.7 L530.6 238.7 L529.9 220.3 L531.0 217.0 L534.8 212.1 L536.3 199.7 L524.1 205.0 L517.2 206.4 L424.8 205.5 L415.3 203.4 L400.3 203.8 L377.6 203.1 L361.3 200.4 L298.7 202.0 L279.9 201.1 L262.4 201.7 L243.9 206.1 L225.1 215.8 L223.4 218.6 L222.8 221.5 L223.9 241.3 L223.9 246.6 L223.3 247.6 L221.0 248.3 L207.7 248.5 L201.7 245.3"/>
+          <path class="road-route" d="M540.0 260.3 L539.9 255.6 L523.0 256.2 L523.1 248.7 L530.6 238.7 L529.9 220.3 L531.0 217.0 L534.8 212.1 L536.3 199.7 L524.1 205.0 L517.2 206.4 L424.8 205.5 L415.3 203.4 L400.3 203.8 L377.6 203.1 L361.3 200.4 L298.7 202.0 L279.9 201.1 L262.4 201.7 L243.9 206.1 L225.1 215.8 L223.4 218.6 L222.8 221.5 L223.9 241.3 L223.9 246.6 L223.3 247.6 L221.0 248.3 L207.7 248.5 L201.7 245.3"/>
+          <path class="road-trail" pathLength="1" d="M540.0 260.3 L539.9 255.6 L523.0 256.2 L523.1 248.7 L530.6 238.7 L529.9 220.3 L531.0 217.0 L534.8 212.1 L536.3 199.7 L524.1 205.0 L517.2 206.4 L424.8 205.5 L415.3 203.4 L400.3 203.8 L377.6 203.1 L361.3 200.4 L298.7 202.0 L279.9 201.1 L262.4 201.7 L243.9 206.1 L225.1 215.8 L223.4 218.6 L222.8 221.5 L223.9 241.3 L223.9 246.6 L223.3 247.6 L221.0 248.3 L207.7 248.5 L201.7 245.3"/>
+          <circle cx="540" cy="260.3" r="9" fill="#0A1128" stroke="#E8C547" stroke-width="3.5"/>
+          <circle cx="540" cy="260.3" r="3.6" fill="#E8C547"/>
+          <circle class="ping" cx="201.7" cy="245.3" r="9"/>
+          <circle cx="201.7" cy="245.3" r="9" fill="#0A1128" stroke="#fff" stroke-width="3.5"/>
         </g>
-        <path id="takeoff" d="M236 86 C 200 78 150 60 -40 -10" fill="none"/>
-        <g id="jet" opacity="0">
-          <g transform="scale(.9) translate(-31,0)">
-            <path fill="url(#planeGrad)" d="M62 0C61 -2.6 58 -3.3 54 -3.3L11 -3.3 5 -2.1C2 -1.3 0 -.6 0 0 0 .6 2 1.3 5 2.1L11 3.3 54 3.3C58 3.3 61 2.6 62 0Z
-              M40 -3.2 24 -27 18.5 -27 26.5 -3.2Z M40 3.2 24 27 18.5 27 26.5 3.2Z
-              M11.5 -3.2 4 -11.5 .8 -11.5 4.8 -3.2Z M11.5 3.2 4 11.5 .8 11.5 4.8 3.2Z"/>
-            <rect x="27.5" y="-15.2" width="8" height="3.4" rx="1.7" fill="#AEB2BE"/>
-            <rect x="27.5" y="11.8" width="8" height="3.4" rx="1.7" fill="#AEB2BE"/>
-          </g>
-          <animateMotion id="lift" dur="2.8s" begin="drive.end+0.2s" fill="freeze" rotate="auto"
-            calcMode="spline" keyPoints="0;1" keyTimes="0;1" keySplines=".5 0 .7 1"><mpath href="#takeoff"/></animateMotion>
-          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.12;.8;1" dur="2.8s" begin="drive.end+0.2s" fill="freeze"/>
-          <animateTransform attributeName="transform" type="scale" additive="sum" values="1;1.9" dur="2.8s" begin="drive.end+0.2s" fill="freeze"/>
         </g>
       </svg>
-    </div>
+      <!-- Carro y avión = capas propias que se mueven con la tarjeta gráfica (offset-path), sin repintar el mapa -->
+      <div class="mapfx">
+        <img class="carfx" src="img/car_top.png" alt="" style="offset-path:path('M540.0 260.3 C540.0 259.5 542.7 256.3 539.9 255.6 C537.1 254.9 524.5 259.0 523.0 256.2 C521.5 253.4 529.5 244.7 530.6 238.7 C531.8 232.7 529.0 226.8 529.9 220.3 C530.8 213.8 538.4 202.0 536.3 199.7 C534.2 197.4 546.4 206.3 517.2 206.4 C488.0 206.5 403.8 201.2 361.3 200.4 C318.8 199.6 285.1 199.1 262.4 201.7 C239.7 204.3 231.6 208.2 225.1 215.8 C218.6 223.5 227.2 242.7 223.3 247.6 C219.4 252.5 205.3 245.7 201.7 245.3')">
+        <div class="jetfx" style="offset-path:path('M196 244 C 178 236 156 214 138 180 S 104 70 92 -40')">
+          <svg viewBox="-96 -30 140 60" width="140" height="60">
+            <defs>
+              <linearGradient id="jetGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#D3D8E4"/></linearGradient>
+              <linearGradient id="trailFade" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".85"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+            </defs>
+            <path transform="translate(7 11) scale(1.6) rotate(90) translate(-11.5 -12)" fill="#000" opacity=".28" d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+            <path d="M-6 -12.6H-90M-6 12.6H-90" stroke="url(#trailFade)" stroke-width="1.6" stroke-linecap="round"/>
+            <path transform="scale(1.6) rotate(90) translate(-11.5 -12)" fill="url(#jetGrad)" d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+          </svg>
+        </div>
+      </div>
+    </div></div>
   </section>
 
   <!-- 3 · Cruceros -->
@@ -413,13 +420,22 @@ h1 em{font-style:normal;color:var(--gold)}
   <!-- 5 · $10 en el primer viaje -->
   <section class="slide s-promo" data-theme="promo" data-orb="28,52">
     <div class="cardbox hero">
-      <div class="floor" style="bottom:7rem;width:32rem;margin-left:-16rem"></div>
+      <div class="floor" style="bottom:6rem;width:34rem;margin-left:-17rem"></div>
+      <div class="gback"></div>
       <div class="gcard">
-        <div class="gtop"><span class="gmark">CRUISE<i>IN RIDE</i></span><span class="gtag" data-es="BIENVENIDA" data-en="WELCOME"></span></div>
-        <div class="gamt"><sup>$</sup><b id="amt">10</b><span data-es="MENOS" data-en="OFF"></span></div>
-        <div class="gfoot" data-es="EN TU PRIMER VIAJE" data-en="YOUR FIRST RIDE"></div>
+        <div class="gpat"></div>
+        <div class="gtop"><img class="glogo" src="img/brand_logo.png" alt=""><span class="gtag" data-es="REGALO DE BIENVENIDA" data-en="WELCOME GIFT"></span></div>
+        <div class="gmid">
+          <div class="gamt"><sup>$</sup><b id="amt">10</b></div>
+          <div class="goff"><span data-es="MENOS" data-en="OFF"></span><small data-es="EN TU PRIMER VIAJE" data-en="YOUR FIRST RIDE"></small></div>
+        </div>
+        <div class="gbot"><span data-es="SE APLICA SOLO" data-en="APPLIED AUTOMATICALLY"></span><i class="holo"></i></div>
         <div class="gsheen"></div>
       </div>
+      <svg class="spark" style="left:6%;top:16%;--k:0s"><use href="#i-spark"/></svg>
+      <svg class="spark" style="right:8%;top:10%;--k:.8s;width:2.2rem;height:2.2rem"><use href="#i-spark"/></svg>
+      <svg class="spark" style="right:4%;bottom:22%;--k:1.5s"><use href="#i-spark"/></svg>
+      <svg class="spark" style="left:12%;bottom:12%;--k:2.1s;width:1.8rem;height:1.8rem"><use href="#i-spark"/></svg>
     </div>
     <div>
       <h1 class="in" data-es="Tu primer viaje,<br><em>$10 menos</em>" data-en="Your first ride,<br><em>$10 off</em>"></h1>
@@ -493,7 +509,12 @@ h1 em{font-style:normal;color:var(--gold)}
   var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
   var bars = document.getElementById('bars');
   var phone = document.getElementById('phone');
-  var drive = document.getElementById('drive');
+  function fitFx() {
+    Array.prototype.forEach.call(document.querySelectorAll('.mapwrap'), function (w) {
+      w.style.setProperty('--k', String(w.clientWidth / 600));
+    });
+  }
+  window.addEventListener('resize', fitFx);
   var amt = document.getElementById('amt');
   function countUp() {
     var t0 = null;
@@ -508,6 +529,15 @@ h1 em{font-style:normal;color:var(--gold)}
     requestAnimationFrame(step);
   }
   var root = document.documentElement;
+  var world = document.getElementById('world');
+  var WORLD = {
+    reserve: 'linear-gradient(165deg,#0A0A0F 35%,#1C160A)', air: 'linear-gradient(165deg,#090E22 35%,#3B2914)',
+    sea: 'linear-gradient(165deg,#04111F 35%,#0A3A54)', vip: 'linear-gradient(165deg,#060608 35%,#15110A)',
+    promo: 'linear-gradient(165deg,#0A0805 35%,#2B2008)', get: 'linear-gradient(165deg,#0A0A0E 35%,#18140A)',
+    drive: 'linear-gradient(165deg,#07070A 35%,#141009)'
+  };
+  var layer = 0, curTheme = 'reserve';
+  world.children[0].style.background = WORLD.reserve;
   var lang = mode === 'en' ? 'en' : 'es';
   var idx = -1, timer = null, phoneTimer = null, outTimer = null, startedAt = Date.now();
 
@@ -545,28 +575,33 @@ h1 em{font-style:normal;color:var(--gold)}
     applyLang(el);
     el.classList.remove('out', 'on'); void el.offsetWidth; el.classList.add('on');
     idx = next;
+    var dur = Math.max(secs, parseFloat(el.getAttribute('data-secs')) || 0);
 
     // El mundo sigue: el color del fondo y la luz dorada viajan.
-    document.body.setAttribute('data-theme', el.getAttribute('data-theme'));
+    var th = el.getAttribute('data-theme');
+    if (th !== curTheme) {
+      // The new colour fades in on the layer that is not showing; only two layers exist.
+      var front = world.children[layer], back = world.children[1 - layer];
+      back.style.background = WORLD[th] || WORLD.reserve;
+      back.className = 'on'; front.className = '';
+      layer = 1 - layer; curTheme = th;
+    }
     var o = (el.getAttribute('data-orb') || '75,55').split(',');
     root.style.setProperty('--ox', o[0] + 'vw');
     root.style.setProperty('--oy', o[1] + 'vh');
 
     Array.prototype.forEach.call(bars.children, function (b, i) {
       b.className = i < idx ? 'done' : '';
-      if (i === idx) { void b.offsetWidth; b.className = 'run'; }
+      if (i === idx) { b.style.setProperty('--t', dur + 's'); void b.offsetWidth; b.className = 'run'; }
     });
     clearTimeout(phoneTimer);
     phone.classList.remove('assigned');
     if (el.classList.contains('s-reserve')) {
       phoneTimer = setTimeout(function () { phone.classList.add('assigned'); }, secs * 420);
     }
-    if (el.classList.contains('s-air') && drive && drive.beginElement) {
-      try { drive.beginElement(); } catch (e) { /* sin SMIL: el carro queda quieto, la ruta sí se dibuja */ }
-    }
     if (el.classList.contains('s-promo')) countUp();
     clearTimeout(timer);
-    timer = setTimeout(function () { show(idx + 1); }, secs * 1000);
+    timer = setTimeout(function () { show(idx + 1); }, dur * 1000);
   }
 
   // Un toque pasa al siguiente anuncio (y pide pantalla completa en Chrome).
@@ -594,14 +629,15 @@ h1 em{font-style:normal;color:var(--gold)}
 
   // Arranca con las imágenes y las letras listas (nunca un teléfono vacío).
   var ready = Array.prototype.slice.call(document.images).map(function (im) {
-    return im.complete ? Promise.resolve() : new Promise(function (r) { im.onload = im.onerror = r; });
+    var loaded = im.complete ? Promise.resolve() : new Promise(function (r) { im.onload = im.onerror = r; });
+    return loaded.then(function () { return im.decode ? im.decode().catch(function () {}) : null; });
   });
   if (document.fonts && document.fonts.load) {
-    ['900 1rem Cinzel', '700 1rem Poppins', '800 1rem Poppins', '600 1rem Poppins', '400 1rem Inter', '500 1rem Inter']
+    ['900 1rem Cinzel', '600 1rem "Playfair Display"', '700 1rem "Playfair Display"', 'italic 500 1rem "Playfair Display"', '400 1rem Inter', '600 1rem Inter']
       .forEach(function (f) { ready.push(document.fonts.load(f)); });
   }
   Promise.race([Promise.all(ready), new Promise(function (r) { setTimeout(r, 4000); })])
-    .then(function () { show(0); });
+    .then(function () { fitFx(); show(0); });
 })();
 </script>
 </body>

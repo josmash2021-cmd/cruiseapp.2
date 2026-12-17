@@ -197,3 +197,16 @@ def test_it_moves_on_the_gpu():
     # inside the map SVG; hidden ads pause their endless animations.
     assert 'class="carfx"' in _PAGE and 'class="jetfx"' in _PAGE and "animateMotion" not in _PAGE
     assert ".slide:not(.on):not(.out) *{animation-play-state:paused!important}" in _PAGE
+
+
+def test_the_phone_is_real_3d_and_titles_are_upright():
+    # Owner 2026-12-17: "un teléfono real 3D, no así flat, y animado" and
+    # "no quiero palabras inclinadas". three.js ships with the page (offline),
+    # the module only replaces the CSS phone when WebGL works.
+    assert '<script type="module" src="phone3d.js"></script>' in _PAGE
+    for f in ("phone3d.js", "vendor/three.module.min.js", "vendor/RoomEnvironment.js"):
+        assert (_DIR / f).exists(), f
+    js = (_DIR / "phone3d.js").read_text(encoding="utf-8")
+    assert "from './vendor/three.module.min.js'" in js and "box.classList.add('is3d')" in js
+    assert "from './three.module.min.js'" in (_DIR / "vendor" / "RoomEnvironment.js").read_text(encoding="utf-8")
+    assert "italic" not in _PAGE

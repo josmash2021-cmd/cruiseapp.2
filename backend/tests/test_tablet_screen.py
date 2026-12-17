@@ -156,7 +156,7 @@ def test_the_airport_ad_is_the_real_map():
     assert 'href="img/map_mia.jpg"' in _PAGE and (_DIR / "img" / "map_mia.jpg").exists()
     assert 'id="carRoute"' in _PAGE and "LeJeune" in _PAGE
     # Owner: "cruise in ride y el logo de la app" — the app icon + the full name.
-    assert '<div class="brand"><img src="img/app_icon.png" alt=""><b>CRUISE <i>IN RIDE</i></b></div>' in _PAGE
+    assert '<div class="brand"><img src="img/store_icon.png" alt=""><b>CRUISE <i>IN RIDE</i></b></div>' in _PAGE
     assert "font:700 5.3rem/1.16 Poppins" in _PAGE
 
 
@@ -168,3 +168,10 @@ def test_the_booking_ad_is_the_modern_one():
         assert card in _PAGE
     assert ".device.assigned ~ .f2" in _PAGE
     assert 'id="mark"' not in _PAGE
+
+
+def test_the_download_ad_is_the_store_listing():
+    # Owner 2026-12-16: the app's name ("Cruise in Ride", as both stores list
+    # it, seller "Cruise in Ride, inc") and its store icon must show.
+    assert "<b>Cruise in Ride</b>" in _PAGE and "Cruise in Ride, inc" in _PAGE
+    assert 'class="sicon" src="img/store_icon.png"' in _PAGE

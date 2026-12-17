@@ -228,10 +228,17 @@ h1 em{font-style:normal;color:var(--gold)}
 .steps3 li.arr svg{width:2.4rem;height:2.4rem;stroke:rgba(255,255,255,.35);margin-bottom:2.6rem}
 
 /* ── Descarga ── */
-.stores{margin-top:3.4rem;display:flex;gap:1.6rem;align-items:center}
+.listing{margin-top:3rem;display:flex;align-items:center;gap:2.2rem;padding:2rem 3rem 2rem 2rem;border-radius:2.8rem;width:max-content;
+  background:linear-gradient(135deg,rgba(40,40,48,.9),rgba(18,18,23,.86));border:.1rem solid rgba(255,255,255,.12);
+  box-shadow:0 2.4rem 4.8rem rgba(0,0,0,.45),inset 0 .1rem 0 rgba(255,255,255,.1)}
+.sicon{width:10rem;height:10rem;border-radius:2.3rem;box-shadow:0 0 0 .1rem rgba(255,255,255,.14),0 1.2rem 2.8rem rgba(0,0,0,.55)}
+.listing b{display:block;font:700 3.4rem/1.1 Poppins,sans-serif;letter-spacing:-.01em}
+.listing .seller{display:block;margin-top:.4rem;font:500 1.6rem/1.2 Inter,sans-serif;color:var(--gold)}
+.listing .meta{margin-top:1.2rem;display:flex;gap:.8rem}
+.listing .meta i{font:600 1.35rem/1 Inter,sans-serif;font-style:normal;padding:.6rem 1.2rem;border-radius:2rem;border:.12rem solid rgba(255,255,255,.18);color:#E6E6EC}
+.listing .meta i:first-child{border-color:rgba(232,197,71,.7);color:var(--gold)}
+.stores{margin-top:3rem;display:flex;gap:1.6rem;align-items:center}
 .stores img{height:6.4rem;width:auto}
-.cars{margin-top:3.6rem;display:flex;gap:1.6rem;align-items:flex-end}
-.cars img{width:12.6rem;height:4.8rem;object-fit:contain;filter:drop-shadow(0 1rem 1.2rem rgba(0,0,0,.6))}
 .bigscan{display:flex;flex-direction:column;align-items:center;text-align:center}
 .bigscan .qr{width:30rem;height:30rem;padding:2.2rem;border-radius:2.6rem}
 .bigscan strong{margin-top:2.8rem;font:600 2.8rem/1.2 Poppins,sans-serif}
@@ -242,7 +249,7 @@ h1 em{font-style:normal;color:var(--gold)}
 <div class="world"></div>
 <div class="orb" id="orb"></div>
 <div class="grain"></div>
-<div class="brand"><img src="img/app_icon.png" alt=""><b>CRUISE <i>IN RIDE</i></b></div>
+<div class="brand"><img src="img/store_icon.png" alt=""><b>CRUISE <i>IN RIDE</i></b></div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.5v4M16 2.5v4M8 14h2M14 14h2M8 17.5h2"/></symbol>
@@ -432,17 +439,21 @@ h1 em{font-style:normal;color:var(--gold)}
     </div>
   </section>
 
-  <!-- 6 · Descarga -->
+  <!-- 6 · Descarga: la ficha de la app como en las tiendas ("Cruise in Ride") -->
   <section class="slide s-get" data-theme="get" data-orb="78,50">
     <div>
-      <h1 class="in" data-es="Descarga<br><em>Cruise</em>" data-en="Get<br><em>Cruise</em>"></h1>
-      <p class="sub in" style="--d:1" data-es="Reserva en segundos." data-en="Book in seconds."></p>
+      <h1 class="in" data-es="Descarga <em>la app</em>" data-en="Get <em>the app</em>"></h1>
+      <div class="listing in" style="--d:1">
+        <img class="sicon" src="img/store_icon.png" alt="">
+        <div>
+          <b>Cruise in Ride</b>
+          <span class="seller">Cruise in Ride, inc</span>
+          <div class="meta"><i data-es="Gratis" data-en="Free"></i><i>iPhone &amp; Android</i></div>
+        </div>
+      </div>
       <div class="stores in" style="--d:2">
         <img data-src-es="img/badge_appstore_es.svg" data-src-en="img/badge_appstore_en.svg" src="img/badge_appstore_en.svg" alt="App Store">
         <img data-src-es="img/badge_googleplay_es.png" data-src-en="img/badge_googleplay_en.png" src="img/badge_googleplay_en.png" alt="Google Play">
-      </div>
-      <div class="cars in" style="--d:3">
-        <img src="/static/tiers/standard.png" alt=""><img src="/static/tiers/premium.png" alt=""><img src="/static/tiers/vip.png" alt="">
       </div>
     </div>
     <div class="bigscan hero">

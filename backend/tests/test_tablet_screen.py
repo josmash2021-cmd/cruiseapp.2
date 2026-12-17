@@ -59,7 +59,7 @@ def test_every_file_kept_for_offline_exists():
 
 def test_every_image_the_page_shows_exists():
     static = Path(__file__).resolve().parents[1] / "static"
-    for src in re.findall(r'src="([^"]+)"', _PAGE):
+    for src in re.findall(r'src(?:-es|-en)?="([^"]+)"', _PAGE):
         p = static / src[len("/static/"):] if src.startswith("/static/") else _DIR / src
         assert p.exists(), src
 
@@ -87,6 +87,29 @@ def test_the_promo_says_only_what_the_server_does():
     # Rule #69: $10 off the first ride, new riders, one use, applied by
     # itself. Instant rides are paused for riders (rule #99): nothing on the
     # screen may promise a ride "now".
-    assert "$10 de descuento" in _PAGE and "$10 off" in _PAGE
-    assert "Solo cuentas nuevas" in _PAGE
+    assert "En tu primer viaje" in _PAGE and "Your first ride" in _PAGE
+    assert "Solo cuentas nuevas" in _PAGE and "New accounts only" in _PAGE
     assert "Ahora o con reserva" not in _PAGE
+
+
+def test_store_badges_are_the_official_ones_in_each_language():
+    # Owner 2026-12-16: "logos de google play y app store original".
+    for f in ("badge_appstore_es.svg", "badge_appstore_en.svg"):
+        svg = (_DIR / "img" / f).read_text(encoding="utf-8")
+        assert "Download_on_the_App_Store_Badge" in svg
+        assert "<script" not in svg.lower()
+    assert 'data-src-es="img/badge_appstore_es.svg"' in _PAGE
+    assert 'data-src-en="img/badge_googleplay_en.png"' in _PAGE
+
+
+def test_the_driver_qr_is_its_own_link():
+    # Scans from the "Maneja con Cruise" ad are told apart in the log.
+    assert 'src="img/qr_driver.svg"' in _PAGE
+    assert (_DIR / "img" / "qr_driver.svg").read_text() != (_DIR / "img" / "qr_app.svg").read_text()
+
+
+def test_the_driver_ad_names_the_button_the_app_shows():
+    # The welcome screen's buttons are S.rider / S.driver: "Conductor" / "Driver".
+    l10n = (Path(__file__).resolve().parents[2] / "lib" / "l10n" / "app_localizations.dart").read_text(encoding="utf-8")
+    assert "String get driver => _es ? 'Conductor' : 'Driver';" in l10n
+    assert "«Conductor»" in _PAGE and "“Driver”" in _PAGE

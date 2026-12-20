@@ -86,7 +86,7 @@ async def test_driver_gets_his_trip_waybill_with_the_licence(client, db, test_ri
     t = w["trip"]
     assert t["id"] == trip.id
     assert t["status"] == "completed"
-    assert t["passenger_name"] == "Maria G"
+    assert t["passenger_name"] == "Maria Gomez", "the driver's copy carries the whole name"
     # 20:42 UTC = 3:42 PM in Miami; 21:02 UTC = 4:02 PM.
     assert t["requested_at"] == "Dec 13, 2026 · 3:42 PM"
     assert t["completed_at"] == "Dec 13, 2026 · 4:02 PM"

@@ -62,7 +62,7 @@ async def test_live_trip_waybill_has_lyfts_fields(client, db, test_rider, test_d
     assert w["requested_via"] == "Cruiseinride, Inc."
     t = w["trip"]
     assert t["status"] == "in_progress"
-    assert t["passenger_name"] == "Maria G", "first name and last initial, never the full name"
+    assert t["passenger_name"] == "Maria Gomez", "the whole name: what the officer compares with the ID"
     assert t["from"].startswith("1601 Collins Ave")
     assert t["to"].startswith("PortMiami")
     # 00:12 UTC on Dec 15 = 7:12 PM in Miami on Dec 14 (pickup's zone).

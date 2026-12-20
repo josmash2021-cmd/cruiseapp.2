@@ -109,8 +109,16 @@ def _when(trip: Trip, dt: Optional[datetime]) -> str:
     return f"{local.strftime('%b')} {local.day}, {local.year} · {clock}"
 
 
+def _full_name(full: str) -> str:
+    """"Maria Gomez" — the passenger's whole name on the driver's and the
+    panel's copy (owner 2026-12-20, looking at his own Waybill: "no aparece
+    el apellido de la pasajera"): it is what an officer compares with the
+    passenger's ID."""
+    return " ".join(p for p in (full or "").split() if p)
+
+
 def _short_name(full: str) -> str:
-    """"Maria G" — first name and last initial, as Lyft prints it."""
+    """"Maria G" — first name and last initial: the rider's own copy."""
     parts = [p for p in (full or "").split() if p]
     if not parts:
         return ""
@@ -224,7 +232,7 @@ async def waybill_for_trip(db, trip: Trip, *, include_license: bool) -> dict:
         "trip": {
             "id": trip.id,
             "status": status,
-            "passenger_name": _short_name(name),
+            "passenger_name": _full_name(name) if include_license else _short_name(name),
             "from": cruise_ports.waybill_text(trip.pickup_address),
             "to": cruise_ports.waybill_text(trip.dropoff_address),
             "requested_at": _when(trip, trip.created_at),
@@ -266,7 +274,7 @@ async def waybill_for(db, driver: User) -> dict:
         out["trip"] = {
             "id": trip.id,
             "status": "in_progress" if live else "completed",
-            "passenger_name": _short_name(name),
+            "passenger_name": _full_name(name),
             "from": cruise_ports.waybill_text(trip.pickup_address),
             "to": cruise_ports.waybill_text(trip.dropoff_address),
             "requested_at": _when(trip, trip.created_at),

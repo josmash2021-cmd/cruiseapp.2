@@ -938,3 +938,57 @@ async def test_one_offer_at_a_time_and_a_lapsed_one_goes_to_the_next_driver(
     await db.refresh(first[0])
     assert first[0].status == "expired"
     assert [o.driver_id for o in await _pending(db, trip)] == [other.id],         "the lapsed driver is not asked again; the next nearest is"
+
+
+# ── A fixed latest time on one trip (owner 2026-12-20, #880) ──
+
+async def _pending_confirm(db, trip):
+    return (await db.execute(select(DispatchOffer).where(
+        DispatchOffer.trip_id == trip.id, DispatchOffer.status == "pending"))).scalars().all()
+
+
+async def test_dispatch_can_fix_the_offer_earlier_for_a_close_driver(
+        db, test_rider, test_driver, no_expiry_timer, long_drive):
+    """5 minutes away = 15 minutes out by the rule; fixed at 30 it goes out
+    at 30, and not one minute before."""
+    from services.reservation_offer_time import set_pinned_lead
+    rider, _ = test_rider
+    driver, _ = test_driver
+    long_drive["min"] = 5.0
+    trip = await _held(db, rider, driver, minutes_out=32)
+    await set_pinned_lead(db, trip.id, 30)
+    await db.commit()
+    await _run_pass(db)
+    assert await _pending_confirm(db, trip) == [], "32 min out: not yet"
+
+    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=29, seconds=50)
+    await db.commit()
+    await _run_pass(db)
+    assert len(await _pending_confirm(db, trip)) == 1
+
+
+async def test_the_distance_still_wins_when_it_asks_for_more(
+        db, test_rider, test_driver, no_expiry_timer, long_drive):
+    from services.reservation_offer_time import set_pinned_lead
+    rider, _ = test_rider
+    driver, _ = test_driver
+    long_drive["min"] = 40.0
+    trip = await _held(db, rider, driver, minutes_out=44)
+    await set_pinned_lead(db, trip.id, 30)
+    await db.commit()
+    await _run_pass(db)
+    assert len(await _pending_confirm(db, trip)) == 1, "40 min away leaves 45 min out"
+
+
+async def test_a_bad_fixed_time_is_ignored(db):
+    from models.database import AppConfig
+    from services.reservation_offer_time import pinned_lead, set_pinned_lead
+    assert await pinned_lead(db, 999001) == 0
+    for bad in ("", "abc", "5", "500", "nan"):
+        db.add(AppConfig(key="resv_offer_lead:999002", value=bad))
+        await db.commit()
+        assert await pinned_lead(db, 999002) == 0, bad
+        await db.execute(AppConfig.__table__.delete().where(AppConfig.key == "resv_offer_lead:999002"))
+        await db.commit()
+    with pytest.raises(ValueError):
+        await set_pinned_lead(db, 999003, 5)

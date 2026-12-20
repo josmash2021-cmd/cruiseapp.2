@@ -2970,6 +2970,10 @@ async def _dispatch_reserved_scheduled_rides(db, now):
         # reject or no answer hands it back.
         # --------------------------------------------------
         leave_lead = reservation_leave_lead(await _minutes_to_pickup(driver, trip))
+        # Dispatch may fix a latest time for this one trip (owner 2026-12-20);
+        # a far driver still gets it as early as his drive asks.
+        from services.reservation_offer_time import pinned_lead
+        leave_lead = max(leave_lead, await pinned_lead(db, trip.id))
         if await _reservation_confirm_step(db, trip, driver, now, minutes_until,
                                            due=minutes_until <= leave_lead):
             continue

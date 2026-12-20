@@ -27,7 +27,12 @@ _fernet: Optional[Fernet] = None
 
 if _SSN_KEY_RAW:
     try:
-        _fernet = Fernet(_SSN_KEY_RAW.encode())
+        # The same 32 bytes in the url-safe alphabet: the production key is
+        # written with "+" and "/", which cryptography 51 refuses ("Fernet
+        # key must be 32 url-safe base64-encoded bytes") — the server could
+        # not start on 2026-12-20. Never replace the key: the stored SSNs
+        # can only be read with it.
+        _fernet = Fernet(_SSN_KEY_RAW.strip().replace("+", "-").replace("/", "_").encode())
         logger.info("[SSN] Encryption initialized")
     except Exception as e:
         logger.error("[SSN] Invalid SSN_ENCRYPTION_KEY: %s", e)

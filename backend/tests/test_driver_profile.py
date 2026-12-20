@@ -151,3 +151,21 @@ async def test_rider_sees_only_the_public_card_of_their_driver(client, db, test_
 async def test_only_drivers_have_a_profile(client, test_rider):
     _, r_tok = test_rider
     assert (await client.get("/driver-profile/me", headers=_h(r_tok))).status_code == 403
+
+
+async def test_the_profile_car_is_never_an_archived_one(db, test_driver):
+    # Owner 2026-12-20: driver 469's profile showed an archived Alfa Romeo
+    # (still flagged is_active) instead of the Suburban he drives.
+    from models.database import Vehicle
+    from services import driver_profile
+    driver, _ = test_driver
+    now = datetime.now(timezone.utc)
+    db.add(Vehicle(user_id=driver.id, make="Chevrolet", model="Suburban", year=2022,
+                   plate="REAL1", is_active=True, approval_status="approved",
+                   created_at=now - timedelta(days=30)))
+    db.add(Vehicle(user_id=driver.id, make="Alfa Romeo", model="Stelvio", year=2025,
+                   plate="OLD1", is_active=True, approval_status="approved",
+                   archived_at=now - timedelta(days=5), created_at=now - timedelta(days=10)))
+    await db.commit()
+    car = await driver_profile._vehicle(db, driver.id)
+    assert car["model"] == "Suburban" and car["plate"] == "REAL1"

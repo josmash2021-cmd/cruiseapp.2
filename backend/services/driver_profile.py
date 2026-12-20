@@ -140,8 +140,14 @@ async def ratings_summary(db, driver_id: int, *, comments: int = 20) -> dict:
 async def _vehicle(db, driver_id: int) -> Optional[dict]:
     from models.database import Vehicle
     v = (await db.execute(
-        select(Vehicle).where(Vehicle.user_id == driver_id)
-        .order_by(Vehicle.is_active.desc(), Vehicle.id.desc()).limit(1)
+        # The car he drives: the same one dispatch and the Waybill use
+        # (drivers._get_active_vehicle). An ARCHIVED car can still carry
+        # is_active — driver 469's profile showed an Alfa Romeo he had
+        # archived instead of his Suburban (owner 2026-12-20).
+        select(Vehicle).where(Vehicle.user_id == driver_id,
+                              Vehicle.archived_at.is_(None))
+        .order_by(Vehicle.is_active.desc(), Vehicle.created_at.asc(),
+                  Vehicle.id.asc()).limit(1)
     )).scalar_one_or_none()
     if v is None:
         return None

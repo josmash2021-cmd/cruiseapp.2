@@ -999,3 +999,40 @@ workflows:
         notify:
           success: true
           failure: true
+
+  # ──────────────────────────────────────────────────────────────────
+  # 7. Android APK from the store bundle (owner 2026-12-20)
+  #    A phone that cannot wait for Google Play (the Waybill is in 1.1.9
+  #    and Play still served 1.1.8) installs this APK by hand. It is the
+  #    SAME code as the Play bundle — no new build, no version bump, and
+  #    Shorebird patches for that release still reach it — signed with
+  #    Cruise's own key. Start it from the API with AAB_URL = a public
+  #    link to the app-release.aab of an android-release build.
+  # ──────────────────────────────────────────────────────────────────
+  android-apk-from-bundle:
+    name: Android APK from the store bundle
+    max_build_duration: 20
+    instance_type: mac_mini_m4
+    environment:
+      groups:
+        - Default
+      java: 17
+    scripts:
+      - *decode_keystore
+      - name: Universal APK from the Play bundle
+        script: |
+          set -euo pipefail
+          if [ -z "${AAB_URL:-}" ]; then echo "❌ AAB_URL is not set"; exit 1; fi
+          if [ ! -s /tmp/cruise-release.keystore ]; then echo "❌ no keystore: the APK would not be Cruise's"; exit 1; fi
+          curl -fsSL "$AAB_URL" -o app-release.aab
+          echo "bundle: $(du -sh app-release.aab | cut -f1)"
+          curl -fsSL https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar -o bundletool.jar
+          java -jar bundletool.jar build-apks --bundle=app-release.aab --output=out.apks --mode=universal \
+            --ks=/tmp/cruise-release.keystore --ks-pass="pass:$CM_KEYSTORE_PASSWORD" \
+            --ks-key-alias="$CM_KEY_ALIAS" --key-pass="pass:$CM_KEY_PASSWORD"
+          unzip -o -q out.apks universal.apk
+          mkdir -p build/apk
+          mv universal.apk "build/apk/CruiseInRide-${APK_LABEL:-store}.apk"
+          ls -la build/apk
+    artifacts:
+      - build/apk/*.apk

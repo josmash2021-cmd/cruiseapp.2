@@ -53,6 +53,7 @@ import '../../utils/place_label.dart';
 import '../../utils/trip_notes.dart';
 import '../../utils/trip_stops.dart';
 import '../../utils/reservation_times.dart';
+import '../../utils/reservation_status.dart';
 import '../../utils/route_splice.dart';
 import '../../services/local_cache.dart';
 import '../../services/firebase_auth_recovery.dart';

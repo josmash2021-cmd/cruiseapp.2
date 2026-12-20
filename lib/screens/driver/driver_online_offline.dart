@@ -648,7 +648,10 @@ extension _DriverOnlineOfflineChrome on _DriverOnlineScreenState {
       final trip =
           await ApiService.getTrip(tripId).timeout(const Duration(seconds: 8));
       final status = (trip['status'] ?? '').toString().trim().toLowerCase();
-      return _kFinishedTripStatuses.contains(status);
+      // A ride that is a reservation again is not on the road either: it
+      // is held for later, and the reservation card owns it from here.
+      return _kFinishedTripStatuses.contains(status) ||
+          isReservationHeldStatus(status);
     } on ApiException catch (e) {
       // 404 is an answer: the trip is gone. 401/500/502 are not.
       return e.statusCode == 404;

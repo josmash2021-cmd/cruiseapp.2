@@ -39,6 +39,7 @@ import '../../config/api_keys.dart';
 import '../../services/places_service.dart';
 import '../../services/resilient_position_stream.dart';
 import '../../utils/driver_location_settings.dart';
+import '../../utils/reservation_status.dart';
 import '../../utils/mapbox_safe.dart';
 import '../../utils/smooth_motion.dart';
 import '../../utils/server_time.dart';
@@ -2353,6 +2354,28 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
         } catch (e) {
           debugPrint('[Driver] poll-reassign-navigate failed: $e');
         }
+      } else if (isReservationHeldStatus(status)) {
+        // The ride went back to being a reservation (dispatch put it back):
+        // it is still his, for later, and this screen is for a ride on the
+        // road. Nothing in the normal flow opens this screen in one of these
+        // states — accepting sets driver_en_route before the answer — but a
+        // second server answer, 2 s later, is what takes the screen away.
+        await Future.delayed(const Duration(seconds: 2));
+        if (!mounted || _tripFinished) return;
+        final again = await ApiService.getTrip(widget.tripId);
+        if (!mounted || _tripFinished) return;
+        if (isReservationHeldStatus(again['status'])) {
+          debugPrint('[Driver] Backend poll: trip is a reservation again → leaving');
+          _tripFinished = true;
+          _statusPollTimer?.cancel();
+          _riderConfirmSub?.cancel();
+          try {
+            _exitBackToReservation();
+          } catch (e) {
+            debugPrint('[Driver] back-to-reservation navigate failed: $e');
+          }
+        }
+        return;
       } else {
         // Dispatch advanced the trip while the Firestore stream lagged.
         _applyRemoteStage(status);
@@ -5329,6 +5352,27 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
   ///
   /// [reassigned]: dispatch took the trip away (reassign endpoint) rather
   /// than cancelling it — the online screen shows "Viaje reasignado".
+  /// The ride is a reservation again: back to the map with no notice — it
+  /// was not cancelled and it is still his (the reservation card shows it).
+  void _exitBackToReservation() {
+    final nav = Navigator.maybeOf(context); // rule 26: runs from the poll
+    if (nav == null) return;
+    DriverOnlineScreen.chainedHandoffOffer = ChainedRideStore.take();
+    if (nav.canPop()) {
+      nav.pop('back_to_reservation');
+      return;
+    }
+    nav.pushAndRemoveUntil(
+      PageRouteBuilder(
+        pageBuilder: (_, __, ___) => const DriverOnlineScreen(resuming: true),
+        transitionsBuilder: (_, anim, __, child) =>
+            FadeTransition(opacity: anim, child: child),
+        transitionDuration: const Duration(milliseconds: 400),
+      ),
+      (route) => route.isFirst,
+    );
+  }
+
   void _exitAfterRemoteCancel({bool reassigned = false}) {
     // maybeOf (rule 26): this runs from the poll / a socket event.
     final nav = Navigator.maybeOf(context);

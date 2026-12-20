@@ -4588,6 +4588,14 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
         // trip alive, and let the active-trip check re-open it.
         // Do NOT call _cancel() — the trip must survive.
         _goBackToHomeWithTrip();
+      } else if (result == 'back_to_reservation') {
+        // The ride is a reservation again (dispatch put it back). It was not
+        // cancelled: no notice, and the trip this screen was holding is let
+        // go so nothing re-opens it; the reservation card shows it.
+        debugPrint('[DriverOnline] trip screen popped: reservation again');
+        _setState(() => _activeTripData = null);
+        _resetToSearchingOnRemoteCancel(notice: false);
+        NotificationService.scheduledRideRefreshNotifier.value++;
       } else if (result == 'cancelled' || result == 'reassigned') {
         // 'reassigned': dispatch took the trip away (reassign endpoint) —
         // same reset, "Viaje reasignado" wording.

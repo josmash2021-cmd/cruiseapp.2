@@ -6,11 +6,11 @@ aiosqlite==0.20.0
 asyncpg==0.29.0
 psycopg[binary]==3.2.3
 psycopg2-binary==2.9.10
-uvloop>=0.19.0; sys_platform != 'win32'
-httptools>=0.6.0
-orjson>=3.9.0
+uvloop==0.24.0; sys_platform != 'win32'
+httptools==0.9.0
+orjson==3.13.0
 pydantic==2.9.2
-PyJWT>=2.8.0
+PyJWT==2.15.1
 passlib[bcrypt]==1.7.4
 bcrypt==4.2.0
 python-multipart==0.0.9
@@ -21,16 +21,16 @@ google-cloud-firestore==2.16.0
 firebase-admin==6.5.0
 google-auth==2.35.0
 scikit-learn==1.5.2
-psutil>=5.9.0
-aiohttp>=3.9.0
-twilio>=9.0.0
-cryptography>=41.0.0,<51
+psutil==7.2.2
+aiohttp==3.14.5
+twilio==9.14.1
+cryptography==50.0.2
 python-socketio==5.11.0
-redis>=5.0.0
-openai>=1.35.0
-aiobotocore>=2.13.0
-Pillow>=10.0.0
-fpdf2>=2.7.9
+redis==8.2.1
+openai==3.74.1
+aiobotocore==3.10.0
+Pillow==13.0.0
+fpdf2==2.9.0
 # Time zone of a pickup from its coordinates, offline (services/local_zone.py).
 tzfpy==2.1.1
 # Faces in profile photos for the panel avatars (services/photo_face.py).

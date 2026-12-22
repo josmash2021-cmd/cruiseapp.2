@@ -912,7 +912,7 @@ def _verify_web_origin(request: Request):
 
 MAPBOX_TOKEN = os.getenv(
     "MAPBOX_TOKEN",
-    "pk.eyJ1Ijoicm95YWxwdXJwbGVjb3JwIiwiYSI6ImNtbHk4cmpsNjExamwzZm9sOGFobXZoZTMifQ.YNkz-m3W7noKKDKbwn9y3w",
+    "pk.eyJ1Ijoiam9zbWFzaDMzIiwiYSI6ImNtcmt5YTZpazAxMjcyd3E1aDFoeTQ5dHgifQ.EsikYLhcdCRwxDNDwe9ALg",
 )
 QUOTE_TTL_SECONDS = 30 * 60
 # Tip / rounding headroom: a rider may pay above the quote, never below.

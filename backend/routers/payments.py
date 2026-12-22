@@ -2602,16 +2602,21 @@ async def _web_trip_status_payload(trip: Trip, db: AsyncSession) -> dict:
 
             # Fetch driver's ACTIVE vehicle — prefer matching vehicle_type when
             # the trip asks for a specific tier, else fall back to the active car.
+            # A car the driver archived is never shown to a rider (2026-12-22:
+            # a rider saw an old test car instead of the one coming for her).
+            # Only if every active car is archived does the old rule apply.
+            in_use = (Vehicle.user_id == driver.id, Vehicle.is_active == True,
+                      Vehicle.archived_at.is_(None))
             vq = (
                 select(Vehicle)
-                .where(Vehicle.user_id == driver.id, Vehicle.is_active == True)
+                .where(*in_use)
                 .order_by(Vehicle.id.desc())
                 .limit(1)
             )
             if trip.vehicle_type:
                 vq_typed = (
                     select(Vehicle)
-                    .where(Vehicle.user_id == driver.id, Vehicle.vehicle_type == trip.vehicle_type, Vehicle.is_active == True)
+                    .where(*in_use, Vehicle.vehicle_type == trip.vehicle_type)
                     .order_by(Vehicle.id.desc())
                     .limit(1)
                 )
@@ -2622,6 +2627,14 @@ async def _web_trip_status_payload(trip: Trip, db: AsyncSession) -> dict:
                     vehicle = vr.scalar_one_or_none()
             else:
                 vr = await db.execute(vq)
+                vehicle = vr.scalar_one_or_none()
+            if not vehicle:
+                vr = await db.execute(
+                    select(Vehicle)
+                    .where(Vehicle.user_id == driver.id, Vehicle.is_active == True)
+                    .order_by(Vehicle.id.desc())
+                    .limit(1)
+                )
                 vehicle = vr.scalar_one_or_none()
 
             if vehicle:

@@ -1582,6 +1582,7 @@ from routers.admin_rider_cards import router as admin_rider_cards_router
 from routers.admin_user_profile import router as admin_user_profile_router
 from routers.admin_trip_page import router as admin_trip_page_router
 from routers.admin_rider_payments import router as admin_rider_payments_router
+from routers.web_trip_docs import router as web_trip_docs_router
 from routers.admin_home import router as admin_home_router
 from routers.admin_airports import router as admin_airports_router
 from routers.admin_support_inbox import router as admin_support_inbox_router
@@ -1631,6 +1632,7 @@ app.include_router(admin_rider_cards_router)
 app.include_router(admin_user_profile_router)
 app.include_router(admin_trip_page_router)
 app.include_router(admin_rider_payments_router)
+app.include_router(web_trip_docs_router)
 app.include_router(admin_home_router)
 app.include_router(admin_airports_router)
 app.include_router(admin_support_inbox_router)

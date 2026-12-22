@@ -1602,6 +1602,8 @@ from routers.trip_nav_route import router as trip_nav_route_router
 from routers.admin_new_trip import router as admin_new_trip_router
 from routers.traffic_corridor import router as traffic_corridor_router
 from routers.web_verification import router as web_verification_router
+from routers.agency_portal import router as agency_portal_router
+from routers.admin_agencies import router as admin_agencies_router
 from services.event_bus import event_bus
 
 app.include_router(auth_router)
@@ -1652,6 +1654,9 @@ app.include_router(trip_nav_route_router)
 app.include_router(admin_new_trip_router)
 app.include_router(traffic_corridor_router)
 app.include_router(web_verification_router)
+# Cruise in Ride Partners — travel agencies (owner 2026-12-22)
+app.include_router(agency_portal_router)
+app.include_router(admin_agencies_router)
 
 # Load-test auth exists only on staging: mounted AND self-gated by
 # LOAD_TEST=1 — production never includes it (the 404 double-check inside
@@ -1677,6 +1682,17 @@ app.mount(
         html=True,
     ),
     name="tablet_screen",
+)
+
+# Cruise in Ride Partners (owner 2026-12-22): the travel agencies' own portal,
+# its own login — never the dispatch panel. API: routers/agency_portal.py.
+app.mount(
+    "/partners",
+    StaticFiles(
+        directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "partners"),
+        html=True,
+    ),
+    name="partners_portal",
 )
 
 # Serve the dispatch admin panel (Flutter web build lives in dispatch_panel/).
@@ -1750,6 +1766,9 @@ _SHARE_PAGE_PATHS = ("/track/",)
 # The ad screen in the car (/tablet/, 2026-12-16): its own inline style and
 # script, its service worker and manifest, images and font from this host.
 _TABLET_PATHS = ("/tablet",)
+# The agencies' portal (/partners/, 2026-12-22): Mapbox GL like the share
+# page, and the share page itself inside its phone frame (same origin).
+_PARTNERS_PATHS = ("/partners",)
 
 
 def _security_headers_for(path: str, method: str) -> list[tuple[bytes, bytes]]:
@@ -1760,6 +1779,7 @@ def _security_headers_for(path: str, method: str) -> list[tuple[bytes, bytes]]:
     # API paths (mobile app) + Socket.io — minimal headers, skip CSP/HSTS/cache overhead
     if (path.startswith("/api/") or path.startswith("/auth/") or path.startswith("/drivers/")
             or path.startswith("/dispatch/") or path.startswith("/trips/")
+            or path.startswith("/agency/")
             or path.startswith("/socket.io") or _is_hot_path(path)):
         return hdrs
     # Browser-facing paths — full security headers
@@ -1811,6 +1831,10 @@ def _security_headers_for(path: str, method: str) -> list[tuple[bytes, bytes]]:
             "frame-ancestors 'none'"
         )
     elif any(path.startswith(p) for p in _SHARE_PAGE_PATHS):
+        # The agencies' portal shows this page in its phone frame: framing
+        # by our own origin only (2026-12-22).
+        hdrs = [(n, v) for n, v in hdrs if n != b"x-frame-options"]
+        hdrs.append((b"x-frame-options", b"SAMEORIGIN"))
         csp = (
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline' https://api.mapbox.com; "
@@ -1818,6 +1842,19 @@ def _security_headers_for(path: str, method: str) -> list[tuple[bytes, bytes]]:
             "font-src 'self' data: https://fonts.gstatic.com; "
             "worker-src 'self' blob:; "
             "child-src blob:; "
+            "img-src 'self' data: blob: https:; "
+            "connect-src 'self' https://*.mapbox.com; "
+            "frame-ancestors 'self'"
+        )
+    elif any(path.startswith(p) for p in _PARTNERS_PATHS):
+        csp = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' https://api.mapbox.com; "
+            "style-src 'self' 'unsafe-inline' https://api.mapbox.com; "
+            "font-src 'self' data:; "
+            "worker-src 'self' blob:; "
+            "child-src blob:; "
+            "frame-src 'self'; "
             "img-src 'self' data: blob: https:; "
             "connect-src 'self' https://*.mapbox.com; "
             "frame-ancestors 'none'"
@@ -1894,6 +1931,7 @@ def _is_static_get_path(path: str) -> bool:
         path.startswith("/panel")
         or path.startswith("/static/")
         or path.startswith("/tablet")
+        or path.startswith("/partners")
         or path.startswith("/uploads")
         or path.startswith("/dispatch")
     )
@@ -1914,6 +1952,19 @@ def _rate_limit_subject(scope) -> str | None:
     notifications. Only a token signed with our secret counts (a made-up
     "Bearer" string cannot buy a fresh bucket); anything else stays per IP."""
     for name, value in scope.get("headers") or ():
+        if name == b"cookie" and b"cruise_partner=" in value:
+            # An agency's portal (2026-12-22): one office, several people
+            # polling — each signed-in person gets their own bucket.
+            try:
+                raw_cookie = value.decode("latin-1")
+                tok = raw_cookie.split("cruise_partner=", 1)[1].split(";", 1)[0].strip()
+                from routers.agency_portal import decode_session
+                sess = decode_session(tok)
+                if sess is not None:
+                    return f"agency{sess['user_id']}"
+            except Exception:
+                pass
+            continue
         if name != b"authorization":
             continue
         try:
@@ -2014,6 +2065,7 @@ _AUTH_CREDENTIAL_PATHS = (
     "/auth/send-otp", "/auth/verify-otp", "/auth/register", "/auth/social",
     "/auth/forgot-password", "/auth/reset-password", "/auth/password-reset",
     "/auth/set-password", "/auth/web/login",
+    "/agency/auth/login", "/agency/auth/setup",
 )
 _MAX_VERIFY_SIZE = 30 * 1024 * 1024  # 30 MB for verification (photos + video)
 _LARGE_BODY_PATHS = {

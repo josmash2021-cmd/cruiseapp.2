@@ -284,7 +284,18 @@ async def _cancel_intent_best_effort(pi_id: str | None) -> None:
         logging.warning("[DispatchBooking] hold compensation failed for %s: %s", pi_id, exc)
 
 
-async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
+async def create_dispatch_trip(db, body: AdminCreateTripIn, *, extra_fields: dict | None = None,
+                               vip_needs_approval: bool = False,
+                               notify_rider: bool = True,
+                               before_commit=None) -> Trip:
+    """extra_fields: Trip columns the schema does not carry (an agency's
+    passenger: guest_first_name / guest_last_name / guest_phone), set before
+    the row exists so every offer already names the passenger.
+    vip_needs_approval: a VIP waits for the owner's % like a rider's VIP
+    (rule #136) instead of the panel's own approval (agencies, 2026-12-22).
+    before_commit: async fn(trip) run after the row is flushed and before the
+    commit (courtesy only) — rows that must exist with the trip or not at all
+    (the agency's billing row), and before any driver hears of it."""
     rider = await _load_bookable_rider(db, body.rider_id)
     scheduled_dt = _parse_scheduled_at(body.scheduled_at)
     if scheduled_dt is not None and scheduled_dt <= utc_now():
@@ -404,12 +415,18 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
                     "Add one first or create the trip as a courtesy.",
                 )
 
+    vip_pending = False
     if courtesy:
         original_cents = int(selection["original_total_cents"])
         # A courtesy's basis is the whole fare: the policy's % follows it.
         if body.driver_share_percent is None:
             share_rate = _default_share(selection["tier"], original_cents)
             data["driver_share_rate"] = share_rate
+            if vip_needs_approval and vehicle_tiers.policy_driver_share(
+                    selection["tier"], original_cents) is None:
+                vip_pending = True
+                share_rate = vehicle_tiers.VIP_PROVISIONAL_SHARE
+                data.pop("driver_share_rate", None)
         # The rider pays nothing; the platform owes the driver 90% of the
         # ORIGINAL fare. No promotion use, no Cruise Cash, no hold.
         data.update({
@@ -431,6 +448,8 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
             require_online=not is_scheduled,
         )
 
+    if extra_fields:
+        data.update(extra_fields)
     trip = None
     finalize_ran = False
     try:
@@ -465,6 +484,12 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
             trip = Trip(**data)
             db.add(trip)
             try:
+                if vip_pending:
+                    from services.driver_share_policy import stamp_new_trip
+                    await stamp_new_trip(db, trip, source="agency")
+                if before_commit is not None:
+                    await db.flush()
+                    await before_commit(trip)
                 await db.commit()
             except IntegrityError:
                 await db.rollback()
@@ -507,7 +532,11 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
         await bind_tip_hold_to_trip(tip_pi_id, trip.id)
 
     # ── Route the trip to drivers ─────────────────────────────────────
-    if is_scheduled:
+    if vip_pending:
+        # No driver sees it until the owner approves the % (approve() →
+        # release() sends it exactly as a new trip).
+        pass
+    elif is_scheduled:
         from services.scheduled_broadcast import notify_new_scheduled_ride
         _safe_create_task(
             notify_new_scheduled_ride(trip.id),
@@ -517,10 +546,12 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
         # Aimed immediate trip: an OFFER, never a forced assignment.
         from routers.dispatch import _send_offer_to_driver  # lazy: import cycle
         from utils.helpers import _abs_photo_url
-        rider_name = (f"{rider.first_name or ''} {rider.last_name or ''}".strip()) or "Rider"
+        from utils.helpers import _resolve_rider_display
+        rider_name, rider_phone = _resolve_rider_display(trip, rider)
+        guest = bool(trip.guest_first_name or trip.guest_last_name or trip.guest_phone)
         await _send_offer_to_driver(
             db, trip, target_driver,
-            rider_name, rider.phone or "", _abs_photo_url(rider.photo_url) or "",
+            rider_name, rider_phone or "", "" if guest else (_abs_photo_url(rider.photo_url) or ""),
         )
         await db.refresh(trip)
     else:
@@ -536,7 +567,8 @@ async def create_dispatch_trip(db, body: AdminCreateTripIn) -> Trip:
                     "(retry loop will pick it up): %s", _trip_id, exc)
         _safe_create_task(_bg_dispatch(), name=f"dispatch_booking_{trip.id}")
 
-    _notify_rider_booking(trip, rider)
+    if notify_rider:
+        _notify_rider_booking(trip, rider)
     return trip
 
 

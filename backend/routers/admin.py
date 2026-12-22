@@ -847,6 +847,17 @@ async def _purge_trips_cascade(db: AsyncSession, trip_ids: list) -> None:
     """Delete trips and every row that references them (children first)."""
     if not trip_ids:
         return
+    # An agency's billing row (2026-12-22): a billed trip (completed or with a
+    # late-cancel fee) is on an invoice and must not vanish; any other one
+    # (an unbilled cancel) takes its row with it.
+    from models.database import AgencyTrip
+    billed = (await db.execute(
+        select(AgencyTrip.trip_id).join(Trip, Trip.id == AgencyTrip.trip_id).where(
+            AgencyTrip.trip_id.in_(trip_ids),
+            or_(Trip.status == "completed", AgencyTrip.fee_cents > 0)))).scalars().all()
+    if billed:
+        raise HTTPException(409, f"Viaje de agencia ya facturado ({', '.join(f'#{i}' for i in billed)}): no se puede borrar.")
+    await db.execute(delete(AgencyTrip).where(AgencyTrip.trip_id.in_(trip_ids)))
     # The cruise-cash ledger keeps its history — just unlink the trip.
     await db.execute(
         update(CruiseCashTransaction)

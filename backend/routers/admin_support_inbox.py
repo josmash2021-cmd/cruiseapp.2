@@ -46,7 +46,7 @@ _INBOX_MAX = 300
 _NOTES_MAX = 100
 _PAST_CHATS = 5
 # Who is the person on the other side (vs support: dispatch, bot, system).
-_USER_ROLES = ("rider", "driver", "user")
+_USER_ROLES = ("rider", "driver", "user", "agency")
 _REPLY_ROLES = ("dispatch", "bot")
 # A person of support owns the chat: the bot no longer answers.
 _PERSON_PHASES = ("dispatch_takeover", "escalated")

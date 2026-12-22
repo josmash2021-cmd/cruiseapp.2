@@ -46,7 +46,7 @@ _CANCELLED = ("cancelled", "canceled")
 # A person, not the robot, owns the chat (CLAUDE.md #45: the robot never
 # answers again once it handed the chat over).
 _HUMAN_PHASES = ("escalated", "dispatch_takeover")
-_USER_SENDERS = ("rider", "driver", "user")
+_USER_SENDERS = ("rider", "driver", "user", "agency")
 _DELETED = ("deleted", "pending_deletion")
 
 _SEARCH_WINDOW = timedelta(hours=12)      # a request older than this is not "live"

@@ -126,6 +126,12 @@ def _scheduled_trip_card(trip: Trip, driver_lat: float = 0, driver_lng: float = 
     if rider is not None:
         rider_name = (f"{rider.first_name or ''} {rider.last_name or ''}".strip())
         rider_photo = getattr(rider, "photo_url", None)
+    # A guest's booking (website, travel agency): the passenger's name, never
+    # the booking account's ("Web Booking", the agency) — 2026-12-22.
+    if (getattr(trip, "guest_first_name", None) or getattr(trip, "guest_last_name", None)):
+        from utils.helpers import _resolve_rider_display
+        rider_name = _resolve_rider_display(trip, rider)[0]
+        rider_photo = None
     return {
         "id": trip.id,
         "pickup_address": trip.pickup_address or "",
@@ -656,9 +662,12 @@ async def get_active_scheduled_trip(
     trip_data = _scheduled_trip_card(trip, user.lat or 0, user.lng or 0)
     trip_data["status"] = trip.status
     if rider:
-        trip_data["rider_name"] = f"{rider.first_name or ''} {rider.last_name or ''}".strip()
-        trip_data["rider_phone"] = rider.phone or ""
-        trip_data["rider_photo_url"] = rider.photo_url or ""
+        from utils.helpers import _resolve_rider_display
+        _name, _phone = _resolve_rider_display(trip, rider)
+        guest = bool(trip.guest_first_name or trip.guest_last_name or trip.guest_phone)
+        trip_data["rider_name"] = _name
+        trip_data["rider_phone"] = _phone
+        trip_data["rider_photo_url"] = "" if guest else (rider.photo_url or "")
 
     return {
         "has_scheduled_trip": True,

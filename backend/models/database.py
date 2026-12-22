@@ -1212,6 +1212,67 @@ class PickupEtaSample(Base):
 
 
 # ═══════════════════════════════════════════════════════
+#  Cruise in Ride Partners — travel agencies (owner 2026-12-22)
+#  New tables only (create_all makes them at boot): nothing on `trips` or
+#  `users` changes. An agency books through its own backing rider account
+#  (`rider_user_id`), which the quote, the trip and the support chat need.
+# ═══════════════════════════════════════════════════════
+
+class Agency(Base):
+    __tablename__ = "agencies"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(120), nullable=False)
+    city = Column(String(80), nullable=True)
+    state = Column(String(2), nullable=True)
+    status = Column(String(20), default="active", nullable=False)  # active | suspended
+    credit_limit_cents = Column(Integer, default=500000, nullable=False)
+    rider_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class AgencyUser(Base):
+    __tablename__ = "agency_users"
+    id = Column(Integer, primary_key=True, index=True)
+    agency_id = Column(Integer, ForeignKey("agencies.id"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    username = Column(String(80), nullable=False, unique=True, index=True)  # lowercase
+    email = Column(String(200), nullable=True, unique=True)
+    password_hash = Column(String(200), nullable=True)  # None until the setup link is used
+    role = Column(String(20), default="dispatcher", nullable=False)  # dispatcher | admin
+    status = Column(String(20), default="active", nullable=False)    # active | disabled
+    token_version = Column(Integer, default=0, nullable=False)       # bump = every session ends
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class AgencyTrip(Base):
+    """One row per trip an agency booked: who booked it, what the agency is
+    billed (the trip itself is a "Paga Cruise" ride, fare $0 for the rider)."""
+    __tablename__ = "agency_trips"
+    trip_id = Column(Integer, ForeignKey("trips.id"), primary_key=True)
+    agency_id = Column(Integer, ForeignKey("agencies.id"), nullable=False, index=True)
+    booked_by = Column(Integer, ForeignKey("agency_users.id"), nullable=True)
+    price_cents = Column(Integer, nullable=False)
+    fee_cents = Column(Integer, default=0, nullable=False)  # late-cancel fee billed to the agency
+    cancelled_at = Column(DateTime(timezone=True), nullable=True)  # the agency's cancel (fee month)
+    flight = Column(String(20), nullable=True)
+    ship = Column(String(80), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
+class AgencyAudit(Base):
+    """Everything an agency user does and opens — the owner reads it in the panel."""
+    __tablename__ = "agency_audit"
+    id = Column(Integer, primary_key=True, index=True)
+    agency_id = Column(Integer, ForeignKey("agencies.id"), nullable=False, index=True)
+    agency_user_id = Column(Integer, ForeignKey("agency_users.id"), nullable=True)
+    action = Column(String(240), nullable=False)
+    trip_id = Column(Integer, nullable=True)
+    ip = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
+# ═══════════════════════════════════════════════════════
 #  Migration helpers
 # ═══════════════════════════════════════════════════════
 

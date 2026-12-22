@@ -1095,6 +1095,8 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
         ),
         sub: Text(s.riderNoChargeBefore, style: subStyle),
         // The minutes and "min" together in the middle (owner 2026-12-11).
+        // Past one hour it counts hours: "2 h" over "42 min", never
+        // "162 min" (owner 2026-12-22).
         ringWidget: ring(
           fraction: span <= 0 ? 1 : secsLeft / span,
           color: _gold,
@@ -1102,7 +1104,7 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '$minsLeft',
+                minsLeft >= 60 ? '${minsLeft ~/ 60} h' : '$minsLeft',
                 style: const TextStyle(
                   fontFamily: 'Poppins',
                   color: _gold,
@@ -1113,7 +1115,7 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
                 ),
               ),
               Text(
-                'min',
+                minsLeft >= 60 ? '${minsLeft % 60} min' : 'min',
                 style: TextStyle(
                   fontFamily: 'Poppins',
                   color: _gold.withValues(alpha: 0.85),

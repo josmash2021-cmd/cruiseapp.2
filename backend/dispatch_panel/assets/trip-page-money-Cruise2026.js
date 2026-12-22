@@ -237,7 +237,8 @@ function MoneyCard({page,onChanged}){
  if(m.refund_amount>0)rows.push(R("Reembolsado",money(m.refund_amount)));
  rows.push(el("div",{className:"tq-sep"}));
  rows.push(R("Cobro",freeRide?"No se cobra":cancelled?(m.cancellation_fee>0?paidWord:"Sin cobro"):done?paidWord:"Se cobra al terminar","mu"));
- rows.push(R("Método",freeRide?"Cortesía de Cruise":page.card||(page.rider&&!page.rider.id?"Tarjeta (web)":"—"),"mu"));
+ /* What Stripe says the ride was paid with (Google Pay / Apple Pay / the card, owner 2026-12-22); page.card is only the saved default. */
+ rows.push(R("Método",freeRide?"Cortesía de Cruise":(page.paid_with&&page.paid_with.label)||page.card||(page.rider&&!page.rider.id?"Tarjeta (web)":"—"),"mu"));
  const note=freeRide?`A ${rFirst} no se le cobra: Cruise paga el viaje${m.driver_gets?` y le paga ${money(m.driver_gets)} a ${dFirst}${done?" el lunes":" al terminar"}`:""}.`:
   cancelled&&!(m.cancellation_fee>0)?"No se cobró el viaje.":null;
  const money_=m.can_cruise_pay||m.can_boost;

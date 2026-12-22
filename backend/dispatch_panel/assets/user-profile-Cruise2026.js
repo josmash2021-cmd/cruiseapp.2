@@ -67,6 +67,15 @@ const CSS=`
 .up-filter{height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:none;color:rgba(255,255,255,.8);font:600 12.5px Inter,system-ui,sans-serif;cursor:pointer}
 .up-filter.on{background:#E8C547;border-color:#E8C547;color:#14141A}
 .up-rows{display:flex;flex-direction:column}
+.up-pay{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;width:100%;padding:12px 0;border:0;border-top:1px solid rgba(255,255,255,.06);background:none;color:inherit;text-align:left;cursor:pointer;font-family:inherit}
+.up-pay:first-child{border-top:0;padding-top:2px}
+.up-pay .l{min-width:0;display:flex;flex-direction:column;gap:3px}
+.up-pay .m{font-size:14px;font-weight:700;color:#fff}
+.up-pay .m i{font-style:normal;font-weight:500;color:rgba(255,255,255,.55)}
+.up-pay .s{font-size:12px;color:rgba(255,255,255,.55);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.up-pay .r{display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex-shrink:0}
+.up-pay .a{font-size:14px;font-weight:700;color:#fff}
+.up-pay-note{font-size:12.5px;color:rgba(255,255,255,.55);padding:4px 0}
 .up-row{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13px}
 .up-row:first-child{border-top:0}
 .up-row>span:first-child{color:rgba(255,255,255,.55)}
@@ -159,6 +168,34 @@ function appLabel(u){const os=String(u.platform||"").toLowerCase();const dev=os=
 // A reservation shows its pickup time in the pickup's own zone (CLAUDE.md #68).
 function TripWhen({t}){return t.reservation&&t.scheduled_at&&okPoint(t.pickup)?el(ZoneTime,{date:t.scheduled_at,lat:t.pickup.lat,lng:t.pickup.lng}):when(t.reservation&&t.scheduled_at?t.scheduled_at:t.created_at)}
 function StatusPill({s}){const[label,tone]=statusOf(s);return el("span",{className:`up-status ${tone}`},label)}
+
+// ── How each ride was paid (owner 2026-12-22, "si pagan con apple pay o
+// google pay debe aparecer"): what Stripe has for the rider's rides. A web
+// reservation held with Google Pay / Apple Pay saves no card and is not
+// charged until the ride ends, so the two old cards below showed nothing.
+const PAID_STATE={held:["Retenido","gold"],paid:["Cobrado",""],released:["Retención devuelta","dim"],refunded:["Reembolsado","dim"],partially_refunded:["Reembolso parcial","dim"],pending:["Procesando","gold"],failed:["Falló el cobro","dim"],not_paid:["Sin cobrar","dim"]};
+const CARD_FUNDING={debit:"débito",credit:"crédito",prepaid:"prepago"};
+function useTripPayments(id,on){
+ const[rows,setRows]=React.useState(null);
+ React.useEffect(()=>{if(!(id>0)||!on)return;let off=false;apiGet(`/admin/users/${id}/trip-payments`).then(d=>{if(!off)setRows(Array.isArray(d&&d.payments)?d.payments:[])}).catch(()=>{if(!off)setRows([])});return()=>{off=true}},[id,on]);
+ return rows;
+}
+function TripPaymentsCard({rows,onOpen}){
+ if(rows===null)return el(Card,{title:"Cómo pagó sus viajes"},el("div",{className:"up-pay-note"},"Consultando los pagos…"));
+ if(rows.length===0)return null;
+ return el(Card,{title:"Cómo pagó sus viajes"},el("div",{className:"up-rows"},rows.map(t=>{
+  const pw=t.paid_with||null;const[label,tone]=pw?PAID_STATE[pw.state]||[String(pw.state||"—"),""]:[PAY[t.payment_status]||"—","dim"];
+  const fund=pw&&CARD_FUNDING[pw.funding]||"";
+  return el("button",{type:"button",className:"up-pay",key:t.trip_id,onClick:()=>onOpen(t.trip_id)},
+   el("div",{className:"l"},
+    el("span",{className:"m"},pw&&pw.label?pw.label:"Método sin confirmar",fund?el("i",null,` · ${fund}`):null),
+    el("span",{className:"s"},`${t.reservation?"Reserva":"Viaje"} #${t.trip_id} · `,el(TripWhen,{t})),
+    el("span",{className:"s"},`${t.pickup_address||"—"} → ${t.dropoff_address||"—"}`)),
+   el("div",{className:"r"},
+    el("span",{className:"a"},pw&&pw.amount_cents>0?cents(pw.amount_cents):money(t.fare)),
+    el("span",{className:`up-status ${tone}`},label)));
+ })));
+}
 
 // ── Data ──────────────────────────────────────────────────────────────
 function useProfile(id){
@@ -351,6 +388,7 @@ function ProfileShell(props){
  const chats=useChats(id);
  /*! guard-pin profile_open_tab: Pasajeros/Conductores abren la ficha en una pestaña ("Desactivar o bloquear…" = Cuenta) con navigate(..., {state:{profileTab}}) (2026-11-18) */
  const[tab,setTab]=React.useState(()=>{try{const u=window.history.state&&window.history.state.usr;const t=u&&(u.profileTab||u.cruiseProfileTab);return ["resumen","viajes","pagos","soporte","verificacion","cuenta","historial","ganancias","documentos","vehiculo"].includes(t)?t:"resumen"}catch{return"resumen"}}),[filter,setFilter]=React.useState("todos"),[trip,setTrip]=React.useState(null),[modal,setModal]=React.useState(null),[toastMsg,setToastMsg]=React.useState(null);
+ const tripPays=useTripPayments(id,!isDriver&&tab==="pagos");
  const toastTimer=React.useRef(0);
  const toast=React.useCallback(m=>{setToastMsg(m);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToastMsg(null),3500)},[]);
  React.useEffect(()=>()=>clearTimeout(toastTimer.current),[]);
@@ -425,7 +463,7 @@ function ProfileShell(props){
    data&&tripsTotal>trips.length&&limit<200?el("div",null,el("button",{type:"button",className:"up-btn sm",onClick:()=>setLimit(200)},`Ver más (${tripsTotal} en total)`)):null,
    data&&tripsTotal>trips.length&&limit>=200?el("div",{className:"up-muted"},`Se muestran los ${trips.length} más recientes de ${tripsTotal}.`):null);
  }else if(tab==="pagos"){
-  body=el("div",{className:"up-col"},el(Card,{title:"Cruise Cash"},el("div",{className:"up-rows"},Row("Saldo",data?cents(st.cruise_cash_cents):"—","gold"))),old("pagos"));
+  body=el("div",{className:"up-col"},el(Card,{title:"Cruise Cash"},el("div",{className:"up-rows"},Row("Saldo",data?cents(st.cruise_cash_cents):"—","gold"))),el(TripPaymentsCard,{rows:tripPays,onOpen:tid=>navigate(`/viajes/viaje/sql_${tid}`)}),old("pagos"));
  }else if(tab==="ganancias"){
   body=el("div",{className:"up-col"},
    el(Card,{title:"Esta semana"},data?el("div",{className:"up-rows"},Row("Viajes",String(st.week_trips??0)),Row("Propinas",money(st.week_tips)),Row("Ganó esta semana",money(st.week_earnings),"gold"),Row("Ganó en total",money(st.total_earnings)),Row("Por pagarle",money(st.pending_balance),"total")):el("div",{className:"up-skel"}),

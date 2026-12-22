@@ -360,6 +360,14 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
         )).scalar_one_or_none()
         card = _card_label(pm.display_name) if pm is not None else None
 
+    paid_with = None
+    if trip.stripe_payment_intent_id and (trip.funding_source or "rider") == "rider":
+        try:
+            from services import trip_paid_with
+            paid_with = await trip_paid_with.paid_with(trip.stripe_payment_intent_id)
+        except Exception:  # noqa: BLE001 — the page opens without it
+            logging.warning("[PaidWith] trip %s: lookup failed", trip.id, exc_info=True)
+
     # ONE timeline (owner 2026-12-14): the stepper and the vertical
     # "Línea de tiempo" both read these events (services/trip_page_story.py).
     story = await trip_page_story.load_story(
@@ -442,6 +450,9 @@ async def admin_trip_page(trip_id: int, db: AsyncSession = Depends(get_db)):
         "rider": rider,
         "driver": driver,
         "card": card,
+        # What Stripe says this ride was paid with (Google Pay / Apple Pay /
+        # the card): `card` above is only the rider's saved default.
+        "paid_with": paid_with,
         "money": {
             **_money_block(trip),
             # Dispatch's Cruise-paid raise (2026-12-12) and whether it may

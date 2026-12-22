@@ -275,3 +275,12 @@ async def test_the_pickup_wall_clock_uses_the_pickups_zone(client, monkeypatch):
     q = await client.post("/agency/quote", json={"pickup": bham, "dropoff": {**bham, "lat": 33.55},
                                                  "scheduled_local": local}, headers=W)
     assert q.status_code == 200, q.text
+
+
+async def test_the_portal_page_is_served_with_its_own_security_headers(client):
+    r = await client.get("/partners/")
+    assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+    assert "Partners" in r.text
+    assert "frame-src 'self'" in r.headers.get("content-security-policy", "")
+    js = await client.get("/partners/app.js")
+    assert js.status_code == 200

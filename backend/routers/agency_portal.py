@@ -128,8 +128,21 @@ async def current(request: Request, db: AsyncSession = Depends(get_db)) -> Ctx:
     return Ctx(user, agency, db, _ip(request))
 
 
+_SEEN: dict[tuple, float] = {}
+
+
 async def audit(ctx: Ctx, action: str, trip_id: Optional[int] = None) -> None:
-    """The owner sees every action of every agency user. Never breaks the call."""
+    """The owner sees every action of every agency user. Never breaks the call.
+    The same "abrió …" by the same person within 10 min is one line (the
+    portal re-reads a page while it is open)."""
+    if action.startswith("abrió"):
+        key = (ctx.user.id, action)
+        now = time.monotonic()
+        if now - _SEEN.get(key, 0.0) < 600:
+            return
+        _SEEN[key] = now
+        if len(_SEEN) > 20000:
+            _SEEN.clear()
     try:
         ctx.db.add(AgencyAudit(agency_id=ctx.agency.id, agency_user_id=ctx.user.id,
                                action=action[:240], trip_id=trip_id, ip=ctx.ip))
@@ -529,8 +542,23 @@ async def agency_book(body: BookIn, ctx: Ctx = Depends(current)):
     if used + price > int(ctx.agency.credit_limit_cents or 0):
         raise HTTPException(400, "La agencia llegó a su límite de crédito. Escribe a Cruise.")
     flight_code = re.sub(r"[^A-Za-z0-9 ]", "", body.flight or "").upper().strip()[:10] or None
+    port_label = None
+    if body.airport_end and body.cruise_end and (body.cruise_line or "").strip():
+        # An airport → port ride: the airline end goes through the booking,
+        # the port end is written here (checked before anything exists).
+        from services import cruise_ports
+        end = body.cruise_end
+        place = body.pickup if end == "pickup" else body.dropoff
+        try:
+            port_label = cruise_ports.apply_choice(
+                {}, end=end, line=body.cruise_line, terminal=body.cruise_terminal,
+                lat=place.lat, lng=place.lng, airport_trip=True)[f"{end}_address"]
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
 
     async def _bill(trip):
+        if port_label:
+            setattr(trip, f"{body.cruise_end}_address", port_label)
         ctx.db.add(AgencyTrip(trip_id=trip.id, agency_id=ctx.agency.id, booked_by=ctx.user.id,
                               price_cents=int(trip.original_fare_cents or price),
                               flight=flight_code, ship=(body.ship or "").strip()[:80] or None))
@@ -879,6 +907,8 @@ async def agency_receipt(trip_id: int, ctx: Ctx = Depends(current)):
         "id": trip.id, "number": f"CR-{trip.id:08d}", "date": _iso(trip.completed_at or trip.created_at),
         "passenger": f"{trip.guest_first_name or ''} {trip.guest_last_name or ''}".strip(),
         "pickup": trip.pickup_address, "dropoff": trip.dropoff_address,
+        "pickup_lat": trip.pickup_lat, "pickup_lng": trip.pickup_lng,
+        "dropoff_lat": trip.dropoff_lat, "dropoff_lng": trip.dropoff_lng,
         "pickup_time": _iso(trip.started_at), "dropoff_time": _iso(trip.completed_at),
         "distance_miles": round(float(trip.quoted_distance_miles or trip.distance or 0), 1),
         "duration_min": dur, "driver": drv, "tier": trip.vehicle_type,
@@ -1004,9 +1034,14 @@ class SupportIn(BaseModel):
 
 def _msg_out(m: SupportMessage, agency_name: str) -> dict:
     mine = (m.sender_role or "") == "agency"
+    text, person = m.message or "", None
+    if mine:
+        hit = re.match(r"^\[([^\]]{1,120})\] (.*)$", text, re.S)
+        if hit:
+            person, text = hit.group(1), hit.group(2)
     return {"id": m.id, "from": "agency" if mine else "cruise",
-            "name": agency_name if mine else "Cruise",
-            "text": m.message, "at": _iso(m.created_at)}
+            "name": agency_name if mine else "Cruise", "person": person,
+            "text": text, "at": _iso(m.created_at)}
 
 
 async def _open_chat(db: AsyncSession, agency: Agency) -> Optional[SupportChat]:

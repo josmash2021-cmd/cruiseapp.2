@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0B0B0F">
+<title>Cruise in Ride Partners</title>
+<link rel="icon" type="image/png" href="/partners/img/logo_mark.png">
+<link rel="stylesheet" href="/partners/app.css">
+<!--
+  Cruise in Ride Partners: the portal where a travel agency books and follows
+  the rides of its own clients (API contract: docs/agency_portal_api.md).
+  Everything is drawn by app.js from the server's answers; Mapbox GL is loaded
+  only when a map is on screen and the server gave a map token.
+-->
+</head>
+<body>
+<div id="toasts" aria-live="polite"></div>
+<section id="login" class="hide"></section>
+<section id="app" class="hide">
+  <nav class="side" id="side"></nav>
+  <main id="main"></main>
+</section>
+<div id="boot" class="boot"><img src="/partners/img/logo_mark.png" alt=""></div>
+<script src="/partners/app.js"></script>
+</body>
+</html>

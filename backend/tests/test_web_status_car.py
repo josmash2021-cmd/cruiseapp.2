@@ -71,3 +71,30 @@ async def test_with_only_archived_cars_the_rider_still_sees_one(client, db, test
     t = await _trip(db, rider, driver)
     body = (await client.get(f"/bookings/web/{t.id}/status")).json()
     assert body["vehicle_plate"] == "ONLY789"
+
+
+async def test_status_says_where_the_face_is_in_the_drivers_photo(client, db, test_rider, test_driver, monkeypatch):
+    """The page crops the photo into a circle: without the face box a tall
+    selfie showed the wall above the head (owner 2026-12-22)."""
+    from services import photo_face
+    rider, _ = test_rider
+    driver, _ = test_driver
+    driver.photo_url = "https://firebasestorage.googleapis.com/v0/b/x/o/p.jpg"
+    db.add(_car(driver.id))
+    t = await _trip(db, rider, driver)
+    face = {"cx": 0.5, "cy": 0.48, "s": 0.36, "ar": 0.56}
+
+    async def fake_faces(_db, photos):
+        assert list(photos) == [driver.id]
+        return {driver.id: face}
+
+    monkeypatch.setattr(photo_face, "faces_for", fake_faces)
+    body = (await client.get(f"/bookings/web/{t.id}/status")).json()
+    assert body["driver_photo_face"] == face
+
+    async def boom(_db, photos):
+        raise RuntimeError("no detector")
+
+    monkeypatch.setattr(photo_face, "faces_for", boom)
+    r = await client.get(f"/bookings/web/{t.id}/status")
+    assert r.status_code == 200 and r.json()["driver_photo_face"] is None

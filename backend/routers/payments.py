@@ -2561,6 +2561,17 @@ async def _web_trip_status_payload(trip: Trip, db: AsyncSession) -> dict:
             resp["driver_name"] = f"{driver.first_name or ''} {driver.last_name or ''}".strip()
             resp["driver_phone"] = driver.phone or ""
             resp["driver_photo_url"] = _abs_photo_url(driver.photo_url) or ""
+            # Where the face is in that photo, so the page's round crop shows
+            # the face and not the wall above it (same cache as the panel,
+            # CLAUDE.md #87). Unknown yet = None: the page centers the photo.
+            resp["driver_photo_face"] = None
+            if resp["driver_photo_url"]:
+                try:
+                    from services import photo_face
+                    resp["driver_photo_face"] = (await photo_face.faces_for(
+                        db, {driver.id: resp["driver_photo_url"]})).get(driver.id)
+                except Exception as exc:  # noqa: BLE001 — a crop never breaks the status
+                    logging.warning("[WebStatus] photo face unavailable: %s", exc)
 
             # Live ETA + distance based on driver's last known GPS vs the
             # relevant destination (pickup if en route/arrived, dropoff if in trip).

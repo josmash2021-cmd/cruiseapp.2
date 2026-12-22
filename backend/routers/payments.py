@@ -2008,6 +2008,16 @@ async def _web_create_booking_impl(request: Request, db: AsyncSession):
         except Exception as _e:
             logging.warning("[WebBooking] user_token decode failed: %s", _e)
 
+    # A signed-in rider who has not verified their identity cannot book on the
+    # website either (owner 2026-12-22: "pida verificación en la web también
+    # como en la app"; POST /trips already refuses them). The page asks
+    # first; this is what makes it impossible to skip. Raising here gives the
+    # page's hold back (web_create_booking).
+    if rider_user is not None:
+        from routers.web_verification import needs_verification
+        if needs_verification(rider_user):
+            raise HTTPException(403, "verification_required")
+
     if not rider_id and WEB_SYSTEM_USER_ID:
         r = await db.execute(select(User).where(User.id == WEB_SYSTEM_USER_ID))
         if r.scalar_one_or_none():

@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from models.database import (
     AppConfig,
@@ -70,7 +70,17 @@ async def _register_web_rider(client: AsyncClient, db, email: str) -> dict:
         "otp_token": f"otp-{email}",
     })
     assert response.status_code == 200, response.text
-    return response.json()
+    # These tests are about the promotion. The rider has already passed the
+    # identity check the website asks for before a booking (2026-12-22,
+    # /bookings/web/create refuses an unverified rider:
+    # tests/test_web_verification.py).
+    data = response.json()
+    await db.execute(
+        update(User).where(User.email == email)
+        .values(is_verified=True, verification_status="approved")
+    )
+    await db.commit()
+    return data
 
 
 async def _grants(db):

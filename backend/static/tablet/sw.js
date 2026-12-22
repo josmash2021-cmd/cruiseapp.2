@@ -2,7 +2,7 @@
 // imágenes quedan guardadas en la tablet. La página se pide primero a la red
 // (así llega una versión nueva) y, si no contesta en 4 s, sale la guardada.
 // Las imágenes salen de lo guardado. Cambiar VERSION obliga a bajar todo.
-var VERSION = 'cruise-tablet-v15';
+var VERSION = 'cruise-tablet-v16';
 var FILES = [
   './', 'index.html', 'manifest.webmanifest',
   'img/logo.png', 'img/store_icon.png', 'img/brand_logo.png',

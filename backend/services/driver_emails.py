@@ -473,3 +473,144 @@ async def send_onboarding_nudge_email(user: User, missing: list[str],
     return await _deliver_inbox_push(
         user, title, body, notif_type="onboarding_nudge",
         data={"missing": ",".join(missing)})
+
+
+# ── Letter layout (owner 2026-12-21, "quiero este formato de correo": the
+# welcome email — light page, white card, black logo banner, bold section
+# titles, signed by Driver Support) ─────────────────────────────────────
+_BANNER_LOGO_URL = os.getenv(
+    "PUBLIC_BASE_URL", "https://cruiseapp2-production.up.railway.app"
+) + "/tablet/img/brand_logo.png"
+_SUPPORT_EMAIL = "support@cruiseinride.com"
+
+_L_P = ('<p style="margin:0 0 14px;font-size:15px;line-height:22px;'
+        'color:#222222;">{}</p>')
+_L_H = ('<h3 style="margin:22px 0 8px;font-size:17px;line-height:22px;'
+        'font-weight:700;color:#222222;">{}</h3>')
+_L_LI = ('<li style="margin:0 0 6px;font-size:15px;line-height:22px;'
+         'color:#222222;">{}</li>')
+
+
+def _letter(greeting: str, blocks: list, es: bool) -> str:
+    """The letter layout. ``blocks`` is a list of ("p", html), ("h", text)
+    and ("ul", [html, …]); "p" and list items are inserted as-is (the caller
+    escapes anything that came from a person), "h" is escaped here."""
+    parts = []
+    for kind, value in blocks:
+        if kind == "h":
+            parts.append(_L_H.format(_esc(value)))
+        elif kind == "ul":
+            items = "".join(_L_LI.format(v) for v in value)
+            parts.append(
+                f'<ul style="margin:0 0 14px;padding:0 0 0 34px;">{items}</ul>')
+        else:
+            parts.append(_L_P.format(value))
+    sincerely = "Atentamente," if es else "Sincerely,"
+    role = "Supervisor de Soporte a Conductores" if es else \
+        "Driver Support Supervisor"
+    link = "color:#9A7B1C;text-decoration:underline;"
+    return f"""
+    <div style="background:#f3f3f3;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;">
+      <div style="max-width:570px;margin:0 auto;background:#ffffff;border-radius:16px;padding:22px 24px 26px;">
+        <div style="background:#000000;border-radius:14px;padding:26px 16px;text-align:center;margin:0 0 22px;">
+          <img src="{_BANNER_LOGO_URL}" alt="CRUISE in Ride" width="424" style="display:inline-block;width:100%;max-width:424px;height:auto;border:0;">
+        </div>
+        {_L_P.format(greeting)}
+        {"".join(parts)}
+        <p style="margin:22px 0 0;font-size:15px;line-height:22px;color:#222222;">
+          {sincerely}<br>{role}<br>Cruise in Ride<br>
+          <a href="mailto:{_SUPPORT_EMAIL}" style="{link}">{_SUPPORT_EMAIL}</a><br>
+          <a href="https://cruiseinride.com" style="{link}">cruiseinride.com</a>
+        </p>
+        <img src="{_LOGO_URL}" alt="Cruise in Ride" width="48" height="48" style="display:block;margin:14px 0 0;border-radius:24px;border:0;">
+      </div>
+    </div>
+    """
+
+
+def account_deleted_email(first_name: str | None, es: bool) -> tuple[str, str]:
+    """(subject, html) of "your driver account was closed and deleted, as you
+    asked". Only says what the delete really does: the session is closed and
+    the profile, documents, car, trips and ratings are removed for good."""
+    name = _esc((first_name or "").strip() or ("conductor" if es else "Driver"))
+    mail = (f'<a href="mailto:{_SUPPORT_EMAIL}" style="color:#1155cc;">'
+            f'{_SUPPORT_EMAIL}</a>')
+    if es:
+        subject = "Confirmación: tu cuenta de conductor de Cruise in Ride fue eliminada"
+        greeting = f"Hola, {name}:"
+        blocks = [
+            ("p", "Recibimos tu solicitud y la completamos: tu cuenta de "
+                  "conductor de Cruise in Ride fue cerrada y eliminada de "
+                  "forma permanente."),
+            ("p", "Este correo es tu confirmación. No necesitas hacer nada "
+                  "más."),
+            ("h", "Qué se eliminó"),
+            ("ul", [
+                "Tu perfil de conductor y tu acceso a la app.",
+                "Los documentos y las fotos que subiste.",
+                "La información de tu vehículo.",
+                "Tu historial de viajes y tus calificaciones.",
+            ]),
+            ("p", "Tampoco recibirás más avisos de viajes ni de reservas."),
+            ("h", "Es una eliminación definitiva"),
+            ("p", "Por tu privacidad, la eliminación no se puede deshacer: "
+                  "no podemos recuperar tu perfil, tu historial ni tus "
+                  "calificaciones anteriores."),
+            ("h", "¿No lo solicitaste?"),
+            ("p", "Si no pediste eliminar tu cuenta o crees que se trata de "
+                  f"un error, escríbenos cuanto antes a {mail} y lo "
+                  "revisamos contigo."),
+            ("h", "Siempre serás bienvenido"),
+            ("p", "Si más adelante quieres volver a manejar con nosotros, "
+                  "solo descarga la app y regístrate como conductor nuevo. "
+                  "Nos encantará tenerte de vuelta."),
+            ("h", "Gracias por ser parte de Cruise in Ride"),
+            ("p", "Valoramos el tiempo y el esfuerzo que dedicaste a "
+                  "nuestros pasajeros. Fue un gusto tenerte en el equipo y "
+                  "te deseamos mucho éxito en lo que viene."),
+            ("p", f"Para cualquier duda, estamos en {mail}."),
+        ]
+    else:
+        subject = "Confirmation: Your Cruise in Ride Driver Account Has Been Deleted"
+        greeting = f"Hello, {name}!"
+        blocks = [
+            ("p", "We received your request and it's now complete: your "
+                  "Cruise in Ride driver account has been closed and "
+                  "permanently deleted."),
+            ("p", "This email is your confirmation. There's nothing else "
+                  "you need to do."),
+            ("h", "What Was Deleted"),
+            ("ul", [
+                "Your driver profile and your access to the app.",
+                "The documents and photos you uploaded.",
+                "Your vehicle information.",
+                "Your trip history and ratings.",
+            ]),
+            ("p", "You also won't receive any more ride or reservation "
+                  "notifications."),
+            ("h", "This Is Permanent"),
+            ("p", "To protect your privacy, a deletion can't be undone: "
+                  "we're unable to restore your previous profile, history, "
+                  "or ratings."),
+            ("h", "Didn't Request This?"),
+            ("p", "If you didn't ask to delete your account or believe this "
+                  f"is a mistake, please contact us right away at {mail} "
+                  "and we'll look into it with you."),
+            ("h", "You're Always Welcome Back"),
+            ("p", "If you'd like to drive with us again in the future, "
+                  "simply download the app and sign up as a new driver. "
+                  "We'd be glad to have you back."),
+            ("h", "Thank You for Being Part of Cruise in Ride"),
+            ("p", "We truly appreciate the time and effort you gave to our "
+                  "passengers. It was a pleasure having you on the team, "
+                  "and we wish you every success on the road ahead."),
+            ("p", f"If you have any questions, we're here at {mail}."),
+        ]
+    return subject, _letter(greeting, blocks, es)
+
+
+async def send_account_deleted_email(user: User) -> bool:
+    """Email only (the account is gone: no inbox, no push)."""
+    subject, html = account_deleted_email(
+        getattr(user, "first_name", None), _es(user))
+    return await _send_driver_email(user, subject, html)

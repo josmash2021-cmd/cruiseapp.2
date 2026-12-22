@@ -28,7 +28,7 @@ def _csp(path):
 async def test_the_kiosk_url_answers_the_page(client):
     r = await client.get("/tablet/")
     assert r.status_code == 200
-    assert "s-promo" in r.text
+    assert "s-reserve" in r.text
     bare = await client.get("/tablet", follow_redirects=False)
     assert bare.status_code in (301, 302, 307, 308)
     assert bare.headers["location"].endswith("/tablet/")
@@ -83,12 +83,11 @@ def test_both_languages_for_every_line():
         assert a.get("data-es"), a
 
 
-def test_the_promo_says_only_what_the_server_does():
-    # Rule #69: $10 off the first ride, new riders, one use, applied by
-    # itself. Instant rides are paused for riders (rule #99): nothing on the
-    # screen may promise a ride "now".
-    assert "$10 off" in _PAGE and "YOUR FIRST RIDE" in _PAGE
-    assert "Applied automatically · new accounts · one use" in _PAGE
+def test_the_welcome_offer_is_gone():
+    # Owner 2026-12-22: "quita la oferta de 10$ off" — the ad, the home card
+    # and every "$10" left the screen. Instant rides are paused for riders
+    # (rule #99): nothing on the screen may promise a ride "now".
+    assert "$10" not in _PAGE and "s-promo" not in _PAGE
     assert "Ahora o con reserva" not in _PAGE
 
 
@@ -247,10 +246,11 @@ def test_one_tap_next_ad_two_taps_home():
     assert "show(idx + 1);" in _PAGE and 'id="tapHint">Tap twice for home<' in _PAGE
 
 
-def test_the_promo_card_on_the_home_is_black_and_gold():
-    # Owner 2026-12-17: "moderniza el botón de $10 off your first ride".
-    assert '<span class="tp-tag">Welcome offer</span>' in _PAGE and 'class="tp-off">OFF<' in _PAGE
-    assert "<b>Your first ride</b><span>Applied automatically</span>" in _PAGE
+def test_the_home_has_no_offer_card():
+    # Owner 2026-12-22: the $10 card left the home; the dock is the apps
+    # and "Book your next ride".
+    assert 'id="tPromo"' not in _PAGE and "tpromo" not in _PAGE
+    assert 'id="tBook"' in _PAGE and "startAds(4)" in _PAGE
 
 
 def test_the_home_video_plays_from_the_offline_copy_and_home_leaves_an_app():

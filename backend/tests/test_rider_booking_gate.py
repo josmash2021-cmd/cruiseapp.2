@@ -21,21 +21,39 @@ _BODY = {
 
 
 @pytest.mark.asyncio
-async def test_unapproved_rider_cannot_book(client, db, test_rider):
+async def test_unverified_rider_books_their_first_ride(client, db, test_rider):
+    # Owner 2026-12-24: the first two rides need no identity check; the gate
+    # closes from the third one on (services/rider_free_rides.py).
+    from models.database import Trip
     rider, token = test_rider
     rider.is_verified = False
     rider.verification_status = "pending"
     await db.commit()
+    def headers():  # a fresh nonce per request
+        return {**_make_auth_headers(), "Authorization": f"Bearer {token}"}
 
-    resp = await client.post(
+    first = await client.post("/trips", headers=headers(), json=_BODY)
+    assert first.status_code in (200, 201), first.text
+
+
+@pytest.mark.asyncio
+async def test_unverified_rider_is_stopped_at_the_third_ride(client, db, test_rider):
+    from models.database import Trip
+    rider, token = test_rider
+    rider.is_verified = False
+    rider.verification_status = "pending"
+    for status in ("completed", "scheduled"):
+        db.add(Trip(rider_id=rider.id, status=status,
+                    pickup_address="A", dropoff_address="B",
+                    pickup_lat=25.76, pickup_lng=-80.19,
+                    dropoff_lat=25.77, dropoff_lng=-80.20))
+    await db.commit()
+    third = await client.post(
         "/trips",
-        headers={
-            **_make_auth_headers(),
-            "Authorization": f"Bearer {token}",
-        },
+        headers={**_make_auth_headers(), "Authorization": f"Bearer {token}"},
         json=_BODY,
     )
-    assert resp.status_code == 403, resp.text
+    assert third.status_code == 403, third.text
 
 
 @pytest.mark.asyncio

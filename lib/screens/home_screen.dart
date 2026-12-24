@@ -646,6 +646,20 @@ class _HomeScreenState extends State<HomeScreen>
     }
   }
 
+  /// Whether the server lets this unverified rider book one more ride: the
+  /// first two need no identity check. Only an explicit `false` from the
+  /// server counts — an old server, no network or any error means "ask",
+  /// exactly as before.
+  Future<bool> _freeRideAllowed() async {
+    try {
+      final dashboard = await ApiService.getDashboard();
+      final v = dashboard?['verification'];
+      return v is Map && v['needs_verification'] == false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Returns true if the rider may book: identity captured AND the account
   /// approved. Approval, not just verification — a rider who finished the
   /// KYC steps at signup but is still waiting on dispatch used to pass this
@@ -670,11 +684,18 @@ class _HomeScreenState extends State<HomeScreen>
         if (!_isVerified) setState(() => _isVerified = true);
         return true;
       }
+      // Still inside the first rides that need no check: let them book.
+      if (await _freeRideAllowed()) return true;
+      if (!mounted) return false;
       // Verified on device, not yet approved — the answer is "wait", not
       // the verification flow again.
       _showApprovalRequiredDialog();
       return false;
     }
+    if (!mounted) return false;
+    // A new rider's first two rides need no identity check (owner
+    // 2026-12-24); from the third on the server says to ask.
+    if (await _freeRideAllowed()) return true;
     if (!mounted) return false;
     // Biometric consent gate (BIPA-style informed consent): show the
     // dedicated consent screen ONCE before any liveness capture.

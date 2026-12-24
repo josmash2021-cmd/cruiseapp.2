@@ -2013,9 +2013,11 @@ async def _web_create_booking_impl(request: Request, db: AsyncSession):
     # como en la app"; POST /trips already refuses them). The page asks
     # first; this is what makes it impossible to skip. Raising here gives the
     # page's hold back (web_create_booking).
+    # The first two rides need no check (owner 2026-12-24,
+    # services/rider_free_rides.py); from the third on, this refuses.
     if rider_user is not None:
-        from routers.web_verification import needs_verification
-        if needs_verification(rider_user):
+        from services.rider_free_rides import must_verify
+        if await must_verify(db, rider_user):
             raise HTTPException(403, "verification_required")
 
     if not rider_id and WEB_SYSTEM_USER_ID:

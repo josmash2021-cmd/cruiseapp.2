@@ -44,9 +44,17 @@ def stored(monkeypatch):
     return saved
 
 
-async def _unverified(db, rider):
+async def _unverified(db, rider, rides=2):
+    """Not verified, with the two free rides already used (the check is
+    asked from the third ride on, services/rider_free_rides.py)."""
+    from models.database import Trip
     rider.is_verified = False
     rider.verification_status = "none"
+    for _ in range(rides):
+        db.add(Trip(rider_id=rider.id, status="completed",
+                    pickup_address="A", dropoff_address="B",
+                    pickup_lat=26.1, pickup_lng=-80.2,
+                    dropoff_lat=26.2, dropoff_lng=-80.3))
     await db.commit()
 
 
@@ -62,9 +70,39 @@ async def test_an_unverified_rider_is_asked(client, db, test_rider):
     await _unverified(db, rider)
     r = await client.get("/auth/web/verification", headers=_auth(rider))
     assert r.json() == {
-        "needs_verification": True, "verification_status": "none",
+        "needs_verification": True, "free_rides_left": 0,
+        "verification_status": "none",
         "verification_reason": None, "is_verified": False,
     }
+
+
+async def test_the_first_two_rides_need_no_check(client, db, test_rider):
+    # Owner 2026-12-24: register and ride without verifying; from the third
+    # ride on the check is asked. A cancelled ride does not count.
+    from models.database import Trip
+    rider, _ = test_rider
+    await _unverified(db, rider, rides=0)
+    r = await client.get("/auth/web/verification", headers=_auth(rider))
+    assert r.json()["needs_verification"] is False
+    assert r.json()["free_rides_left"] == 2
+    for status, left, need in (("cancelled", 2, False), ("scheduled", 1, False), ("completed", 0, True)):
+        db.add(Trip(rider_id=rider.id, status=status,
+                    pickup_address="A", dropoff_address="B",
+                    pickup_lat=26.1, pickup_lng=-80.2,
+                    dropoff_lat=26.2, dropoff_lng=-80.3))
+        await db.commit()
+        got = (await client.get("/auth/web/verification", headers=_auth(rider))).json()
+        assert (got["free_rides_left"], got["needs_verification"]) == (left, need), status
+
+
+async def test_the_app_and_the_website_share_the_rule():
+    # POST /trips (the app) and /bookings/web/create (the website) both ask
+    # services/rider_free_rides.must_verify; the app's home reads the same
+    # answer from /auth/dashboard.
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "routers"
+    for name in ("trips.py", "payments.py", "auth.py", "web_verification.py"):
+        assert "must_verify(db," in (root / name).read_text(encoding="utf-8"), name
 
 
 async def test_the_review_accounts_are_never_asked(client, db, test_rider, monkeypatch):
@@ -148,7 +186,7 @@ async def test_the_web_booking_refuses_an_unverified_rider():
     src = (Path(__file__).resolve().parents[1] / "routers" / "payments.py").read_text(encoding="utf-8")
     impl = src[src.index("async def _web_create_booking_impl"):]
     gate = impl.index('raise HTTPException(403, "verification_required")')
-    assert "needs_verification(rider_user)" in impl[gate - 300:gate]
+    assert "must_verify(db, rider_user)" in impl[gate - 300:gate]
     assert gate < impl.index("if not rider_id and WEB_SYSTEM_USER_ID"), "checked as soon as the rider is known"
     wrapper = src[src.index("async def web_create_booking("):src.index("async def _web_create_booking_impl")]
     assert "_release_web_hold_safely(db, body.get(\"payment_intent_id\"), cents)" in wrapper

@@ -499,9 +499,10 @@ async def create_trip(body: CreateTripIn, user: User = Depends(_get_current_user
     }
     if user.id in _tester_ids:
         logging.info("[Trips] rider %s is a named tester — payment check skipped", user.id)
-    if user.role == "rider" and not (
-        user.is_verified or user.verification_status == "approved"
-    ):
+    # A rider's first two rides need no identity check (owner 2026-12-24,
+    # services/rider_free_rides.py); from the third on they must be verified.
+    from services.rider_free_rides import must_verify
+    if user.role == "rider" and await must_verify(db, user):
         raise HTTPException(
             403,
             "Your account is not approved yet. Complete verification and wait "

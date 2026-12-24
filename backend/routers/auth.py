@@ -1635,6 +1635,13 @@ async def get_dashboard(user: User = Depends(_get_current_user), db: AsyncSessio
         profile["ratings_count"] = 0
 
     # ── 2. Verification status (always fresh — critical) ───────────────
+    needs_verification_now = None
+    if (user.role or "").lower() == "rider":
+        try:
+            from services.rider_free_rides import must_verify
+            needs_verification_now = await must_verify(db, user)
+        except Exception as e:
+            logging.warning("[/auth/dashboard] free-rides check failed: %s", e)
     ver_status = user.verification_status or "none"
     ver_reason = user.verification_reason
     # The Firestore verification decision is NOT copied into the account
@@ -1795,6 +1802,9 @@ async def get_dashboard(user: User = Depends(_get_current_user), db: AsyncSessio
             "status": ver_status,
             "reason": ver_reason,
             "is_verified": user.is_verified or False,
+            # Riders: the first two rides need no check (owner 2026-12-24).
+            # The app asks for the ID only when this says so.
+            "needs_verification": needs_verification_now,
         },
         "account": {
             "status": account_status,

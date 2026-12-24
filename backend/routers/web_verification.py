@@ -84,9 +84,13 @@ async def _web_rider(request: Request, db: AsyncSession) -> User:
     return user
 
 
-def _state(user: User) -> dict:
+async def _state(db: AsyncSession, user: User) -> dict:
+    # The first two rides need no check (services/rider_free_rides.py): the
+    # page asks only when the next booking would be refused.
+    from services.rider_free_rides import free_rides_left, must_verify
     return {
-        "needs_verification": needs_verification(user),
+        "needs_verification": await must_verify(db, user),
+        "free_rides_left": 0 if not needs_verification(user) else await free_rides_left(db, user),
         "verification_status": user.verification_status or "none",
         "verification_reason": user.verification_reason,
         "is_verified": bool(user.is_verified),
@@ -95,7 +99,7 @@ def _state(user: User) -> dict:
 
 @router.get("/auth/web/verification")
 async def web_verification_state(request: Request, db: AsyncSession = Depends(get_db)):
-    return _state(await _web_rider(request, db))
+    return await _state(db, await _web_rider(request, db))
 
 
 @router.post("/auth/web/verification")
@@ -130,10 +134,10 @@ async def web_submit_verification(request: Request, db: AsyncSession = Depends(g
         raise HTTPException(422, "id_photo is required")
     if not needs_verification(user):
         # Already verified (or a review account): nothing to store.
-        return _state(user)
+        return await _state(db, user)
     # The app's own handler: stores the photos, leaves the rider pending and
     # starts the review. The body is already read and cached on the request.
     from routers.auth import submit_verification
     await submit_verification(request, user, db)
     fresh = (await db.execute(select(User).where(User.id == user.id))).scalar_one()
-    return _state(fresh)
+    return await _state(db, fresh)

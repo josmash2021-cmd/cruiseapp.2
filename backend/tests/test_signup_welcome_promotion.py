@@ -370,6 +370,9 @@ def _quote_payload(token: str | None = None, **overrides):
 async def test_web_quote_ten_off_any_distance_free_when_it_covers_the_fare(
         client: AsyncClient, db, monkeypatch, web_route):
     _web_noop(monkeypatch)
+    # These pin the promotion, not the price level: without the flat $8
+    # raise of 2026-12-24 a short ride still fits inside the $10.
+    monkeypatch.setattr(web_pricing, "RAISE_CENTS", 0)
     payload = await _register_web_rider(client, db, "promo-quote@test.com")
     token = payload["access_token"]
 
@@ -476,7 +479,10 @@ async def _quote(client, token):
 
 
 async def test_web_create_short_ride_is_free_without_stripe_and_reuse_conflict(
-        client: AsyncClient, db, web_create_noop, web_route):
+        client: AsyncClient, db, web_create_noop, web_route, monkeypatch):
+    # These pin the promotion, not the price level: without the flat $8
+    # raise of 2026-12-24 a short ride still fits inside the $10.
+    monkeypatch.setattr(web_pricing, "RAISE_CENTS", 0)
     registered = await _register_web_rider(client, db, "promo-create@test.com")
     token = registered["access_token"]
     # One mile = the $8 minimum: $10 off covers it whole.

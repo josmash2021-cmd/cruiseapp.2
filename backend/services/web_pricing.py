@@ -21,6 +21,9 @@ from typing import Optional
 # ── Tier rates, in cents. Mirrors _VR_PRICING.tiers in book.html ──
 DISCOUNT_CENTS = 500   # $5 cheaper than Uber
 FLOOR_CENTS = 800      # never charge less than $8
+# Owner 2026-12-24: "sube los precios de todas las categorías 8 dólares".
+# Added to every ride after the floor; the hourly mode is not a category.
+RAISE_CENTS = 800
 
 TIERS = {
     "STANDARD": {"base": 253,  "fee": 255, "per_mile": 132, "per_min": 30, "min": 950},
@@ -83,7 +86,7 @@ def ride_cents(vehicle_type: Optional[str], seconds: float, meters: float) -> in
         + round((s / 60.0) * r["per_min"])
     )
     uber = max(uber, r["min"])
-    return max(uber - DISCOUNT_CENTS, FLOOR_CENTS)
+    return max(uber - DISCOUNT_CENTS, FLOOR_CENTS) + RAISE_CENTS
 
 
 def hourly_cents(hours: float) -> int:

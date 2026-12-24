@@ -243,19 +243,28 @@ def _web_core(tier: str, miles: float, minutes: int, needed: Optional[int]) -> _
     card = web_pricing.TIERS[_WEB_TIERS.get(tier, web_pricing.DEFAULT_TIER)]
     distance = round(miles * card["per_mile"])
 
-    def priced(time_cents: int) -> tuple[int, int]:
+    def priced(time_cents: int, raised: int) -> tuple[int, int]:
         uber = card["base"] + card["fee"] + distance + time_cents
         to_min = max(0, card["min"] - uber)
         price = uber + to_min - web_pricing.DISCOUNT_CENTS
         to_floor = max(0, web_pricing.FLOOR_CENTS - price)
-        return price + to_floor, to_min + to_floor
+        return price + to_floor + raised, to_min + to_floor
 
     low = round(minutes * card["per_min"])
     high = round((minutes + 1) * card["per_min"])
     time_cents = low
+    # The $8 raise of 2026-12-24 (web_pricing.RAISE_CENTS) rides in the
+    # booking fee line. A ride quoted before it reproduces without it.
+    raised = web_pricing.RAISE_CENTS
     if needed is not None:
-        time_cents = next((t for t in range(low, high + 1) if priced(t)[0] == needed), low)
-    total, min_adjustment = priced(time_cents)
+        match = next(
+            ((t, r) for r in (web_pricing.RAISE_CENTS, 0)
+             for t in range(low, high + 1) if priced(t, r)[0] == needed),
+            None,
+        )
+        if match:
+            time_cents, raised = match
+    total, min_adjustment = priced(time_cents, raised)
     return _Core(
         engine="web",
         tier=tier,
@@ -266,7 +275,7 @@ def _web_core(tier: str, miles: float, minutes: int, needed: Optional[int]) -> _
             ("base_fare", card["base"], None),
             ("distance", distance, _miles_detail(miles)),
             ("time", time_cents, _minutes_detail(minutes)),
-            ("booking_fee", card["fee"], None),
+            ("booking_fee", card["fee"] + raised, None),
             ("min_fare_adjustment", min_adjustment, None),
             ("discount", -web_pricing.DISCOUNT_CENTS, None),
         ],
@@ -275,7 +284,7 @@ def _web_core(tier: str, miles: float, minutes: int, needed: Optional[int]) -> _
             "base": card["base"] / 100.0,
             "per_mile": card["per_mile"] / 100.0,
             "per_minute": card["per_min"] / 100.0,
-            "booking_fee": card["fee"] / 100.0,
+            "booking_fee": (card["fee"] + raised) / 100.0,
             "min_fare": card["min"] / 100.0,
         },
         market_multiplier=1.0,

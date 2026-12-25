@@ -2777,17 +2777,35 @@ class ApiService {
   /// Cancel a trip (scheduled or active). [cancelReason] is the machine
   /// string picked in the cancel-reasons sheet (optional — stored for the
   /// audit trail when present).
+  ///
+  /// [quoteToken] is the `token` of [cancelQuote]: with it the server charges
+  /// exactly the amount the dialog showed (owner 2026-12-25). Without it the
+  /// server keeps the flat fee of the older dialog.
   static Future<Map<String, dynamic>> cancelTrip(int tripId,
-      {String? cancelReason}) async {
+      {String? cancelReason, String? quoteToken}) async {
     final h = await _authHeaders();
     h['Content-Type'] = 'application/json';
+    final body = <String, dynamic>{
+      if (cancelReason != null) 'cancel_reason': cancelReason,
+      if (quoteToken != null) 'quote_token': quoteToken,
+    };
     final res = await _client
         .post(Uri.parse('$_baseUrl/trips/$tripId/cancel'),
-            headers: h,
-            body: cancelReason == null
-                ? null
-                : jsonEncode({'cancel_reason': cancelReason}))
+            headers: h, body: body.isEmpty ? null : jsonEncode(body))
         .timeout(const Duration(seconds: 8));
+    return _parse(res);
+  }
+
+  /// What cancelling this trip costs right now (owner 2026-12-25): the road
+  /// the driver has driven towards the pickup, 60 % of the price on a VIP
+  /// whose driver already waits, the full price aboard. `{fee, rule, miles,
+  /// minutes, free_seconds_left, token}`; the driver also gets `driver_gets`
+  /// and, at the pickup, `no_show_fee` / `no_show_driver_gets`.
+  static Future<Map<String, dynamic>> cancelQuote(int tripId) async {
+    final h = await _authHeaders();
+    final res = await _client
+        .get(Uri.parse('$_baseUrl/trips/$tripId/cancel-quote'), headers: h)
+        .timeout(const Duration(seconds: 6));
     return _parse(res);
   }
 

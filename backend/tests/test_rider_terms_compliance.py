@@ -157,9 +157,26 @@ def test_wait_fee_schedule_consistent_between_ui_and_backend():
     for frag in (
         "$5.00 Standard/Compact",
         "$8.00 Premium",
-        "$10.00 VIP/SUV XL",
+        "$10.00 SUV XL and airport trips",
     ):
         assert frag in screen, f"terms screen missing no-show minimum figure: {frag}"
+
+    # Owner 2026-12-25 (services/cancel_fee.py): a late cancel and a no-show
+    # pay the road the driver drove, never less than $5; a VIP whose driver
+    # waits at the pickup pays 60 % of the price. Server and Terms together.
+    from services import cancel_fee
+    assert cancel_fee.MIN_FEE == 5.0 and cancel_fee.FREE_WINDOW_S == 120
+    assert cancel_fee.VIP_AT_PICKUP_SHARE == 0.60
+    legal = re.sub(r"\s+", " ", _read(os.path.join(REPO_ROOT, "docs", "rider_terms_of_service.md")).replace("**", ""))
+    for frag in (
+        "the distance and time your driver has already driven toward your pickup",
+        "never less than $5.00 and never more than the trip's upfront fare",
+        "the cancellation fee is 60% of the trip's upfront fare",
+        "On VIP trips the no-show fee is 60% of the trip's upfront fare",
+        "The app shows you the exact amount before you confirm",
+    ):
+        assert frag in screen, f"terms screen missing: {frag}"
+        assert frag in legal, f"legal terms missing: {frag}"
 
 
 def test_free_wait_is_ten_minutes_on_vip_and_five_on_everything_else():

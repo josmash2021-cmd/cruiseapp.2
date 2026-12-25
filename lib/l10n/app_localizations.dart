@@ -5302,20 +5302,24 @@ class S {
   String get resPolRiderBody => _es
       ? 'Más de 1 hora antes: no paga nada. Ya confirmado el viaje, como uno '
           'normal: si cancela cuando llevas más de 2 minutos en camino paga '
-          '\$5 y te llega tu parte. Te avisamos al momento.'
+          'lo que ya manejaste hacia la recogida (mínimo \$5) y te llega tu '
+          'parte. En VIP, si ya lo esperas en la recogida, paga el 60 % del '
+          'viaje. Te avisamos al momento.'
       : 'More than 1 hour before: they pay nothing. Once you confirmed, like '
           'any ride: if they cancel after you have been on the way more than 2 '
-          'minutes they pay \$5 and you get your share. We let you know right '
-          'away.';
+          'minutes they pay for what you already drove toward the pickup (\$5 '
+          'minimum) and you get your share. On VIP, once you wait at the '
+          'pickup, they pay 60% of the trip. We let you know right away.';
   String get resPolNoShowTitle =>
       _es ? 'Si el pasajero no sale' : "If the rider doesn't show";
   /// [slider] is the no-show slider's own label (navRiderNoShow).
   String resPolNoShowBody(String slider) => _es
       ? 'Después de 5 minutos esperando en la recogida (10 en VIP), desliza '
-          '"$slider": se cobra la tarifa de no presentación y te llega tu '
-          'parte.'
+          '"$slider": se cobra lo que manejaste hasta la recogida (en VIP, el '
+          '60 % del viaje) y te llega tu parte.'
       : 'After 5 minutes waiting at the pickup (10 on VIP), slide "$slider": '
-          'the no-show fee is charged and you get your share.';
+          'what you drove to the pickup is charged (on VIP, 60% of the trip) '
+          'and you get your share.';
   String get resFaqQ1 => _es
       ? '¿Qué pasa si no me conecto a tiempo?'
       : "What if I don't go online in time?";
@@ -5360,11 +5364,15 @@ class S {
       : 'What if the rider cancels?';
   String get resFaqA5 => _es
       ? 'Más de 1 hora antes no paga nada. Ya confirmado, como cualquier viaje: '
-          'si llevas más de 2 minutos en camino paga \$5 y te llega tu parte. '
-          'Te avisamos al momento.'
+          'si llevas más de 2 minutos en camino paga lo que ya manejaste hacia '
+          'la recogida (mínimo \$5) y te llega tu parte. En VIP, si ya lo '
+          'esperas en la recogida, paga el 60 % del viaje. Te avisamos al '
+          'momento.'
       : 'More than 1 hour before, they pay nothing. Once confirmed, like any '
-          'ride: if you have been on the way more than 2 minutes they pay \$5 '
-          'and you get your share. We let you know right away.';
+          'ride: if you have been on the way more than 2 minutes they pay for '
+          'what you already drove toward the pickup (\$5 minimum) and you get '
+          'your share. On VIP, once you wait at the pickup, they pay 60% of '
+          'the trip. We let you know right away.';
   String get resFaqQ6 =>
       _es ? '¿Cómo cancelo una reserva?' : 'How do I cancel a reservation?';
   String get resFaqA6 => _es
@@ -5713,8 +5721,8 @@ class S {
   String get cancelPolicyTitle =>
       _es ? 'Política de cancelación' : 'Cancellation policy';
   String get cancelPolicyIntro => _es
-      ? 'Cancela tu viaje gratis hasta 1 hora antes de la recogida. Si cancelas dentro de esa hora con un conductor asignado, se cobra la tarifa de cancelación de abajo. Si tu conductor ya va en camino, se cobra como un viaje normal: \$5 si cancelas pasados 2 minutos. Si no se ha encontrado conductor, no se cobra nada.'
-      : "Cancel your ride for free up to 1 hour before pickup. If you cancel within that hour with a driver assigned, the cancellation fee below applies. If your driver is already on the way, it's charged like any ride: \$5 if you cancel after 2 minutes. If no driver has been found, nothing is charged.";
+      ? 'Cancela tu viaje gratis hasta 1 hora antes de la recogida. Si cancelas dentro de esa hora con un conductor asignado, se cobra la tarifa de cancelación de abajo. Si tu conductor ya va en camino, se cobra como un viaje normal: gratis los primeros 2 minutos y después lo que ya manejó hacia ti (mínimo \$5; en VIP, el 60 % del viaje si ya te espera). La app te muestra el monto antes de confirmar. Si no se ha encontrado conductor, no se cobra nada.'
+      : "Cancel your ride for free up to 1 hour before pickup. If you cancel within that hour with a driver assigned, the cancellation fee below applies. If your driver is already on the way, it's charged like any ride: free for the first 2 minutes, then what they already drove toward you (\$5 minimum; on VIP, 60% of the trip once they are waiting). The app shows you the amount before you confirm. If no driver has been found, nothing is charged.";
   String cancelPolicyFeeLine(int fee) => _es
       ? 'Tarifa de cancelación: \$$fee o el precio inicial, el menor.'
       : 'Cancellation Fee: \$$fee or your upfront price, whichever is lower.';

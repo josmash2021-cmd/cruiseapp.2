@@ -2793,7 +2793,39 @@ async def web_booking_cancel(booking_id: int, request: Request, db: AsyncSession
     _verify_web_origin(request)
     _web_key_check(request)
 
-    r = await db.execute(select(Trip).where(Trip.id == booking_id).with_for_update())
+    # A cancel with a driver assigned costs what it costs in the app (owner
+    # 2026-12-25, services/cancel_fee.py) — only when the page showed the
+    # amount first: `quote_token` is what GET …/cancel-quote signed for it.
+    # Valid, that exact amount; stale, today's amount (priced BEFORE the row
+    # lock, it may ask the routing provider); absent, an older page that
+    # promised a free cancel.
+    _web_quote = None
+    _quoted_status = None
+    _shown_fee = None
+    try:
+        _cancel_body = await request.json()
+    except Exception:
+        _cancel_body = None
+    _quote_token = _cancel_body.get("quote_token") if isinstance(_cancel_body, dict) else None
+    from services import cancel_fee as _cancel_fee
+    if _quote_token:
+        _pre = (await db.execute(select(Trip).where(Trip.id == booking_id))).scalar_one_or_none()
+        # The web key is in every visitor's page: a fee is only ever charged
+        # to the account that proves the trip is its own (`user_token`).
+        if _pre is not None and _cancel_fee.web_rider_is(_pre, _cancel_body.get("user_token")):
+            _quoted_status = (_cancel_fee.status_class(_pre.status), _pre.driver_id)
+            _shown_fee = _cancel_fee.read_quote(_quote_token, _pre)
+            if _shown_fee is None:
+                try:
+                    _web_quote = await _cancel_fee.rider_cancel_quote(db, _pre)
+                except Exception as _q_err:
+                    logging.warning("[WebCancel] quote failed for trip %s: %s", booking_id, _q_err)
+        elif _pre is not None:
+            logging.warning("[WebCancel] trip %s: quote token without the rider's proof — no fee", booking_id)
+
+    r = await db.execute(
+        select(Trip).where(Trip.id == booking_id).with_for_update()
+        .execution_options(populate_existing=True))
     trip = r.scalar_one_or_none()
     if not trip:
         raise HTTPException(404, "Booking not found")
@@ -2810,6 +2842,19 @@ async def web_booking_cancel(booking_id: int, request: Request, db: AsyncSession
     previous_status = trip.status
     previous_driver_id = trip.driver_id
     had_driver = bool(previous_driver_id or trip.driver_assigned_at)
+    _web_fee = 0.0
+    # The amount was worked out for a stage and a driver: it only stands
+    # while the locked row still shows both.
+    _still_as_quoted = _quoted_status == (
+        _cancel_fee.status_class(trip.status), trip.driver_id)
+    if _shown_fee is not None and _still_as_quoted:
+        _web_fee = float(_shown_fee)
+    elif (_web_quote and _still_as_quoted
+            and _web_quote["rule"] in ("distance", "vip_at_pickup", "reservation")):
+        _web_fee = float(_web_quote["fee"] or 0.0)
+    if _web_fee > 0:
+        trip.cancellation_fee = _web_fee
+    _web_fee_credited = False
 
     # Gather drivers to notify BEFORE we expire offers (needed for FCM fan-out)
     affected_driver_ids: set[int] = set()
@@ -2844,22 +2889,42 @@ async def web_booking_cancel(booking_id: int, request: Request, db: AsyncSession
                 refunded = True
                 logging.info("[WebCancel] trip=%d hold settled via Stripe (%s)", trip.id, new_payment_status)
             elif trip.payment_status == "paid":
-                # Already captured: create a refund
-                _stripe_mod.Refund.create(
-                    payment_intent=trip.stripe_payment_intent_id,
-                    reason="requested_by_customer",
-                )
-                refunded = True
-                new_payment_status = "refunded"
-                logging.info("[WebCancel] trip=%d refunded via Stripe", trip.id)
+                # Already captured: refund everything but the fee. The
+                # driver's share is credited first, while the charge still
+                # reads "paid" (a refunded status credits nothing).
+                _refund_cents = int(round((float(trip.fare or 0.0) - _web_fee) * 100))
+                if _web_fee > 0:
+                    from routers.trips import _credit_driver_cancellation_fee
+                    await _credit_driver_cancellation_fee(db, trip)
+                    _web_fee_credited = True
+                if _web_fee > 0 and _refund_cents <= 0:
+                    logging.info("[WebCancel] trip=%d: the fee covers the charge, no refund", trip.id)
+                else:
+                    _stripe_mod.Refund.create(
+                        payment_intent=trip.stripe_payment_intent_id,
+                        reason="requested_by_customer",
+                        **({"amount": _refund_cents} if _web_fee > 0 else {}),
+                    )
+                    refunded = True
+                    new_payment_status = "refunded"
+                    logging.info("[WebCancel] trip=%d refunded via Stripe", trip.id)
         except Exception as _refund_err:
             new_payment_status = "pending_refund"
             logging.warning("[WebCancel] trip=%d refund/cancel failed, marking pending_refund: %s", trip.id, _refund_err)
+    elif _web_fee > 0:
+        # No hold on file (a reservation holds nothing): the fee goes to
+        # the saved card; a missing or declined card never blocks the cancel.
+        from routers.trips import _release_or_capture_fee_on_cancel
+        new_payment_status = await _release_or_capture_fee_on_cancel(trip)
 
     trip.status = "cancelled"
     trip.cancel_reason = "rider_web_cancel"
     trip.payment_status = new_payment_status
     trip.updated_at = datetime.now(timezone.utc)
+    if _web_fee > 0 and not _web_fee_credited:
+        # The driver's share, only of money actually collected.
+        from routers.trips import _credit_driver_cancellation_fee
+        await _credit_driver_cancellation_fee(db, trip)
     from services.promotion_redemptions import settle_promotion_on_cancel
     await settle_promotion_on_cancel(db, trip, had_driver=had_driver)
     await db.commit()
@@ -2938,6 +3003,7 @@ async def web_booking_cancel(booking_id: int, request: Request, db: AsyncSession
         "refunded": refunded,
         "payment_status": new_payment_status,
         "affected_drivers": len(affected_driver_ids),
+        "cancellation_fee": _web_fee,
     }
 
 

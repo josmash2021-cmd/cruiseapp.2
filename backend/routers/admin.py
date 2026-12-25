@@ -1162,6 +1162,8 @@ async def admin_dispatch_trip(request: Request, db: AsyncSession = Depends(get_d
     trip.status = "driver_en_route"
     await db.commit()
     await db.refresh(trip)
+    from services import cancel_fee as _cancel_fee
+    _cancel_fee.remember_approach(trip.id, best.id)
 
     if _HAS_FIRESTORE:
         try:

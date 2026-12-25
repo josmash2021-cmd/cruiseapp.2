@@ -21,12 +21,13 @@ extension _RiderTrackingActionButtons on _RiderTrackingScreenState {
   /// runs the overlay + home transition; failure surfaces as a real error
   /// and the rider stays on the tracking screen. [reason] is the machine
   /// string from the cancel-reasons sheet (audit trail, optional).
-  Future<void> _cancelTripInstantly({String? reason}) async {
+  Future<void> _cancelTripInstantly({String? reason, String? quoteToken}) async {
     final tripId = widget.tripId;
     if (tripId == null) return;
     _setState(() => _cancelOverlayPhase = 1);
     try {
-      await ApiService.cancelTrip(tripId, cancelReason: reason);
+      await ApiService.cancelTrip(tripId,
+          cancelReason: reason, quoteToken: quoteToken);
     } catch (e) {
       debugPrint('[RiderTracking] cancelTrip($tripId) failed: $e');
       if (!mounted) return;

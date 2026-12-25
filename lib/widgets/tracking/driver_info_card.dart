@@ -1815,6 +1815,9 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
   }
 
   void _showCancelConfirmDialog({String? reason, bool inTrip = false}) {
+    // The signed amount the dialog last showed (owner 2026-12-25): sent with
+    // the cancel so the rider pays exactly what the screen said.
+    String? quoteToken;
     showDialog(
       context: context,
       barrierDismissible: true,
@@ -1844,15 +1847,17 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
                 style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 8),
-              Text(
-                inTrip
+              CancelFeeLine(
+                tripId: widget.tripId,
+                inTripText: S.of(context).riderCancelInTripBody,
+                fallback: inTrip
                     ? S.of(context).riderCancelInTripBody
                     : S.of(context).cancelAfterAssignBody(
                         freeMinutes: kRiderCancelFreeMinutes,
                         fee: kRiderCancelFeeUsd,
                       ),
-                textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 14),
+                onToken: (t) => quoteToken = t,
               ),
               const SizedBox(height: 24),
               SizedBox(
@@ -1865,7 +1870,7 @@ extension _RiderTrackingDriverInfoCard on _RiderTrackingScreenState {
                   ),
                   onPressed: () {
                     Navigator.pop(ctx);
-                    _cancelTripInstantly(reason: reason);
+                    _cancelTripInstantly(reason: reason, quoteToken: quoteToken);
                   },
                   child: Text(S.of(context).yesCancelTrip, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 ),

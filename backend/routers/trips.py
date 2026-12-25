@@ -894,6 +894,8 @@ async def accept_trip(trip_id: int, body: AcceptTripIn, user: User = Depends(_ge
     trip.status = "driver_en_route"
     await db.commit()
     await db.refresh(trip)
+    from services import cancel_fee as _cancel_fee
+    _cancel_fee.remember_approach(trip.id, body.driver_id)
     # His access to the trip doc (firestore.rules) before the answer.
     if _HAS_FIRESTORE and firestore_sync:
         await firestore_sync.grant_trip_access_now(trip.id, body.driver_id)
@@ -1030,7 +1032,13 @@ async def _release_or_capture_fee_on_cancel(trip) -> str:
         # front, so a late cancellation with no hold on file cannot
         # "capture" the fee — it is charged off-session instead. A missing
         # card or a declined fee never blocks the cancellation itself.
-        if fee_cents > 0 and _HAS_STRIPE:
+        from services.cancel_fee import cruise_pays as _cruise_pays
+        if fee_cents > 0 and _HAS_STRIPE and _cruise_pays(trip):
+            # CLAUDE.md #104: Cruise (or an agency's invoice) pays this
+            # trip, so a fee is never taken from its rider's saved card.
+            logging.info("[CancelHold] trip %s: fee $%.2f not charged — the rider does not pay this trip",
+                         trip.id, fee_cents / 100.0)
+        elif fee_cents > 0 and _HAS_STRIPE:
             try:
                 async with SessionLocal() as _fee_db:
                     pm_r = await _fee_db.execute(
@@ -2378,7 +2386,15 @@ async def driver_reports_no_show(
         from wait_timeout_agent import wait_timeout_agent as _wta
         # The no-show fee only, never the wait time on top (owner
         # 2026-11-16, like Lyft) — the driver may have waited a long time.
-        fee = _wta._get_no_show_min_fee(trip)
+        # Owner 2026-12-25: the stretch the driver drove to get here (60 %
+        # of the price on VIP), never less than the category's minimum.
+        from services import cancel_fee as _cancel_fee
+        _floor = _wta._get_no_show_min_fee(trip)
+        try:
+            fee = float((await _cancel_fee.pickup_no_show_fee(db, trip, _floor))["fee"])
+        except Exception as _fee_err:
+            logging.warning("[NoShow] distance fee failed for trip %s: %s", trip.id, _fee_err)
+            fee = _floor
         trip.wait_time_charge = fee
     elif status == "in_trip":
         kind = "stop"
@@ -2946,6 +2962,13 @@ async def update_trip_status(trip_id: int, request: Request, status: str = Query
 
     from services.socketio_service import notify_rider_ride_changed
     _safe_create_task(notify_rider_ride_changed(trip.rider_id, trip.id, canonical_new))
+    if canonical_new == "driver_en_route":
+        from services import cancel_fee as _cancel_fee
+        _cancel_fee.remember_approach(trip.id, trip.driver_id)
+    elif canonical_new in ("completed", "cancelled"):
+        # A chained ride was waiting: this is where its driver sets off from.
+        from services import cancel_fee as _cancel_fee
+        _cancel_fee.remember_next_approach(trip.driver_id)
 
     # --- FCM push notifications ===
     try:
@@ -3196,8 +3219,40 @@ async def get_driver_scheduled_trips(driver_id: int, user: User = Depends(_get_c
 
 @router.post("/trips/{trip_id}/cancel", dependencies=[Depends(_verify_api_key)])
 async def cancel_trip(trip_id: int, request: Request, user: User = Depends(_get_current_user), db: AsyncSession = Depends(get_db)):
+    # The distance fee is priced BEFORE the row lock (owner 2026-12-25): it
+    # may ask the routing provider where the driver is, and a routing call
+    # must not hold the trip locked.
+    #
+    # `quote_token` is what GET /trips/{id}/cancel-quote signed for the
+    # amount the rider's screen showed: valid, that exact amount is charged;
+    # stale, today's amount; absent (an older app, whose dialog says "$5"),
+    # the flat $5 it promised.
+    from services import cancel_fee as _cancel_fee
+    quote_token = None
+    try:
+        _early_body = await request.json()
+        if isinstance(_early_body, dict):
+            quote_token = _early_body.get("quote_token")
+    except Exception:
+        pass
+    _shown_fee = None
+    _pre_quote = None
+    _quoted_as = None  # (stage, driver) the amount was worked out for
+    if quote_token:
+        _pre = (await db.execute(select(Trip).where(Trip.id == trip_id))).scalar_one_or_none()
+        if _pre is not None:
+            _quoted_as = (_cancel_fee.status_class(_pre.status), _pre.driver_id)
+            _shown_fee = _cancel_fee.read_quote(quote_token, _pre)
+            if _shown_fee is None and (_pre.status or "") in (
+                    _cancel_fee.EN_ROUTE + _cancel_fee.AT_PICKUP):
+                try:
+                    _pre_quote = await _cancel_fee.rider_cancel_quote(db, _pre)
+                except Exception as _q_err:
+                    logging.warning("[CancelFee] quote failed for trip %s: %s", trip_id, _q_err)
     # Fix 6: Use FOR UPDATE to prevent race condition where driver accepts simultaneously
-    result = await db.execute(select(Trip).where(Trip.id == trip_id).with_for_update())
+    result = await db.execute(
+        select(Trip).where(Trip.id == trip_id).with_for_update()
+        .execution_options(populate_existing=True))
     trip = result.scalar_one_or_none()
     if not trip:
         raise HTTPException(404, "Trip not found")
@@ -3253,6 +3308,7 @@ async def cancel_trip(trip_id: int, request: Request, user: User = Depends(_get_
     except Exception:
         pass
     # Apply $5 cancellation fee if driver was already en route and rider waited > 2 min
+    # (the flat fee of an app that never asked for a quote; see quote_token above)
     # Use driver_assigned_at for accurate en-route timing (not updated_at which
     # changes on any trip update).
     #
@@ -3279,8 +3335,22 @@ async def cancel_trip(trip_id: int, request: Request, user: User = Depends(_get_
         if reference_time and reference_time.tzinfo is None:
             reference_time = reference_time.replace(tzinfo=timezone.utc)
         minutes_elapsed = (datetime.now(timezone.utc) - reference_time).total_seconds() / 60 if reference_time else 0
+        # The amount was worked out for a stage and a driver: it only
+        # stands while the locked row still shows both.
+        _still_as_quoted = _quoted_as == (
+            _cancel_fee.status_class(trip.status), trip.driver_id)
         if minutes_elapsed > 2:
             cancellation_fee = 5.0
+            # Owner 2026-12-25 (services/cancel_fee.py): past the free
+            # window the rider pays the stretch the driver drove, at the
+            # category's rate, never less than $5 — and 60 % of the price
+            # on a VIP whose driver is already at the pickup.
+            if (is_owner_rider and _pre_quote and _still_as_quoted
+                    and _pre_quote["rule"] in ("distance", "vip_at_pickup")):
+                cancellation_fee = float(_pre_quote["fee"])
+        if is_owner_rider and _shown_fee is not None and _still_as_quoted:
+            # Exactly what the rider's screen showed a moment ago.
+            cancellation_fee = float(_shown_fee)
     # Capture previous status BEFORE overwriting (needed for webhook payload)
     previous_status = trip.status
     had_driver = bool(trip.driver_id or trip.driver_assigned_at)
@@ -3311,7 +3381,13 @@ async def cancel_trip(trip_id: int, request: Request, user: User = Depends(_get_
         trip.payment_status = await _release_or_capture_fee_on_cancel(trip)
     # If rider was already charged, issue refund (full or less cancellation fee)
     elif trip.payment_status == "paid" and trip.stripe_payment_intent_id and _HAS_STRIPE:
-        refund_amount_cents = int(((trip.fare or 0) - cancellation_fee) * 100)
+        refund_amount_cents = int(round(((trip.fare or 0) - cancellation_fee) * 100))
+        if cancellation_fee > 0 and refund_amount_cents > 0:
+            # Credited while the charge still reads "paid": after the
+            # partial refund the status is "refunded", which credits
+            # nothing, and the driver lost his share of a fee the rider
+            # did pay (2026-12-25).
+            await _credit_driver_cancellation_fee(db, trip)
         if refund_amount_cents <= 0:
             # fee >= fare (the in-trip full-fare cancel): the charge stands
             # as-is — refunding here would hand back the very money the

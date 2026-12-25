@@ -26,6 +26,7 @@ import '../config/map_styles.dart';
 import '../config/page_transitions.dart';
 import 'driver_public_profile_page.dart';
 import '../services/api_service.dart';
+import '../widgets/tracking/cancel_fee_line.dart';
 import '../services/rider_heat_reporter.dart';
 import '../services/directions_service.dart';
 import '../services/local_data_service.dart';

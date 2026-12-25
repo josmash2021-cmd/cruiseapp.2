@@ -2325,6 +2325,10 @@ async def _announce_driver_assignment(
         from services.socketio_service import notify_rider_ride_changed
         _safe_create_task(notify_rider_ride_changed(
             trip.rider_id, trip.id, accepted_status))
+    if trip and accepted_status == "driver_en_route":
+        # Where he sets off from: a late cancel is priced by it (2026-12-25).
+        from services import cancel_fee as _cancel_fee
+        _cancel_fee.remember_approach(trip.id, driver_id)
     # Sync to Firestore so rider sees driver assigned in real time (non-blocking)
     if _HAS_FIRESTORE and trip:
         async def _sync_firestore_accept():

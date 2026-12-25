@@ -688,8 +688,27 @@ SCHEDULED RIDES (booked ahead):
   - Inside 60 minutes with a driver assigned, the fee depends on the tier:
     $5 for Compact, Standard, Electric Pro and Premium; $10 for VIP —
     never more than the upfront price shown at booking. Once the driver
-    has confirmed the ride (1 hour before) and is on the way, it is
-    charged like any ride: $5 after 2 minutes.
+    has confirmed the ride and is on the way, it is charged like any
+    ride (see CANCELLING WITH A DRIVER ON THE WAY).
+
+CANCELLING WITH A DRIVER ON THE WAY (any ride, owner 2026-12-25):
+  - Free while no driver is assigned, and during the first 2 minutes
+    after one is assigned.
+  - After that the fee is the distance and time the driver has already
+    driven toward the pickup, at the category's own per-mile and
+    per-minute rate: never less than $5, never more than the trip's
+    price. The app and the website show the exact amount before the
+    rider confirms.
+  - VIP: once the driver is waiting at the pickup, cancelling costs 60%
+    of the trip's price.
+  - No-show (the driver waited the free minutes and the rider never
+    came): the distance and time the driver drove to the pickup, never
+    less than the category's no-show minimum ($5 Standard/Compact, $8
+    Premium, $10 SUV XL and airport trips); on VIP, 60% of the trip's
+    price. The wait time is never added on top.
+  - With the rider aboard, cancelling charges the full price.
+  - Never state an amount you cannot see on the trip; say how it is
+    calculated.
 
 PAYMENTS AND HOLDS:
   - Booking places a HOLD (pre-authorization) for the full estimate. It is

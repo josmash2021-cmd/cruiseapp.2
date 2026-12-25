@@ -704,6 +704,8 @@ async def start_scheduled_trip(
     await db.commit()
     from services.socketio_service import notify_rider_ride_changed
     _safe_create_task(notify_rider_ride_changed(trip.rider_id, trip.id, "driver_en_route"))
+    from services import cancel_fee as _cancel_fee
+    _cancel_fee.remember_approach(trip.id, user.id)
 
     logging.info("[Scheduled] Driver %d started scheduled trip %d", user.id, trip.id)
 

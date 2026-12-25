@@ -87,8 +87,8 @@ async def test_the_free_wait_must_be_over(client, db, test_trip, test_driver):
 async def test_a_vip_pickup_waits_ten_minutes(
         client, db, test_trip, test_driver, vehicle_type, is_airport):
     """Owner 2026-12-14: 10 free minutes on VIP (a VIP airport trip too) —
-    the red slider is refused at 5:30 and accepted past 10:00, and the fee
-    is still only VIP's no-show fee."""
+    the red slider is refused at 5:30 and accepted past 10:00. The fee is
+    60 % of the trip's price (owner 2026-12-25), never the wait on top."""
     _, token = test_driver
     test_trip.vehicle_type = vehicle_type
     test_trip.is_airport = is_airport
@@ -109,7 +109,7 @@ async def test_a_vip_pickup_waits_ten_minutes(
     assert r.status_code == 200, r.text
     await db.refresh(test_trip)
     assert test_trip.cancel_reason == "no_show:pickup"
-    assert test_trip.cancellation_fee == 10.0
+    assert test_trip.cancellation_fee == round(25.50 * 0.60, 2)
 
 
 async def test_every_other_tier_still_waits_five_minutes(client, db, test_trip, test_driver):

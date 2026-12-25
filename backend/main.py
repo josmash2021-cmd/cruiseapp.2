@@ -1599,6 +1599,7 @@ from routers.admin_rider_create import router as admin_rider_create_router
 from routers.admin_reschedule import router as admin_reschedule_router
 from routers.admin_drivers_list import router as admin_drivers_list_router
 from routers.trip_nav_route import router as trip_nav_route_router
+from routers.trip_cancel_quote import router as trip_cancel_quote_router
 from routers.admin_new_trip import router as admin_new_trip_router
 from routers.traffic_corridor import router as traffic_corridor_router
 from routers.web_verification import router as web_verification_router
@@ -1651,6 +1652,7 @@ app.include_router(admin_rider_create_router)
 app.include_router(admin_reschedule_router)
 app.include_router(admin_drivers_list_router)
 app.include_router(trip_nav_route_router)
+app.include_router(trip_cancel_quote_router)
 app.include_router(admin_new_trip_router)
 app.include_router(traffic_corridor_router)
 app.include_router(web_verification_router)

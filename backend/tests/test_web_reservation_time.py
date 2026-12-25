@@ -14,7 +14,7 @@ pytestmark = pytest.mark.asyncio
 
 BHM = {"pickup": {"address": "2000 Goldwire Trace, Birmingham, AL", "lat": 33.5047, "lng": -86.8869},
        "dropoff": {"address": "521 85th St S, Birmingham, AL", "lat": 33.5631, "lng": -86.7425},
-       "vehicle_type": "comfort", "amount_cents": 2550}
+       "vehicle_type": "comfort", "amount_cents": 6000}
 
 
 def _web(monkeypatch, cancelled):
@@ -26,7 +26,7 @@ def _web(monkeypatch, cancelled):
     import time as _t
     monkeypatch.setattr(payments, "_stripe_mod", SimpleNamespace(PaymentIntent=SimpleNamespace(
         retrieve=lambda pi: SimpleNamespace(id=pi, status="requires_capture", created=int(_t.time()),
-                                            amount=2550),
+                                            amount=6000),
         cancel=lambda pi: cancelled.append(pi))))
 
 

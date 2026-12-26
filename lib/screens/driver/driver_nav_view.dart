@@ -33,11 +33,12 @@ import '../../map/nav_hazard_layer.dart';
 import '../../map/nav_turn_chevrons.dart';
 import '../../map/nav_traffic.dart';
 import '../../map/nav_traffic_line.dart';
-import '../../map/rider_arc.dart';
+import '../../map/rider_walk.dart';
 import '../../map/route_fillet.dart';
 import '../../map/route_follower.dart';
 import '../../map/speed_limits.dart';
 import 'nav_lane_guidance.dart';
+import 'rider_walk_card.dart';
 import 'nav_speed_card.dart';
 import '../../map/map_surface_coordinator.dart';
 import '../../map/web_map_view.dart';
@@ -462,8 +463,20 @@ class DriverNavViewState extends State<DriverNavView>
 
   /// The dashed gold arc from the arrow to the rider with the distance
   /// (owner 2026-12-12 proposal, built 2026-12-14). Pickup leg only.
-  final RiderArc _riderArc = RiderArc();
-  DateTime? _riderArcAt;
+  // The rider walking to the car (owner 2026-12-25, drawing
+  // https://claude.ai/artifact/NzycarZmjaC8cBfVjxwZUK): footsteps from her
+  // to the car, rings that beat, a short trail, and the card under the
+  // turn box. Replaces the dashed arc and its distance pill.
+  final RiderWalkLayer _riderWalk = RiderWalkLayer();
+  final RiderWalkTracker _riderTrack = RiderWalkTracker();
+  final Stopwatch _riderWalkClock = Stopwatch()..start();
+  Timer? _riderWalkTimer;
+  // What the card says; null = no card.
+  String? _riderCardTitle;
+  String _riderCardSub = '';
+  // "Llegaste a la recogida · ya se le avisó" shows until this moment.
+  DateTime? _arrivedNoticeUntil;
+  Timer? _nextLegDrawTimer;
   Ticker? _riderTicker;
   Duration _riderLastTick = Duration.zero;
   // The gold pin IS the rider, live (owner 2026-11-04: "el pin es la
@@ -1323,6 +1336,13 @@ class DriverNavViewState extends State<DriverNavView>
       // dot — after the slide to pick up there is nobody left to show.
       _riderFixAt = null;
       if (_riderLabelPos != null) setState(() => _riderLabelPos = null);
+      // Aboard: no walk, no card.
+      _stopRiderWalkTimer();
+      _riderTrack.clear();
+      _arrivedNoticeUntil = null;
+      _riderCardTitle = null;
+      final wm = _map;
+      if (wm != null && _riderWalk.isShown) unawaited(_riderWalk.hide(wm));
       _riderPinAnnot = null;
       final mgr = _riderMgr;
       // Every rider pin, not just the handle we hold (rule 17).
@@ -1349,6 +1369,8 @@ class DriverNavViewState extends State<DriverNavView>
     unawaited(_gps?.stop());
     _gpsWatchdog?.cancel();
     _chevTimer?.cancel();
+    _riderWalkTimer?.cancel();
+    _nextLegDrawTimer?.cancel();
     _tunnelTimer?.cancel();
     _offlineRetryTimer?.cancel();
     _riderLocSub?.cancel();
@@ -1448,7 +1470,7 @@ class DriverNavViewState extends State<DriverNavView>
         _carMgr = null;
         _riderMgr = null;
         _routeLine.forget();
-        _riderArc.forget();
+        _riderWalk.forget();
         _nextLegAnnot = null;
         _drawOnTimer?.cancel();
         _drawOnUntil = null;
@@ -4167,36 +4189,157 @@ class DriverNavViewState extends State<DriverNavView>
     _riderIdleSec = 0;
   }
 
-  /// Redraws the rider arc from where the arrow is drawn to where the
-  /// rider's pin is — at most ~8 times a second (the dot and the rider
-  /// tickers both call it). Hidden off the pickup leg, without a live
-  /// rider position from the last 30 s, or when she is right at the car
-  /// or far away ([RiderArc.minMeters] / [RiderArc.maxMeters]).
-  void _syncRiderArc({bool force = false}) {
+  /// Kept as the hook the tickers call: it only makes sure the rider's
+  /// own timer runs ([_riderWalkTick] does the drawing).
+  void _syncRiderArc() => _startRiderWalkTimer();
+
+  void _startRiderWalkTimer() {
+    if (kIsWeb || _zone || !widget.toPickup) return;
+    _riderWalkTimer ??= Timer.periodic(
+        const Duration(milliseconds: 120), (_) => _riderWalkTick());
+  }
+
+  void _stopRiderWalkTimer() {
+    _riderWalkTimer?.cancel();
+    _riderWalkTimer = null;
+  }
+
+  /// Draws the rider's walk and writes her card, about 8 times a second
+  /// while her position is live. With nothing live and no arrival notice
+  /// to show, the timer stops itself; her next fix starts it again.
+  void _riderWalkTick() {
     final map = _map;
-    if (map == null || kIsWeb) return;
+    if (!mounted || map == null) return;
     final now = DateTime.now();
-    final last = _riderArcAt;
-    if (!force && last != null && now.difference(last).inMilliseconds < 120) {
-      return;
-    }
-    _riderArcAt = now;
     final fixAt = _riderFixAt;
     final rLat = _riderMotion.lat, rLng = _riderMotion.lng;
     final cLat = _renderPos?.latitude ?? _dot.lat;
     final cLng = _renderPos?.longitude ?? _dot.lng;
+    final notice = _arrivedNoticeUntil;
+    final showNotice = notice != null && now.isBefore(notice);
+    final age = fixAt == null ? 1 << 30 : now.difference(fixAt).inSeconds;
     final live = widget.toPickup &&
-        fixAt != null &&
-        now.difference(fixAt).inSeconds <= 30 &&
+        age <= 30 &&
         isValidLatLng(rLat, rLng) &&
         isValidLatLng(cLat, cLng);
+    final s = S.of(context);
+    final first = widget.riderName.trim().split(' ').first;
     if (!live) {
-      if (_riderArc.isShown) unawaited(_riderArc.hide(map));
+      if (_riderWalk.isShown) unawaited(_riderWalk.hide(map));
+      _riderTrack.clear();
+      if (showNotice && widget.toPickup) {
+        _setRiderCard(s.navArrivedAtPickup, s.navRiderNotified(first));
+      } else {
+        _setRiderCard(null, '');
+        _stopRiderWalkTimer();
+      }
       return;
     }
-    unawaited(_riderArc.update(
-        map, LatLng(cLat!, cLng!), LatLng(rLat!, rLng!),
-        above: _routeLine.layerId));
+    final car = LatLng(cLat!, cLng!);
+    final rider = LatLng(rLat!, rLng!);
+    final dist = RiderWalkTracker.metres(car, rider);
+    _riderTrack.add(rider, dist, now.millisecondsSinceEpoch);
+    final st = _riderTrack.state();
+    if (dist > RiderWalkLayer.maxMeters) {
+      if (_riderWalk.isShown) unawaited(_riderWalk.hide(map));
+    } else {
+      unawaited(_riderWalk.update(
+        map,
+        RiderWalkLayer.features(
+          car: car,
+          rider: rider,
+          trail: _riderTrack.trail(),
+          tSec: _riderWalkClock.elapsedMicroseconds / 1e6,
+          state: st,
+        ),
+        _routeLine.layerId,
+      ));
+    }
+    // The card: near the pickup and while waiting there.
+    final stage = _panelStage;
+    final near = stage == NavPanelStage.approaching ||
+        stage == NavPanelStage.waitingPickup;
+    if (!near || dist > RiderWalkLayer.maxMeters) {
+      _setRiderCard(null, '');
+      return;
+    }
+    if (showNotice) {
+      _setRiderCard(s.navArrivedAtPickup, s.navRiderNotified(first));
+      return;
+    }
+    final where = _distLabel(dist);
+    if (age > 15) {
+      // Her position stopped coming: say since when, never guess.
+      _setRiderCard(first, s.navRiderLocationStale(age));
+      return;
+    }
+    switch (st) {
+      case RiderWalkState.atCar:
+        _setRiderCard(s.navRiderAtCar(first), s.navRiderAtCarHint);
+      case RiderWalkState.away:
+        _setRiderCard(s.navRiderAway(first), where);
+      case RiderWalkState.still:
+        _setRiderCard(s.navRiderStill(first), where);
+      case RiderWalkState.coming:
+        _setRiderCard(s.navRiderComing(first),
+            s.navRiderWalkLine(where, (dist / 1.3).round()));
+    }
+  }
+
+  void _setRiderCard(String? title, String sub) {
+    if (title == _riderCardTitle && sub == _riderCardSub) return;
+    setState(() {
+      _riderCardTitle = title;
+      _riderCardSub = sub;
+    });
+  }
+
+  /// At "Llegué" the line to the drop-off draws itself from the pickup,
+  /// in full gold (owner 2026-12-25: "cuando se marque que llegué se
+  /// dibuja animada la línea del dropoff"). It was already there, faded,
+  /// since the map opened; this grows it again and leaves it bright. The
+  /// last frame writes the whole line, so a dropped write never leaves it
+  /// short.
+  void _drawOnNextLegAtArrival() {
+    final mgr = _polyMgr;
+    final annot = _nextLegAnnot;
+    final pts = _nextLegPts;
+    if (kIsWeb || mgr == null || annot == null || pts.length < 2) return;
+    final rounded = FilletedRoute.of(pts).points;
+    final line = rounded.length >= 2 ? rounded : pts;
+    final total = _polylineLenM(line);
+    if (total <= 0) return;
+    final seq = _nextLegSeq;
+    final start = DateTime.now();
+    const ms = 1600;
+    var busy = false;
+    _nextLegDrawTimer?.cancel();
+    annot.lineColor = _gold.toARGB32();
+    annot.lineOpacity = 1.0;
+    annot.lineWidth = 6.5;
+    _nextLegDrawTimer =
+        Timer.periodic(const Duration(milliseconds: 40), (t) async {
+      if (!mounted || seq != _nextLegSeq || !identical(annot, _nextLegAnnot)) {
+        t.cancel();
+        return;
+      }
+      final f = (DateTime.now().difference(start).inMilliseconds / ms)
+          .clamp(0.0, 1.0);
+      final last = f >= 1.0;
+      if (busy && !last) return; // a slow write never queues frames
+      final geom = safeLineString(last
+          ? line
+          : _prefixOf(
+              line, math.max(2.0, total * Curves.easeInOut.transform(f))));
+      if (last || geom == null) t.cancel();
+      if (geom == null) return;
+      busy = true;
+      annot.geometry = geom;
+      try {
+        await mgr.update(annot);
+      } catch (_) {}
+      busy = false;
+    });
   }
 
   /// The rider's gold pin: at the live position once one arrives, at the
@@ -4224,11 +4367,9 @@ class DriverNavViewState extends State<DriverNavView>
         final p = mapbox.Point(coordinates: mapbox.Position(lng, lat));
         final annot = _riderPinAnnot;
         if (annot == null) {
-          final bytes = _riderPinBytes ??= await renderCircularPinBytes(
-            icon: CircularPinIcon.person,
-            isPickup: true,
-            radius: 32,
-          );
+          // The live dot (gold, white ring), not the old person pin.
+          final bytes = _riderPinBytes ??= await RiderWalkLayer.dotBytes();
+          if (bytes == null) return;
           if (!mounted || !identical(mgr, _riderMgr) || !widget.toPickup) {
             return;
           }
@@ -4245,9 +4386,9 @@ class DriverNavViewState extends State<DriverNavView>
           final created = await mgr.create(mapbox.PointAnnotationOptions(
             geometry: p,
             image: bytes,
-            iconSize: 0.62,
-            // The tip on the rider.
-            iconAnchor: mapbox.IconAnchor.BOTTOM,
+            iconSize: 0.55,
+            // The dot's centre on the rider.
+            iconAnchor: mapbox.IconAnchor.CENTER,
           ));
           if (!mounted || !widget.toPickup) {
             // The leg flipped while it was on the way: nobody to show.
@@ -4267,40 +4408,9 @@ class DriverNavViewState extends State<DriverNavView>
     }
   }
 
-  /// Fix older than 15 s → a subtle "hace Xs" next to the halo. The label is
-  /// a Flutter widget (annotation text would need a re-raster per second);
-  /// its anchor re-projects once a second, which the channel barely notices.
-  void _armRiderStaleTimer() {
-    _riderStaleTimer ??= Timer.periodic(const Duration(seconds: 1), (_) async {
-      if (!mounted) return;
-      // Parked and the rider still: no ticker fires, so the arc is
-      // re-checked here (gone stale, leg flipped).
-      _syncRiderArc(force: true);
-      final fixAt = _riderFixAt;
-      if (fixAt == null || !widget.toPickup) {
-        if (_riderLabelPos != null) setState(() => _riderLabelPos = null);
-        return;
-      }
-      final age = DateTime.now().difference(fixAt).inSeconds;
-      if (age <= 15) {
-        if (_riderLabelPos != null) setState(() => _riderLabelPos = null);
-        return;
-      }
-      final map = _map;
-      final lat = _riderMotion.lat;
-      final lng = _riderMotion.lng;
-      if (map == null || lat == null || lng == null) return;
-      try {
-        final sc = await map.pixelForCoordinate(
-            mapbox.Point(coordinates: mapbox.Position(lng, lat)));
-        if (!mounted) return;
-        setState(() {
-          _riderStaleSecs = age;
-          _riderLabelPos = Offset(sc.x, sc.y);
-        });
-      } catch (_) {}
-    });
-  }
+  /// The rider's own timer draws her walk and writes her card (it used to
+  /// be a "hace Xs" label re-projected every second: the card says it now).
+  void _armRiderStaleTimer() => _startRiderWalkTimer();
 
   // ─────────────────────────────────────────────
   //  Stage controls (wait bar + slides)
@@ -4308,7 +4418,18 @@ class DriverNavViewState extends State<DriverNavView>
 
   void _syncStageControls(String stage) {
     if (stage == _lastStageSynced) return;
+    final wasWaiting = _lastStageSynced == 'waiting_rider' ||
+        _lastStageSynced == 'start_ride';
     _lastStageSynced = stage;
+    // "Llegué" just now: tell the driver the rider was notified, and draw
+    // the line to the drop-off.
+    if (widget.toPickup &&
+        !wasWaiting &&
+        (stage == 'waiting_rider' || stage == 'start_ride')) {
+      _arrivedNoticeUntil = DateTime.now().add(const Duration(seconds: 4));
+      _startRiderWalkTimer();
+      _drawOnNextLegAtArrival();
+    }
     final waiting = stage == 'waiting_rider' ||
         stage == 'start_ride' ||
         stage == 'stop_waiting';
@@ -6119,6 +6240,34 @@ class DriverNavViewState extends State<DriverNavView>
               ),
             ),
           ),
+        ),
+        // The rider's card hangs under the box, like the "Luego" tab: who
+        // it is and what she is doing right now.
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          layoutBuilder: (current, previous) => Stack(
+            alignment: Alignment.topLeft,
+            children: [...previous, if (current != null) current],
+          ),
+          transitionBuilder: (child, anim) => FadeTransition(
+            opacity: anim,
+            child: SizeTransition(
+                sizeFactor: anim, axisAlignment: -1, child: child),
+          ),
+          child: (_riderCardTitle == null || tuck > 0 || list != null)
+              ? const SizedBox(key: ValueKey('no-rider-card'))
+              : Padding(
+                  key: const ValueKey('rider-card'),
+                  padding: const EdgeInsets.only(top: 8),
+                  child: RiderWalkCard(
+                    name: widget.riderName,
+                    photoUrl: widget.riderPhotoUrl,
+                    title: _riderCardTitle!,
+                    subtitle: _riderCardSub,
+                  ),
+                ),
         ),
       ],
     );

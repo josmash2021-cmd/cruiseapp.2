@@ -107,4 +107,35 @@ extension NavStrings on S {
   String navBackToRouteMinutes(int min) => isSpanish
       ? 'Volvimos a tu ruta · $min min'
       : 'Back to your route · $min min';
+
+  // ── The rider walking to the car (owner 2026-12-25, drawing
+  //    https://claude.ai/artifact/NzycarZmjaC8cBfVjxwZUK). No word here
+  //    depends on the rider being a man or a woman. ──
+
+  /// Right after "Llegué": "Llegaste a la recogida" / "Ya se le avisó a
+  /// María".
+  String get navArrivedAtPickup =>
+      isSpanish ? 'Llegaste a la recogida' : 'You are at the pickup';
+  String navRiderNotified(String name) =>
+      isSpanish ? 'Ya se le avisó a $name' : '$name has been told';
+
+  String navRiderComing(String name) =>
+      isSpanish ? '$name viene caminando' : '$name is walking over';
+  String navRiderAway(String name) =>
+      isSpanish ? '$name se está alejando' : '$name is walking away';
+  String navRiderStill(String name) =>
+      isSpanish ? '$name se detuvo' : '$name stopped';
+  String navRiderAtCar(String name) =>
+      isSpanish ? '$name llegó al carro' : '$name is at the car';
+  String get navRiderAtCarHint =>
+      isSpanish ? 'Desliza para recoger' : 'Slide to pick up';
+
+  /// "100 ft · menos de 1 min" / "0.2 mi · 4 min a pie".
+  String navRiderWalkLine(String dist, int walkSeconds) {
+    if (walkSeconds < 60) {
+      return isSpanish ? '$dist · menos de 1 min' : '$dist · under 1 min';
+    }
+    final min = (walkSeconds / 60).round();
+    return isSpanish ? '$dist · $min min a pie' : '$dist · $min min walk';
+  }
 }

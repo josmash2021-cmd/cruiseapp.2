@@ -1067,7 +1067,10 @@ void main() {
           nav, 'Future<void> _updateRiderAnnotation() async {', maxLen: 2200);
       expect(body, contains('final lat = _riderMotion.lat ?? _dest.latitude;'),
           reason: 'at the address until the first live fix');
-      expect(body, contains('icon: CircularPinIcon.person,'));
+      // The live dot (gold, white ring) since 2026-12-25, not the person
+      // pin: the pin is the pickup point, the dot is the rider.
+      expect(body, contains('RiderWalkLayer.dotBytes()'));
+      expect(body, contains('iconAnchor: mapbox.IconAnchor.CENTER'));
       expect(body, contains('} while (_riderPinDirty'),
           reason: 'the last position of a walk always lands');
     });

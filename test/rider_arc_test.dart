@@ -43,19 +43,14 @@ void main() {
     expect(json, contains('"label":"200 ft"'));
   });
 
-  test('the navigation draws it on the pickup leg, from the drawn arrow', () {
+  test('the navigation draws the walk instead (footsteps, not the arc)', () {
+    // Owner 2026-12-25 chose the live dot + footsteps + card
+    // (https://claude.ai/artifact/NzycarZmjaC8cBfVjxwZUK): the arc of
+    // 2026-12-14 is no longer drawn. See rider_walk_test.dart.
     final src = File('lib/screens/driver/driver_nav_view.dart')
         .readAsStringSync()
         .replaceAll('\r\n', '\n');
-    expect(src, contains('final RiderArc _riderArc = RiderArc();'));
-    expect(src, contains('final live = widget.toPickup &&'));
-    expect(src, contains('now.difference(fixAt).inSeconds <= 30'));
-    expect(src, contains('_renderPos?.latitude ?? _dot.lat'));
-    // Every frame of the arrow and of the rider, and once a second parked.
-    expect(src, contains('_chaseFrame(dt);\n    _syncRiderArc();'));
-    expect(src, contains('_updateRiderAnnotation();\n    _syncRiderArc();'));
-    expect(src, contains('_syncRiderArc(force: true);'));
-    // A new surface forgets it like the route line.
-    expect(src, contains('_routeLine.forget();\n        _riderArc.forget();'));
+    expect(src, isNot(contains('= RiderArc(')));
+    expect(src, contains('final RiderWalkLayer _riderWalk = RiderWalkLayer();'));
   });
 }

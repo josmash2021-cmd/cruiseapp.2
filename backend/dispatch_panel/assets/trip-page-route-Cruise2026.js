@@ -76,6 +76,11 @@ function endLabel(page,end){
 function RouteCard({page,summary,tripId}){
  const ctx=React.useContext(PageCtx)||{};
  const[over,setOver]=React.useState(null),[dlg,setDlg]=React.useState(null);
+ // Owner 2026-12-25: choosing the airline or the cruise line updated only
+ // this card; the header chips and the map label kept "sin aerolínea" until
+ // the page was reloaded by hand. A save now reloads the whole page, and
+ // the fresh page replaces the local copy.
+ React.useEffect(()=>{setOver(null)},[page]);
  const p=over?{...page,pickup:{...page.pickup,address:over.pickup_address},dropoff:{...page.dropoff,address:over.dropoff_address},airport:over.airport}:page;
  const facts=summary?`${summary.miles.toFixed(1)} mi · ${summary.minutes} min`:[p.miles?`${Number(p.miles).toFixed(1)} mi`:null,p.minutes?`${Math.round(p.minutes)} min`:null].filter(Boolean).join(" · ");
  const over_=p.status==="completed"||p.status==="cancelled";
@@ -102,11 +107,11 @@ function RouteCard({page,summary,tripId}){
   el("h3",{className:"tq-h3"},"Ruta",facts?el("span",{className:"r"},facts):null),
   el("div",{className:"tq-rails"},...rail("a",pick.name,p.pickup.address,tA),...rail("b",drop.name,p.dropoff.address,tB)),
   dest,
-  el(CruisePortEdit,{tripId,refreshKey:`${p.pickup.address||""}|${p.dropoff.address||""}`,locked:over_,onSaved:r=>setOver({pickup_address:r.pickup_address,dropoff_address:r.dropoff_address,airport:r.airport})}),
+  el(CruisePortEdit,{tripId,refreshKey:`${p.pickup.address||""}|${p.dropoff.address||""}`,locked:over_,onSaved:r=>{setOver({pickup_address:r.pickup_address,dropoff_address:r.dropoff_address,airport:r.airport});ctx.reload&&ctx.reload()}}),
   el("div",{className:"tq-dnote"},el("div",{className:"h"},"NOTA PARA EL CONDUCTOR",ctx.onEditNote?el("button",{type:"button",className:"tq-lnk",onClick:ctx.onEditNote},el(Ico,{n:"pencil"}),"Editar"):null),
    said.length?el("p",null,said.join("\n")):el("p",{style:{color:"#7d7d88"}},"Sin nota del pasajero"),
    sys.length?el("div",{className:"sys"},sys.join("\n")):null),
-  dlg?el(AirlineDialog,{tripId,end:dlg,point:dlg==="pickup"?p.pickup:p.dropoff,current:p.airport&&p.airport.end===dlg?p.airport.airline:null,onClose:()=>setDlg(null),onSaved:r=>{setOver({pickup_address:r.pickup_address,dropoff_address:r.dropoff_address,airport:r.airport});setDlg(null)}}):null);
+  dlg?el(AirlineDialog,{tripId,end:dlg,point:dlg==="pickup"?p.pickup:p.dropoff,current:p.airport&&p.airport.end===dlg?p.airport.airline:null,onClose:()=>setDlg(null),onSaved:r=>{setOver({pickup_address:r.pickup_address,dropoff_address:r.dropoff_address,airport:r.airport});setDlg(null);ctx.reload&&ctx.reload()}}):null);
 }
 
 export{AllTiersCard,endLabel,RouteCard};

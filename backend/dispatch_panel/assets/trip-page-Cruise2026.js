@@ -86,7 +86,7 @@ function TripPageShell(props){
   else menu.push(el(OldBtn,{b,icon:"check",key:"m"+menu.length}));});
  inline.forEach((b,i)=>hdr.push(el(OldBtn,{b,icon:"refund",label:"Procesar reembolso",key:"rf"+i})));
  more.forEach((b,i)=>{const l=btnLabel(b);if(/^Editar/i.test(l))editBtn=b;menu.push(el(OldBtn,{b,icon:/Eliminar/i.test(l)?"xc":/Chat/i.test(l)?"chat":/Editar/i.test(l)?"pencil":null,cls:/Eliminar/i.test(l)?"red":"",key:"mo"+i}))});
- const ctx={story,onEditNote:editBtn&&editBtn.props&&typeof editBtn.props.onClick==="function"?editBtn.props.onClick:null};
+ const ctx={story,reload,onEditNote:editBtn&&editBtn.props&&typeof editBtn.props.onClick==="function"?editBtn.props.onClick:null};
 
  // Hero: title, status pill, chips, the route line and the big status.
  const pill=S.vip?["p-gold","#E8C547","VIP por aprobar"]:PILL[st]||PILL[page.status]||["p-grey","#8b8b96",st];

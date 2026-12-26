@@ -324,6 +324,32 @@ class RiderTripController extends ChangeNotifier with WidgetsBindingObserver {
   /// Prevents _refreshActiveTripOnResume from falsely transitioning to cancelled.
   bool isOnTrackingScreen = false;
 
+  /// "Ask the server now" of the searching poll — set by
+  /// [_startDispatchPolling], used when the app comes back and by the
+  /// 10-minute fuse before it gives up.
+  Future<void> Function()? _checkDispatchNow;
+
+  /// A driver HAS this trip. While searching, every one of these is the
+  /// match — not only the first two: a rider back from the background can
+  /// find the driver already at the pickup, or the ride under way, and
+  /// used to sit on "searching" until the 10-minute fuse said "no drivers"
+  /// (owner 2026-12-25). After the four canonical ones come the names old
+  /// documents of the Firestore mirror have used for arrived / in_trip —
+  /// the same aliases the tracking screen accepts.
+  static bool isDriverAssignedStatus(String status) => const {
+        'accepted',
+        'driver_en_route',
+        'arrived',
+        'in_trip',
+        'driver_arrived',
+        'arrived_pickup',
+        'arrived_at_pickup',
+        'in_progress',
+        'rider_onboard',
+        'on_trip',
+        'trip_started',
+      }.contains(status.trim().toLowerCase());
+
   RiderTripController({
     RideQuoteFetcher? quoteFetcher,
     PricingRevisionFetcher? revisionFetcher,
@@ -406,6 +432,14 @@ class RiderTripController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final phase = _state.phase;
+    // Still searching: the driver may have accepted — or already arrived,
+    // or the ride was cancelled — while the app was in the background,
+    // where no timer runs. Ask now, through the poll's own handler.
+    if (phase == RiderPhase.searchingDriver || phase == RiderPhase.requesting) {
+      final check = _checkDispatchNow;
+      if (check != null && !_driverMatched) unawaited(check());
+      return;
+    }
     // Only refresh when actively on-trip. Skip driverAssigned/driverArriving —
     // those phases already have a confirmed match and the UI is transitioning
     // to the tracking screen. Re-checking here causes false cancellations
@@ -1309,7 +1343,7 @@ class RiderTripController extends ChangeNotifier with WidgetsBindingObserver {
             status == 'cancelled' ||
             status == 'canceled' ||
             status.isEmpty) return;
-        // status == 'accepted' or 'driver_en_route' on first event → fall through and process
+        // A status with a driver on the first event → fall through and process
       }
       // State machine: reject invalid status regressions (e.g. stale cancelled after match)
       if (!_isValidTransition(_currentStatus, status)) {
@@ -1317,7 +1351,7 @@ class RiderTripController extends ChangeNotifier with WidgetsBindingObserver {
             '[RiderTrip] Firestore: ignoring invalid transition $_currentStatus → $status');
         return;
       }
-      if (status == 'accepted' || status == 'driver_en_route') {
+      if (isDriverAssignedStatus(status)) {
         debugPrint('🔴 Firestore trip doc: status=$status → driver matched!');
         _currentStatus = status;
         _fsMatchSub?.cancel();
@@ -1368,7 +1402,13 @@ class RiderTripController extends ChangeNotifier with WidgetsBindingObserver {
     // "no drivers available" smooth-toast flow. Matches the backend
     // auto-cancel that fires at the same deadline, so either path leads
     // the rider back to home gracefully.
-    _timeoutTimer = Timer(const Duration(minutes: 10), () {
+    _timeoutTimer = Timer(const Duration(minutes: 10), () async {
+      // One last look before giving up. After a long time in the
+      // background this fuse and the poll come due together, and the fuse
+      // must not say "no drivers" about a trip a driver already has.
+      final check = _checkDispatchNow;
+      if (check != null && !_driverMatched) await check();
+      if (_disposed || _driverMatched || _state.tripId != tripId) return;
       _pollTimer?.cancel();
       _isRequesting = false;
       if (_state.phase == RiderPhase.searchingDriver ||
@@ -1396,7 +1436,7 @@ class RiderTripController extends ChangeNotifier with WidgetsBindingObserver {
         final status = await ApiService.getDispatchStatus(tripId);
         final tripStatus = status['status']?.toString() ?? '';
 
-        if (tripStatus == 'accepted' || tripStatus == 'driver_en_route') {
+        if (isDriverAssignedStatus(tripStatus)) {
           timer?.cancel();
           _timeoutTimer?.cancel();
           _isRequesting = false;
@@ -1446,6 +1486,8 @@ class RiderTripController extends ChangeNotifier with WidgetsBindingObserver {
         debugPrint('⚠️ dispatch poll error: $e');
       }
     }
+
+    _checkDispatchNow = () => checkStatus(null);
 
     // Check immediately — backend is fast enough now (<100ms response)
     unawaited(checkStatus(null));

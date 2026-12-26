@@ -48,9 +48,17 @@ class SocketService {
   /// duplicating every event.
   static Future<void>? _initInFlight;
 
-  // ── Heartbeat ───────────────────────────────────────────────────────
-  static Timer? _heartbeatTimer;
-  static DateTime? _lastPongTime;
+  // ── Connection health ───────────────────────────────────────────────
+  // No app-level heartbeat. engine.io already pings (the server every 10 s)
+  // and closes a dead transport by itself, which starts the reconnection.
+  // The old one emitted 'ping' and waited for 'pong': in socket_io_client
+  // 2.x both are reserved LOCAL events — nothing went to the server and no
+  // 'pong' ever came back — so every ~60 s it declared a healthy socket
+  // stale and disconnected it. Events sent in that gap were lost, and the
+  // trip room was never rejoined (owner 2026-12-25: "no se actualiza sin
+  // cerrar y abrir la app").
+  /// One more try after socket_io gave up — see onReconnectFailed.
+  static Timer? _giveUpRetryTimer;
   static var _connectionHealthController = StreamController<bool>.broadcast();
   static Stream<bool> get connectionHealthStream =>
       _connectionHealthController.stream;
@@ -263,10 +271,11 @@ class SocketService {
     _socket!.onConnect((_) {
       _connected = true;
       _connecting = false;
-      _lastPongTime = DateTime.now();
       debugPrint('[Socket.io] ✅ Connected');
       _authenticate();
-      _startHeartbeat();
+      // EVERY connect — first, automatic reconnect or a manual connect() —
+      // is a new session on the server with no rooms: rejoin the trip.
+      _rejoinTripRoom();
       AnalyticsService.instance.logEvent('socket_connected');
       if (!_connectionHealthController.isClosed) {
         _connectionHealthController.add(true);
@@ -275,8 +284,6 @@ class SocketService {
 
     _socket!.onDisconnect((_) {
       _connected = false;
-      _lastPongTime = null;
-      _stopHeartbeat();
       debugPrint('[Socket.io] ❌ Disconnected');
       AnalyticsService.instance.logEvent('socket_disconnected');
       if (!_connectionHealthController.isClosed) {
@@ -297,11 +304,10 @@ class SocketService {
     });
 
     _socket!.onReconnect((_) {
-      debugPrint('[Socket.io] 🔄 Reconnected — rejoining rooms');
-      _authenticate();
-      if (_currentTripRoom != null) {
-        joinTrip(int.parse(_currentTripRoom!));
-      }
+      // The transport is back; the namespace 'connect' that follows is
+      // where authenticate + the room rejoin happen (onConnect). Here the
+      // socket is not connected yet, so anything emitted was dropped.
+      debugPrint('[Socket.io] 🔄 Reconnected — onConnect rejoins the rooms');
     });
 
     _socket!.onReconnectAttempt((attempt) {
@@ -313,12 +319,13 @@ class SocketService {
     });
 
     _socket!.onReconnectFailed((_) {
-      debugPrint('[Socket.io] ❌ Reconnect failed — will retry');
-    });
-
-    // ── Heartbeat / Pong ────────────────────────────────────────────
-    _socket!.on('pong', (_) {
-      _lastPongTime = DateTime.now();
+      // socket_io stops after its 5 attempts, and nothing asked again while
+      // the app stayed open: a server restart longer than a minute left the
+      // app without live events until it went to the background and back.
+      debugPrint('[Socket.io] ❌ Reconnect failed — trying again in 20 s');
+      _giveUpRetryTimer?.cancel();
+      _giveUpRetryTimer =
+          Timer(const Duration(seconds: 20), reconnectIfStarted);
     });
 
     // ── Event listeners ─────────────────────────────────────────────
@@ -528,13 +535,24 @@ class SocketService {
     debugPrint('[Socket.io] Joining trip room: $tripId');
   }
 
+  /// Back in the trip room after any (re)connect. A server session never
+  /// keeps its rooms across a disconnect.
+  static void _rejoinTripRoom() {
+    final room = _currentTripRoom;
+    if (room == null) return;
+    final tripId = int.tryParse(room);
+    if (tripId != null) joinTrip(tripId);
+  }
+
   /// Leave the current trip room.
   static void leaveTrip(int tripId) {
-    if (_socket == null || !_connected) return;
-    _socket!.emit('leave_trip', {'trip_id': tripId});
+    // Forget the room BEFORE the connection check: a leave while offline
+    // must not be undone by the rejoin of the next connect.
     if (_currentTripRoom == tripId.toString()) {
       _currentTripRoom = null;
     }
+    if (_socket == null || !_connected) return;
+    _socket!.emit('leave_trip', {'trip_id': tripId});
     debugPrint('[Socket.io] Left trip room: $tripId');
   }
 
@@ -607,34 +625,6 @@ class SocketService {
       'status': status,
       'timestamp': DateTime.now().millisecondsSinceEpoch,
     });
-  }
-
-  /// Start heartbeat to detect stale connections
-  static void _startHeartbeat() {
-    _heartbeatTimer?.cancel();
-    _heartbeatTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (_socket == null || !_connected) return;
-      // Check if we haven't received a pong in 45 seconds
-      if (_lastPongTime != null &&
-          DateTime.now().difference(_lastPongTime!).inSeconds > 45) {
-        debugPrint(
-            '[Socket.io] 💔 Heartbeat failed — connection stale, forcing reconnect');
-        _connected = false;
-        _socket!.disconnect();
-        Future.delayed(const Duration(milliseconds: 500), () {
-          _socket?.connect();
-        });
-        return;
-      }
-      // Send ping
-      _socket!
-          .emit('ping', {'timestamp': DateTime.now().millisecondsSinceEpoch});
-    });
-  }
-
-  static void _stopHeartbeat() {
-    _heartbeatTimer?.cancel();
-    _heartbeatTimer = null;
   }
 
   /// App back in the foreground: reconnect a socket this session already
@@ -727,7 +717,8 @@ class SocketService {
     if (_disposed) return;
     _disposed = true;
     NetworkService().onlineNotifier.removeListener(_onNetworkChange);
-    _stopHeartbeat();
+    _giveUpRetryTimer?.cancel();
+    _giveUpRetryTimer = null;
     if (_currentTripRoom != null) {
       try {
         leaveTrip(int.parse(_currentTripRoom!));
@@ -739,7 +730,6 @@ class SocketService {
     _connected = false;
     _connecting = false;
     _currentTripRoom = null;
-    _lastPongTime = null;
     // Close stream controllers to prevent memory leaks
     if (!_driverLocationController.isClosed) {
       _driverLocationController.close();

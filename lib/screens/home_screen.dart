@@ -74,6 +74,16 @@ class HomeScreen extends StatefulWidget {
   /// (driver claimed, driver cancelled). HomeScreen listens and refreshes.
   static final scheduledRideRefresh = ValueNotifier<int>(0);
 
+  /// How many Inicio pages are alive in the navigator. main.dart asks
+  /// before sending a just-approved rider "home": with Inicio already
+  /// there — under a booking, under a live trip map — a new one would wipe
+  /// whatever is open.
+  static int liveCount = 0;
+
+  /// Bumped by main.dart when the "account approved" push lands with Inicio
+  /// already in the stack: it re-reads the verification where it is.
+  static final accountApproved = ValueNotifier<int>(0);
+
   /// Trips whose live map was already shown in this process — opened by
   /// Inicio, by "Ver mapa" or by a push tap. Inicio opens a ride that
   /// started by itself only once (2026-11-17, #833): backing out of the
@@ -94,13 +104,16 @@ class HomeScreen extends StatefulWidget {
     return true;
   }
 
-  /// Process-wide latch for the active-ride auto-resume. Every HomeScreen
-  /// built in-session used to start its own false, so backing out of the
-  /// tracking screen landed on a FRESH home whose _loadSavedData found the
-  /// persisted ride and pushed tracking straight back — the rider could
-  /// never sit on home mid-trip. The auto-resume is a cold-start behavior:
-  /// it fires once per process, and backing out of tracking sets this
-  /// before home is even built.
+  /// "The rider just backed out of a trip's map" — the tracking screen sets
+  /// it BEFORE it builds the fresh HomeScreen, so that home does not find
+  /// the persisted ride and push tracking straight back.
+  ///
+  /// It is a hand-off, not a state: the next Inicio turns it into "THAT
+  /// trip was already shown" ([shownTripIds]) and clears it. It used to
+  /// double as the guard against two launches and stayed true for the rest
+  /// of the process — after one back-out Inicio never opened a ride that
+  /// started later and the "Viaje en curso" card did nothing when tapped
+  /// (owner 2026-12-25).
   static bool autoResumeConsumed = false;
 
   @override
@@ -114,6 +127,29 @@ const _goldLight = Color(0xFFFBE47A);
 // Self-healing watchdog constant — top-level so part files can reference it
 // inside const expressions without relying on class static const visibility.
 const int _gpsWatchdogSec = 5;
+
+// How long the GPS stream may stay silent before the watchdog restarts it.
+// Inicio's stream has a 5 m distance filter (_homeLocationSettings), so a
+// rider standing still legitimately gets no fixes: 5 s of silence is not a
+// dead stream any more, and restarting on it would run the GPS harder than
+// the old every-fix stream did.
+const int _gpsSilenceRestartSec = 60;
+
+/// GPS for Inicio's mini map and the default pickup: accurate to the street
+/// but not navigation grade — a fix every ~2 s / 5 m moved instead of every
+/// 500 ms at bestForNavigation, which kept the GPS chip and the phone hot
+/// for a page that shows a dot on a small map (owner 2026-12-25, "se
+/// calientan los teléfonos"). Still riderLocationSettings: a bare
+/// LocationSettings floors Android at one fix per 5 s.
+LocationSettings _homeLocationSettings() => riderLocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 5,
+      intervalDuration: const Duration(seconds: 2),
+    );
+
+// A cached ride with no server id still auto-opens only once per process:
+// this stands in for its id in HomeScreen.shownTripIds.
+const int _kNoTripId = -1;
 
 class _HomeScreenState extends State<HomeScreen>
     with
@@ -156,6 +192,15 @@ class _HomeScreenState extends State<HomeScreen>
     if (_nextScheduledRide == null || !mounted) return;
     setState(() {});
   }
+
+  /// When the reservations list last LOADED (null = not yet). A fetch that
+  /// failed leaves it alone — see _loadNextScheduledRide.
+  DateTime? _scheduledLoadedAt;
+
+  // The safety poll under the push and the socket, and the two retries
+  // after coming back from the background — see _startHomePoll.
+  Timer? _homePollTimer;
+  final List<Timer> _resumeRetryTimers = [];
 
   // Active ride state
   ActiveRideInfo? _activeRide;
@@ -223,6 +268,10 @@ class _HomeScreenState extends State<HomeScreen>
   StreamSubscription<Position>? _locationSub;
   bool _fetchingLocation = false; // re-entry guard for _fetchCurrentLocation
 
+  /// Another full page covers Inicio: its GPS stream, the stream watchdog
+  /// and the compass are off until it is back on top (_suspendLocation).
+  bool _locationSuspended = false;
+
   // ── Home mini map ("Your location" card) ──
   mapbox.MapboxMap? _homeMiniMapCtrl;
 
@@ -256,9 +305,13 @@ class _HomeScreenState extends State<HomeScreen>
 
   // ── Ride completion fade ──
   late AnimationController _rideFadeCtrl;
-  // Instance view of the process-wide latch — see HomeScreen.autoResumeConsumed.
-  bool get _didAutoResumeRide => HomeScreen.autoResumeConsumed;
-  set _didAutoResumeRide(bool v) => HomeScreen.autoResumeConsumed = v;
+  // Two launches at once, and nothing more. Both are released in a
+  // `finally` and die with this State — "do not bounce back" is per trip
+  // (HomeScreen.shownTripIds), never a latch that outlives the launch.
+  /// A trip map pushed from Inicio is opening or open on top of it.
+  bool _tripMapOpen = false;
+  /// _checkBackendActiveTrip is asking the server.
+  bool _activeTripCheckInFlight = false;
   bool _openingRideFlow = false; // re-entry guard for _openSearchThenRide so back+retry doesn't double-push or skip dropoff
 
 
@@ -269,6 +322,8 @@ class _HomeScreenState extends State<HomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    HomeScreen.liveCount++;
+    HomeScreen.accountApproved.addListener(_onAccountApprovedSignal);
     _rideFadeCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 600),
@@ -329,6 +384,7 @@ class _HomeScreenState extends State<HomeScreen>
       const Duration(seconds: 60),
       (_) => _onImminentTick(),
     );
+    _startHomePoll();
     _accountStatusSub =
         SocketService.accountStatusStream.listen(_onAccountStatusPush);
     // Pending-approval poll. Every real-time approval channel can be dead
@@ -380,21 +436,33 @@ class _HomeScreenState extends State<HomeScreen>
       _pendingVerifyTimer?.cancel();
       _countdownTimer?.cancel();
       _imminentRideTimer?.cancel();
+      _homePollTimer?.cancel();
+      _cancelResumeRetries();
       // Battery fix: fully release the GPS stream and its watchdog while
       // backgrounded — otherwise Geolocator keeps the location radio awake.
       _locationSub?.cancel();
       _locationSub = null;
       _gpsStreamWatchdog?.cancel();
       _gpsStreamWatchdog = null;
+      // The compass too: its sensor listener kept running in the pocket.
+      _headingSource.stop();
       // Pause animations to save CPU/GPU when backgrounded
     } else if (state == AppLifecycleState.resumed) {
-      // FIX: Restart GPS stream — Geolocator stream can die in background
-      // on some Android/iOS devices. Re-establish it after resume.
-      _fetchCurrentLocation();
-      // Restart the GPS stream watchdog that was cancelled on pause.
-      _startLocationWatchdogs();
+      // Under another page the GPS stays off; didPopNext turns it back on.
+      if (!_locationSuspended) {
+        // FIX: Restart GPS stream — Geolocator stream can die in background
+        // on some Android/iOS devices. Re-establish it after resume.
+        _fetchCurrentLocation();
+        // Restart the GPS stream watchdog that was cancelled on pause.
+        _startLocationWatchdogs();
+        _headingSource.start();
+      }
       // Ensure the mini map dot ticker is running after resume.
       _homeDot.ensureRunning();
+      // The ride's 1 s countdown was cancelled on pause and nothing started
+      // it again: the "Viaje en curso" card sat frozen until a reopen.
+      _resumeCountdown();
+      _startHomePoll();
       // Restart the pending-approval poll (cancelled on pause) and fire
       // one check immediately: an approval that landed while backgrounded
       // should unlock the instant the rider comes back, not 20 s later.
@@ -420,11 +488,67 @@ class _HomeScreenState extends State<HomeScreen>
         final cached = _activeRide;
         if (cached != null) unawaited(_verifyActiveRideAgainstBackend(cached));
         unawaited(_loadWelcomePromo());
+        _scheduleResumeRetries();
       }
     }
   }
 
+  /// Safety net under the push and the socket (owner 2026-12-25, "no se
+  /// actualiza sin refrescar o cerrar y abrir la app"): every 30 s — only
+  /// with Inicio on screen and the app in the foreground — the same look
+  /// at the server the resume does. A trip created in the panel, a
+  /// reservation taken days ago that starts, a cancellation: they show up
+  /// even when the push and the socket event never arrive. The minute
+  /// timer only looked from 75 min before a reservation Inicio already
+  /// knew about.
+  void _startHomePoll() {
+    _homePollTimer?.cancel();
+    _homePollTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _onHomePoll(),
+    );
+  }
+
+  void _onHomePoll() {
+    if (!mounted) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    // On screen with the GPS still off: the page above was removed, not
+    // popped, so didPopNext never came.
+    _resumeLocation();
+    _refreshScheduledCard(openStarted: true);
+  }
+
+  /// Back from the background the radio is often not up yet: the refresh
+  /// of that instant fails, and it used to be the only one. Ask again
+  /// ~2 s and ~6 s later, unless the list already loaded meanwhile.
+  void _scheduleResumeRetries() {
+    _cancelResumeRetries();
+    final since = DateTime.now();
+    for (final seconds in const [2, 6]) {
+      _resumeRetryTimers.add(Timer(Duration(seconds: seconds), () {
+        final loaded = _scheduledLoadedAt;
+        if (loaded != null && loaded.isAfter(since)) return;
+        _onHomePoll();
+      }));
+    }
+  }
+
+  void _cancelResumeRetries() {
+    for (final t in _resumeRetryTimers) {
+      t.cancel();
+    }
+    _resumeRetryTimers.clear();
+  }
+
   void _onScheduledRideRefresh() => _refreshScheduledCard(openStarted: true);
+
+  /// The "account approved" push with Inicio already in the stack.
+  void _onAccountApprovedSignal() {
+    if (mounted) unawaited(_checkBackendVerification());
+  }
 
   /// The panel changed the rider's name (UserSession.refreshProfile): the
   /// greeting follows without a cold start.
@@ -536,8 +660,37 @@ class _HomeScreenState extends State<HomeScreen>
     setState(() => _miniMapSuspended = false);
   }
 
+  /// Inicio is covered by another full page: no GPS, no stream watchdog, no
+  /// compass under it (the stream used to keep running under every page —
+  /// part of the phones getting hot). On Android it also frees the one
+  /// native stream: geolocator hands every later caller the FIRST stream's
+  /// settings, so the page on top must not inherit Inicio's light ones.
+  void _suspendLocation() {
+    _locationSuspended = true;
+    _locationSub?.cancel();
+    _locationSub = null;
+    _stopLocationWatchdogs();
+    _headingSource.stop();
+  }
+
+  void _resumeLocation() {
+    if (!_locationSuspended) return;
+    _locationSuspended = false;
+    // In the background: the `resumed` handler starts them.
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _fetchCurrentLocation();
+    _startLocationWatchdogs();
+    _headingSource.start();
+    _homeDot.ensureRunning();
+  }
+
   @override
   void didPushNext() {
+    // At once, not after the map's 600 ms: the page on top may open its
+    // own GPS stream in its first frame.
+    _suspendLocation();
     // The delay lets a route that is only passing through (a picker the
     // rider dismisses immediately) come back without a map rebuild.
     Future.delayed(const Duration(milliseconds: 600), () {
@@ -562,6 +715,7 @@ class _HomeScreenState extends State<HomeScreen>
     // changed meanwhile. Only the card — a ride the rider just backed out
     // of must not reopen.
     _refreshScheduledCard();
+    _resumeLocation();
     if (!_miniMapSuspended) return;
     unawaited(_acquireMapSurface());
   }
@@ -569,6 +723,8 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    HomeScreen.liveCount--;
+    HomeScreen.accountApproved.removeListener(_onAccountApprovedSignal);
     mapRouteObserver.unsubscribe(this);
     MapSurfaceCoordinator.instance.release(_mapSurfaceOwner);
     HomeScreen.scheduledRideRefresh.removeListener(_onScheduledRideRefresh);
@@ -585,6 +741,8 @@ class _HomeScreenState extends State<HomeScreen>
     _accountStatusSub?.cancel();
     _countdownTimer?.cancel();
     _imminentRideTimer?.cancel();
+    _homePollTimer?.cancel();
+    _cancelResumeRetries();
     _pendingSearchTimer?.cancel();
     _pendingSearchTimer = null;
     _locationSub?.cancel();
@@ -813,19 +971,26 @@ class _HomeScreenState extends State<HomeScreen>
     // Prevent the GPS watchdog or rapid lifecycle events from stacking
     // multiple concurrent location fetches / streams.
     if (_fetchingLocation) return;
+    // Covered by another page: no GPS under it (_suspendLocation).
+    if (_locationSuspended) return;
     _fetchingLocation = true;
     try {
       // Use pre-loaded GPS from splash if available (instant)
       final preloaded = PreloadService.initialPosition;
       if (preloaded != null && mounted) {
-        setState(() {
-          _currentLatLng = LatLng(preloaded.latitude, preloaded.longitude);
-        });
-        // Draw the dot straight away. This path used to only snapTo and
-        // return, leaving the dot invisible until _refreshGpsInBackground's
-        // getCurrentPosition resolved (up to 15 s) — which is exactly why
-        // the dot was missing on a cold open.
-        _feedHomeDot(_currentLatLng!.latitude, _currentLatLng!.longitude);
+        // Only as the FIRST position. This also runs on every return to
+        // Inicio and every resume: seeding again would slide the dot back
+        // to where the app was opened before the live fix corrects it.
+        if (_currentLatLng == null) {
+          setState(() {
+            _currentLatLng = LatLng(preloaded.latitude, preloaded.longitude);
+          });
+          // Draw the dot straight away. This path used to only snapTo and
+          // return, leaving the dot invisible until
+          // _refreshGpsInBackground's getCurrentPosition resolved (up to
+          // 15 s) — which is exactly why the dot was missing on a cold open.
+          _feedHomeDot(_currentLatLng!.latitude, _currentLatLng!.longitude);
+        }
         if (!_stateCheckDone) {
           _stateCheckDone = true;
           _checkUserStateZone(_currentLatLng!);
@@ -906,16 +1071,20 @@ class _HomeScreenState extends State<HomeScreen>
         _checkUserStateZone(_currentLatLng!);
       }
 
+      // A page was pushed over Inicio while the fix was on its way: the
+      // stream starts when Inicio is back (_resumeLocation).
+      if (_locationSuspended) return;
+
       // Start continuous location stream so _currentLatLng stays fresh
-      // (it seeds the default pickup). distanceFilter: 0 -> every GPS fix.
+      // (it seeds the default pickup).
       _lastGpsFixAt = DateTime.now();
       _locationSub?.cancel();
       _locationSub =
           Geolocator.getPositionStream(
-            // riderLocationSettings, not a bare LocationSettings: the bare
-            // form floors Android at one fix per 5 s (native default
-            // interval), so the dot froze and then jumped metres at once.
-            locationSettings: riderLocationSettings(distanceFilter: 0),
+            // Built on riderLocationSettings, not a bare LocationSettings:
+            // the bare form floors Android at one fix per 5 s (native
+            // default interval), so the dot froze and then jumped metres.
+            locationSettings: _homeLocationSettings(),
           ).listen((Position p) {
             if (!mounted) return;
             _lastGpsFixAt = DateTime.now();
@@ -1154,18 +1323,21 @@ class _HomeScreenState extends State<HomeScreen>
       // happily push the tracking screen for a dead trip.
       _verifyActiveRideAgainstBackend(activeRide);
       _startCountdown(activeRide.etaMinutes ?? 10);
-      // Auto-open tracking screen on app restart with active ride (once).
-      // Note: do NOT pre-set _didAutoResumeRide here — _resumeActiveRide()
-      // owns that flag. Setting it before the post-frame callback would
-      // make _resumeActiveRide() bail on its own guard and the rider
-      // would stay stuck on home with the "Ride in progress" banner
-      // instead of being pushed into the live tracking screen.
-      if (!_didAutoResumeRide) {
+      if (HomeScreen.autoResumeConsumed) {
+        // The rider backed out of THIS ride's map a moment ago (the
+        // tracking screen latched before building this Inicio): remember
+        // the trip, not the whole process. The card's tap still opens it.
+        HomeScreen.autoResumeConsumed = false;
+        HomeScreen.shownTripIds.add(activeRide.tripId ?? _kNoTripId);
+      } else {
+        // Auto-open the tracking screen with an active ride — once per
+        // trip per process (_resumeActiveRide(auto: true) checks
+        // shownTripIds), so every later reload leaves the rider on Inicio.
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _activeRide != null) _resumeActiveRide();
+          if (mounted && _activeRide != null) _resumeActiveRide(auto: true);
         });
       }
-    } else if (!_didAutoResumeRide) {
+    } else {
       // No local active ride — check backend (handles reinstall / re-login)
       _checkBackendActiveTrip();
     }
@@ -1216,10 +1388,15 @@ class _HomeScreenState extends State<HomeScreen>
           return dt != null && dt.isAfter(now);
         }).toList();
         _scheduledRideCount = upcoming.length;
+        _scheduledLoadedAt = DateTime.now();
         return upcoming.isEmpty ? null : upcoming.first;
       }
     } catch (_) {}
-    return null;
+    // The list did NOT load (no network yet, a 502 while the server
+    // restarts, no session id): that is not "no reservations". Keep what
+    // the card shows — returning null here used to wipe the card and, with
+    // it, the minute timer that would have asked again.
+    return _nextScheduledRide;
   }
 
   @override

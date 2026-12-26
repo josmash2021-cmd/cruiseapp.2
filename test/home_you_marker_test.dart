@@ -54,7 +54,17 @@ void main() {
         .replaceAll('\r\n', '\n');
     final start = controller.indexOf('void _refreshGpsInBackground()');
     final body = controller.substring(start, controller.indexOf('\n  }\n', start));
-    expect(body, contains('riderLocationSettings(distanceFilter: 0)'));
+    // Inicio's own settings (2026-12-25, lighter on the GPS) — still built
+    // on riderLocationSettings, never a bare LocationSettings (Android
+    // would floor it at one fix per 5 s).
+    expect(body, contains('locationSettings: _homeLocationSettings()'));
+    final home = File('lib/screens/home_screen.dart')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
+    final at = home.indexOf('LocationSettings _homeLocationSettings()');
+    expect(at, isNot(-1));
+    expect(home.substring(at, home.indexOf(';', at)),
+        contains('riderLocationSettings('));
     expect(body, contains('accuracyM: p.accuracy'));
   });
 }

@@ -1251,6 +1251,17 @@ void _handleAccountApproved(bool isDriver) {
   final nav = _navigatorKey.currentState;
   if (nav == null) return;
 
+  // A rider whose Inicio is already in the stack — on screen, or under a
+  // booking or a live trip map (the first two rides need no approval, so
+  // this push can land mid-ride): Inicio re-reads the verification where it
+  // is. Replacing the whole stack with a new Inicio wiped whatever was open
+  // and looked like the app had restarted (owner 2026-12-25).
+  if (!isDriver && HomeScreen.liveCount > 0) {
+    HomeScreen.accountApproved.value++;
+    debugPrint('[FCM] Rider approved — Inicio refreshed in place');
+    return;
+  }
+
   // Remove any pending-review screen from the stack and push the new flow
   final route = isDriver
       ? onboardingFadeSlideRoute(const DriverApprovedCelebrationScreen())
@@ -2315,6 +2326,26 @@ class _UberCloneAppState extends State<UberCloneApp>
     _appUpdateGateSub?.cancel();
     AccountSessionGuard.dispose();
     super.dispose();
+  }
+
+  /// A link opened the app while it was ALREADY running (cruiseapp://,
+  /// /open-app, /drive). Flutter's own answer is pushNamed(link), which
+  /// onGenerateRoute turns into a NEW SplashScreen on top of whatever is
+  /// open — and the splash then builds a second Inicio: it looked like the
+  /// app had restarted, and a live trip map ended up buried under it
+  /// (owner 2026-12-25). Nothing in the app acts on a link once it is
+  /// running (currentDeepLink is only kept), so the link is noted and the
+  /// stack stays as it is.
+  ///
+  /// This State registers as an observer before MaterialApp's own, so it
+  /// answers first. A cold start does not come through here: its link is
+  /// the initial route, which onGenerateRoute handles as always.
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) async {
+    if (_navigatorKey.currentState == null) return false; // no stack yet
+    UserSession.currentDeepLink = routeInformation.uri;
+    debugPrint('[DeepLink] Link on a running app — kept the open screen');
+    return true;
   }
 
   @override

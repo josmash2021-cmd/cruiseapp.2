@@ -414,7 +414,7 @@ extension _HomeScreenController on _HomeScreenState {
       // Same settings as the stream in _fetchCurrentLocation (2026-12-13):
       // the bare LocationSettings floors Android at one fix per 5 s, so on
       // the preloaded start (most opens) the dot lagged the rider.
-      locationSettings: riderLocationSettings(distanceFilter: 0),
+      locationSettings: _homeLocationSettings(),
     ).listen(
       (Position p) {
         if (!mounted) return;
@@ -478,7 +478,7 @@ extension _HomeScreenController on _HomeScreenState {
       return;
     }
     final elapsed = DateTime.now().difference(_lastGpsFixAt).inSeconds;
-    if (elapsed < _gpsWatchdogSec) return;
+    if (elapsed < _gpsSilenceRestartSec) return;
     _fetchCurrentLocation();
   }
 
@@ -516,6 +516,21 @@ extension _HomeScreenController on _HomeScreenState {
     _totalSeconds = etaMinutes * 60;
     _remainingSeconds = _totalSeconds;
     _tripStartTime = DateTime.now();
+    _runCountdownTimer();
+
+    // Prepare route progress math + start driver tracking. There is no map
+    // on home anymore — this only feeds the hero card progress bar.
+    final ride = _activeRide;
+    if (ride != null) {
+      _prepareRouteProgress(ride);
+      _listenToDriverLocation();
+    }
+
+    // Ensure fade controller is at full opacity for active ride
+    _rideFadeCtrl.value = 1.0;
+  }
+
+  void _runCountdownTimer() {
     _countdownTimer?.cancel();
     _countdownTimer = Timer.periodic(
       const Duration(seconds: 1),
@@ -531,17 +546,18 @@ extension _HomeScreenController on _HomeScreenState {
         });
       },
     );
+  }
 
-    // Prepare route progress math + start driver tracking. There is no map
-    // on home anymore — this only feeds the hero card progress bar.
-    final ride = _activeRide;
-    if (ride != null) {
-      _prepareRouteProgress(ride);
-      _listenToDriverLocation();
-    }
-
-    // Ensure fade controller is at full opacity for active ride
-    _rideFadeCtrl.value = 1.0;
+  /// Back from the background: the 1 s timer was cancelled on pause. Put
+  /// the clock where it would be by now (the seconds in the background
+  /// passed too) and start it again.
+  void _resumeCountdown() {
+    final started = _tripStartTime;
+    if (_activeRide == null || _totalSeconds <= 0 || started == null) return;
+    final left =
+        _totalSeconds - DateTime.now().difference(started).inSeconds;
+    _remainingSeconds = left < 0 ? 0 : left;
+    _runCountdownTimer();
   }
 
   // ─── Driver location tracking for active trip ───
@@ -726,7 +742,6 @@ extension _HomeScreenController on _HomeScreenState {
       _setState(() {
         _activeRide = null;
         _pendingSearchTripId = null;
-        _didAutoResumeRide = false;
         _routeProgress = 0.0;
         _routeLatLngs = [];
         _routeTotalDist = 0.0;
@@ -922,22 +937,41 @@ extension _HomeScreenController on _HomeScreenState {
     Navigator.of(context).push(slideUpFadeRoute(const ScheduleHubScreen()));
   }
 
-  void _resumeActiveRide() {
-    // Idempotency guard: both this path (local-cache resume) and
-    // _checkBackendActiveTrip (backend resume) can fire in parallel
-    // during home screen init. Without this guard a slow backend call
-    // that returns after the local cache has already pushed the tracking
-    // screen would push a SECOND tracking screen on top — the duplicate
-    // the user reported.
-    if (_didAutoResumeRide) {
-      debugPrint('[HomeScreen] _resumeActiveRide skipped — already auto-resumed');
+  /// Pushes a trip map from Inicio — one at a time. [_tripMapOpen] holds
+  /// only while that route is opening or open and is released when it
+  /// closes; it is never a latch for the rest of the process.
+  Future<void> _pushTripMap(Route<Object?> route) async {
+    final nav = Navigator.maybeOf(context);
+    if (nav == null) return;
+    _tripMapOpen = true;
+    try {
+      await nav.push(route);
+    } finally {
+      _tripMapOpen = false;
+    }
+  }
+
+  /// Opens the cached active ride's map. A tap by the rider ALWAYS opens
+  /// it. [auto] (Inicio opening it by itself) is once per trip per process:
+  /// a rider who backed out of the map stays on Inicio.
+  void _resumeActiveRide({bool auto = false}) {
+    // Both this path (local-cache resume) and _checkBackendActiveTrip
+    // (backend resume) can fire in parallel during home screen init: a
+    // map already opening or open is never pushed a second time.
+    if (_tripMapOpen) {
+      debugPrint('[HomeScreen] _resumeActiveRide skipped — trip map already open');
       return;
     }
-    _didAutoResumeRide = true;
     final ride = _activeRide;
-    if (ride == null) {
-      _didAutoResumeRide = false; // nothing to resume, allow retry
-      return;
+    if (ride == null) return;
+    final rideTripId = ride.tripId;
+    if (auto) {
+      if (!HomeScreen.shownTripIds.add(rideTripId ?? _kNoTripId) ||
+          (rideTripId != null && !HomeScreen.claimTripLaunch(rideTripId))) {
+        return;
+      }
+    } else {
+      HomeScreen.shownTripIds.add(rideTripId ?? _kNoTripId);
     }
     // Map persisted phase to initialStatus so the tracking controller
     // starts at the correct phase even before Firestore delivers an update.
@@ -951,7 +985,7 @@ extension _HomeScreenController on _HomeScreenState {
       default:
         resumeStatus = null;
     }
-    Navigator.of(context).push(
+    unawaited(_pushTripMap(
       slideUpFadeRoute(
         RiderTrackingScreen(
           pickupLatLng: LatLng(ride.pickupLat, ride.pickupLng),
@@ -980,7 +1014,7 @@ extension _HomeScreenController on _HomeScreenState {
           },
         ),
       ),
-    );
+    ));
   }
 
   /// Opens the scheduled ride's live state: if the trip is already active
@@ -1115,29 +1149,30 @@ extension _HomeScreenController on _HomeScreenState {
   }
 
   Future<void> _checkBackendActiveTrip() async {
-    // Idempotency guard at entry: claim the auto-resume slot IMMEDIATELY
-    // so a parallel _resumeActiveRide() triggered by the local cache
-    // loading in the meantime can't race us to a double-push.
-    if (_didAutoResumeRide) {
-      debugPrint('[HomeScreen] _checkBackendActiveTrip skipped — already auto-resumed');
+    // Only "one at a time": a map opening or open on top of Inicio, or
+    // another one of these already asking the server. Both flags are
+    // released in a `finally` — nothing here outlives the launch, so the
+    // next ride that starts is always looked at. "Do not bounce back to a
+    // map the rider left" is HomeScreen.shownTripIds, once per trip.
+    if (_tripMapOpen || _activeTripCheckInFlight) {
+      debugPrint('[HomeScreen] _checkBackendActiveTrip skipped — already launching');
       return;
     }
-    _didAutoResumeRide = true;
+    _activeTripCheckInFlight = true;
     try {
       final trip = await ApiService.getActiveTrip();
-      if (!mounted || trip == null) {
-        // No active trip — release the slot so a later reload (new trip)
-        // can auto-resume normally.
-        _didAutoResumeRide = false;
-        return;
-      }
+      if (!mounted) return;
+      // The server answered: the "rider just backed out" hand-off from the
+      // tracking screen ends here (see HomeScreen.autoResumeConsumed).
+      final backedOut = HomeScreen.autoResumeConsumed;
+      HomeScreen.autoResumeConsumed = false;
+      if (trip == null) return; // no active trip
       final status = (trip['status'] ?? '').toString();
       // Skip completed/cancelled/scheduled trips — never auto-navigate for scheduled rides
       if (status == 'completed' || status == 'canceled' || status == 'cancelled' ||
           status == 'scheduled_accepted' || status == 'driver_assigned' ||
           status == 'scheduled') {
-        _didAutoResumeRide = false; // release slot — nothing to resume
-        return;
+        return; // nothing to resume
       }
 
       // A reservation opens by itself only once it is under way — the
@@ -1147,7 +1182,6 @@ extension _HomeScreenController on _HomeScreenState {
       if (scheduledAt != null &&
           scheduledAt.toString().isNotEmpty &&
           !Reservation.isLiveTrip(trip)) {
-        _didAutoResumeRide = false;
         return;
       }
 
@@ -1156,10 +1190,7 @@ extension _HomeScreenController on _HomeScreenState {
       // Backend uses 'requested' as the searching status.
       if (status == 'searching' || status == 'pending' || status == 'requested') {
         final tripId = trip['id'] as int?;
-        if (tripId == null || !mounted) {
-          _didAutoResumeRide = false;
-          return;
-        }
+        if (tripId == null || !mounted) return;
         _setState(() => _pendingSearchTripId = tripId);
         // Poll every 6s until driver assigned or trip cancelled
         _pendingSearchTimer?.cancel();
@@ -1178,23 +1209,18 @@ extension _HomeScreenController on _HomeScreenState {
             if (updated['driver_id'] != null) {
               _pendingSearchTimer?.cancel();
               _setState(() => _pendingSearchTripId = null);
-              // Release the auto-resume slot BEFORE re-entering — the entry
-              // guard returns early while the flag is still true.
-              _didAutoResumeRide = false;
               await _checkBackendActiveTrip();
             }
           } catch (_) {}
         });
-        // Leave _didAutoResumeRide=true so the 6s polling loop is the
-        // only one that can re-trigger _checkBackendActiveTrip — don't
-        // want a parallel path to race it. The polling loop releases the
-        // flag itself right before re-entering on driver assigned.
+        // The 6 s loop re-enters on driver assigned. Nothing is held for
+        // it: if this Inicio is replaced the loop dies with it, and the
+        // next Inicio asks the server again by itself.
         return;
       }
 
       // Only resume trips that have a driver assigned
       if (trip['driver_id'] == null && trip['driver_name'] == null) {
-        _didAutoResumeRide = false;
         return;
       }
 
@@ -1203,7 +1229,6 @@ extension _HomeScreenController on _HomeScreenState {
       final dropoffLat = (trip['dropoff_lat'] as num?)?.toDouble();
       final dropoffLng = (trip['dropoff_lng'] as num?)?.toDouble();
       if (pickupLat == null || pickupLng == null || dropoffLat == null || dropoffLng == null) {
-        _didAutoResumeRide = false;
         return;
       }
 
@@ -1223,20 +1248,13 @@ extension _HomeScreenController on _HomeScreenState {
       final pickupLabel = (trip['pickup_address'] ?? '').toString();
       final dropoffLabel = (trip['dropoff_address'] ?? '').toString();
 
-      // Flag was already claimed at the top of this method — no need to
-      // re-set it here. Leaving it as-is so the slot stays reserved while
-      // we push the tracking screen.
+      // A tap opened the cached ride while the server was answering.
+      if (_tripMapOpen) return;
 
-      // Final safety check: re-verify trip hasn't been cancelled/scheduled since we started
-      if (!mounted) {
-        _didAutoResumeRide = false;
-        return;
-      }
-      final verifyStatus = (trip['status'] ?? '').toString();
-      if (verifyStatus == 'canceled' || verifyStatus == 'cancelled' ||
-          verifyStatus == 'completed' || verifyStatus == 'scheduled_accepted' ||
-          verifyStatus == 'driver_assigned' || verifyStatus == 'scheduled') {
-        _didAutoResumeRide = false;
+      // The rider backed out of this ride's map a moment ago: it is
+      // "already shown" from here on, and Inicio keeps them on Inicio.
+      if (backedOut) {
+        if (tripId != null) HomeScreen.shownTripIds.add(tripId);
         return;
       }
 
@@ -1246,10 +1264,9 @@ extension _HomeScreenController on _HomeScreenState {
       if (tripId != null &&
           (!HomeScreen.shownTripIds.add(tripId) ||
               !HomeScreen.claimTripLaunch(tripId))) {
-        _didAutoResumeRide = false;
         return;
       }
-      await Navigator.of(context).push(
+      await _pushTripMap(
         slideUpFadeRoute(
           RiderTrackingScreen(
             pickupLatLng: LatLng(pickupLat, pickupLng),
@@ -1281,12 +1298,13 @@ extension _HomeScreenController on _HomeScreenState {
           ),
         ),
       );
-      // Reset so HomeScreen can re-check for an active trip if the screen
-      // was dismissed without trip completion (e.g. system back gesture).
-      _didAutoResumeRide = false;
     } catch (e) {
       debugPrint('[HomeScreen] Backend active trip check failed: $e');
-      _didAutoResumeRide = false; // release slot on error so retries work
+    } finally {
+      // Always — an early return, an error or the map closing. The old
+      // process-wide latch was released by hand on each path and several
+      // (the 6 s search loop, a replaced Inicio) never did.
+      _activeTripCheckInFlight = false;
     }
   }
 

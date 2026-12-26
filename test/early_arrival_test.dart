@@ -88,8 +88,12 @@ void main() {
     expect(trip, contains(
         'if (pickupAt != null && pickupAt.isAfter(DateTime.now()) && mounted) {'));
     expect(trip, contains('unawaited(showEarlyArrivalSheet('));
-    expect(trip, contains(': (_earlyWaitStart ?? _waitStartedAt),'),
+    // The reservation's time while it is ahead, then the server's clock
+    // (2026-12-25: a reopened app no longer restarts the wait).
+    expect(trip, contains(': _pickupWaitStart,'),
         reason: 'the bar and "Pasajero no llegó" wait for the pickup time');
+    expect(trip, contains(
+        'if (early != null && DateTime.now().isBefore(early)) return early;'));
     expect(trip, contains('at.difference(created).inMinutes < 3'),
         reason: 'a web booking "for now" is not a reservation');
     expect(trip, contains(': S.of(context).pickupBadgeReserved,'));

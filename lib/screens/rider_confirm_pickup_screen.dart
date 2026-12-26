@@ -26,6 +26,7 @@ import '../utils/free_wait.dart';
 import '../utils/mapbox_safe.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../utils/route_splice.dart';
+import '../utils/pickup_wait_clock.dart';
 import '../utils/server_time.dart';
 import '../utils/smooth_motion.dart';
 import '../widgets/neu_style.dart';
@@ -206,7 +207,20 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   Timer? _waitTimer;
   // Seconds elapsed since the driver arrived. Drives both the count-down
   // (while < _freeWaitSec) and the count-up (while >= _freeWaitSec).
+  // Always "now minus the wait's start" (owner 2026-12-25): it was a counter
+  // that began at 0 when this page opened and added 1 per tick, so closing
+  // and reopening the app gave a fresh 5:00 and time in the background was
+  // never counted.
   int _waitElapsedSec = 0;
+
+  /// The wait's start from the server's clock (pickup_wait_clock.dart):
+  /// the driver's arrival, or the reservation's time when he came early.
+  DateTime? _waitStart;
+
+  /// Until that read lands (or with a server that predates it): this page's
+  /// own opening.
+  final DateTime _openedAt = DateTime.now();
+  int _waitReads = 0;
 
   /// A reservation's pickup time while it is still ahead (owner 2026-11-03,
   /// like Lyft): the driver came early, the ring stays full and still until
@@ -402,7 +416,11 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
       if (!mounted || _driverStarted) return;
       final holdUntil = _waitStartsAt;
       if (holdUntil != null && DateTime.now().isBefore(holdUntil)) return;
-      setState(() => _waitElapsedSec++);
+      final elapsed =
+          pickupWaitElapsed(_waitStart ?? holdUntil ?? _openedAt);
+      if (elapsed != _waitElapsedSec) {
+        setState(() => _waitElapsedSec = elapsed);
+      }
     });
     unawaited(_loadReservationTime());
     unawaited(_loadPickupPin());
@@ -2157,24 +2175,38 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     }
   }
 
-  /// The poll payload carries no `scheduled_at`: ask the trip once.
+  /// The poll payload carries neither `scheduled_at` nor the wait's clock:
+  /// ask the trip. A miss asks again every 5 s (up to a minute) — without
+  /// the answer a reopened page would count from its own opening.
   Future<void> _loadReservationTime() async {
     final id = widget.tripId;
-    if (id == null) return;
+    if (id == null || _driverStarted || !mounted) return;
+    _waitReads++;
     try {
       final t = await ApiService.getTrip(id);
       if (!mounted) return;
       _takePlateState(t);
+      final now = DateTime.now();
+      final start = pickupWaitStartFrom(t, now: now);
       final at = parseServerTime(t['scheduled_at']);
-      if (at == null || !at.isAfter(DateTime.now())) return;
-      // The seconds that ticked before the answer came were not wait.
+      final early = at != null && at.isAfter(now);
       setState(() {
-        _waitStartsAt = at;
-        _waitElapsedSec = 0;
-        _earlySpanSec = at.difference(DateTime.now()).inSeconds;
+        if (start != null) _waitStart = start;
+        if (early) {
+          // The driver came early: nothing counts before the pickup time.
+          _waitStartsAt = at;
+          _waitElapsedSec = 0;
+          _earlySpanSec = at.difference(now).inSeconds;
+        } else if (start != null) {
+          _waitElapsedSec = pickupWaitElapsed(start, now: now);
+        }
       });
     } catch (e) {
       debugPrint('[RiderConfirmPickup] reservation time failed: $e');
+      if (_waitReads < 12) {
+        Future<void>.delayed(
+            const Duration(seconds: 5), _loadReservationTime);
+      }
     }
   }
 

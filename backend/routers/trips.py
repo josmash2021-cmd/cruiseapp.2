@@ -741,6 +741,10 @@ async def get_trip(
         if not was_offered:
             raise HTTPException(403, "Not authorized to view this trip")
     d = _trip_dict_for_user(trip, user)
+    # The pickup wait from the server's clock: a reopened app counts from
+    # the real arrival, never from when the screen opened (2026-12-25).
+    from services.pickup_wait import wait_fields
+    d.update(wait_fields(trip))
     # Enrich with driver + active-vehicle info so a RESUMED rider screen
     # (tracking / Find-My) shows the same data as the live flow — _trip_dict
     # carries no driver/vehicle columns, and the legacy users.vehicle_*

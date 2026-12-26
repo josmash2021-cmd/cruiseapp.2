@@ -2554,6 +2554,10 @@ async def _web_trip_status_payload(trip: Trip, db: AsyncSession) -> dict:
         "dropoff_lat": float(trip.dropoff_lat) if trip.dropoff_lat is not None else None,
         "dropoff_lng": float(trip.dropoff_lng) if trip.dropoff_lng is not None else None,
     }
+    # The pickup wait from the server's clock: a reloaded page counts from
+    # the real arrival, never from when the page first saw it (2026-12-25).
+    from services.pickup_wait import wait_fields
+    resp.update(wait_fields(trip))
 
     if trip.driver_id:
         # Fetch driver user

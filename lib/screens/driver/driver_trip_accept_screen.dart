@@ -71,6 +71,7 @@ import '../../widgets/offer_countdown_ring.dart';
 import '../../services/firebase_auth_recovery.dart';
 import '../../utils/fix_kinematics.dart';
 import '../../utils/free_wait.dart';
+import '../../utils/pickup_wait_clock.dart';
 import '../../utils/offer_metrics.dart';
 import '../../services/support_bubble_controller.dart';
 import 'waybill_screen.dart';
@@ -1036,6 +1037,56 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
   /// llegó" away until then.
   DateTime? _earlyWaitStart;
 
+  /// The pickup wait's start from the server's own clock (GET /trips/{id}
+  /// while "arrived" — lib/utils/pickup_wait_clock.dart). Owner 2026-12-25:
+  /// closing and reopening the app restarted the bar at a full 5:00, because
+  /// the only start it had was "when this screen first showed the wait".
+  DateTime? _serverWaitStart;
+  int _waitClockReads = 0;
+
+  /// What the wait bar, the no-show slider and the lock-screen card count
+  /// from: the reservation's time while it is still ahead, then the
+  /// server's clock, then — until that read lands — when "Llegué" went in
+  /// on this phone. Null before the driver arrives.
+  DateTime? get _pickupWaitStart {
+    final early = _earlyWaitStart;
+    if (early != null && DateTime.now().isBefore(early)) return early;
+    return _serverWaitStart ?? early ?? _waitStartedAt ?? _arrivedLocalAt;
+  }
+
+  void _applyWaitClock(Map<String, dynamic> t) {
+    final start = pickupWaitStartFrom(t);
+    if (start == null || !mounted) return;
+    final e = t['wait_elapsed_seconds'];
+    final at = parseServerTime(t['scheduled_at']);
+    setState(() {
+      _serverWaitStart = start;
+      // Still ahead: the panel names the booked time itself, to the minute.
+      if (e is num && e < 0 && at != null) _earlyWaitStart = at;
+    });
+    _syncIsland();
+  }
+
+  /// Asks the server for the wait's clock: after "Llegué" lands, on coming
+  /// back to the app, and when the first read of a reopened screen failed.
+  /// Keeps asking for a while — a miss must not leave a restarted bar.
+  Future<void> _refreshWaitClock() async {
+    if (!mounted || !_arrivedConfirmed || _rideStarted) return;
+    final run = ++_waitClockReads;
+    for (var attempt = 0; attempt < 6; attempt++) {
+      try {
+        final t = await ApiService.getTrip(widget.tripId);
+        if (!mounted || run != _waitClockReads) return;
+        _applyWaitClock(t);
+        if (pickupWaitStartFrom(t) != null) return;
+      } catch (e) {
+        debugPrint('[DriverTrip] wait clock read failed: $e');
+      }
+      await Future<void>.delayed(const Duration(seconds: 3));
+      if (!mounted || _rideStarted || run != _waitClockReads) return;
+    }
+  }
+
   // ── The driver's lock-screen card (owner-approved drawing 2026-11-09,
   // https://claude.ai/artifact/DoSsRsv83hW7ULJWJgoetK §5) ────────────────
   Timer? _islandTimer;
@@ -1063,7 +1114,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
         phase = 'waiting';
         // A reservation's wait counts from its pickup time (rule 57);
         // 10 free minutes on VIP, 5 on the rest (lib/utils/free_wait.dart).
-        final start = _earlyWaitStart ?? _waitStartedAt ?? _arrivedLocalAt;
+        final start = _pickupWaitStart;
         freeEnd = start?.add(
             Duration(minutes: freeWaitMinutesFor(widget.vehicleType)));
       } else {
@@ -1513,6 +1564,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
       if (!mounted) return;
       _applyStopWait(t);
       _applyReservationTime(t);
+      _applyWaitClock(t);
       int? asInt(dynamic v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}');
       final rating = t['rider_rating'];
       setState(() {
@@ -1536,6 +1588,8 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
       }
     } catch (e) {
       debugPrint('[DriverTrip] rider stats failed: $e');
+      // A screen reopened at the pickup still needs the wait's real start.
+      unawaited(_refreshWaitClock());
     }
   }
 
@@ -1690,6 +1744,8 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
       // both have been asleep: a cancel / reassign / completion from
       // dispatch lands now, not on the next tick.
       unawaited(_checkTripStatusNow());
+      // And the wait at the pickup is re-read from the server's clock.
+      unawaited(_refreshWaitClock());
     }
   }
 
@@ -2111,6 +2167,8 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
       return;
     }
     debugPrint('[Driver] arrived confirmed → $_fsDocId');
+    // The server stamped the arrival: count from its clock from here on.
+    unawaited(_refreshWaitClock());
     final pickupAt = _reservationPickupAt;
     if (pickupAt != null && pickupAt.isAfter(DateTime.now()) && mounted) {
       setState(() => _earlyWaitStart = pickupAt);
@@ -5335,6 +5393,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
       _arrivedSlidDone = true;
       _nearPickup = true;
       changed = true;
+      unawaited(_refreshWaitClock());
     }
     if (changed) {
       debugPrint('[DriverTrip] remote stage → $status (dispatch advanced the trip)');
@@ -6280,7 +6339,7 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
               // At the stop the free wait counts from "Llegué" there.
               waitStartedAt: _stopLegActive
                   ? _stopArrivedAt
-                  : (_earlyWaitStart ?? _waitStartedAt),
+                  : _pickupWaitStart,
               freeWaitSecs: _stopLegActive
                   ? kStopFreeWaitMinutes * 60
                   : freeWaitSecondsFor(widget.vehicleType),

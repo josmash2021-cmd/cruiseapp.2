@@ -1595,6 +1595,7 @@ from routers.admin_riders_no_id import router as admin_riders_no_id_router
 from routers.driver_levels import router as driver_levels_router
 from routers.driver_profile import router as driver_profile_router
 from routers.driver_waybill import router as driver_waybill_router
+from routers.driver_reservation_times import router as driver_reservation_times_router
 from routers.admin_rider_create import router as admin_rider_create_router
 from routers.admin_reschedule import router as admin_reschedule_router
 from routers.admin_drivers_list import router as admin_drivers_list_router
@@ -1648,6 +1649,7 @@ app.include_router(admin_riders_no_id_router)
 app.include_router(driver_levels_router)
 app.include_router(driver_profile_router)
 app.include_router(driver_waybill_router)
+app.include_router(driver_reservation_times_router)
 app.include_router(admin_rider_create_router)
 app.include_router(admin_reschedule_router)
 app.include_router(admin_drivers_list_router)
@@ -2540,10 +2542,15 @@ RESERVATION_GO_ONLINE_LEAD_MIN = 30
 # The confirm offer goes out when he has to leave: his drive to the pickup +
 # RESERVATION_LEAVE_MARGIN_MIN, never later than RESERVATION_OFFER_LATEST_MIN
 # before the pickup and never earlier than RESERVATION_OFFER_EARLIEST_MIN
-# (routers.dispatch.RESERVATION_CONFIRM_LEAD_MIN is that hour + 1 tick).
-RESERVATION_OFFER_EARLIEST_MIN = 60
+# (routers.dispatch.RESERVATION_CONFIRM_LEAD_MIN is that window + 1 tick).
+# Owner 2026-12-26: "siempre debe de guiarlo para que llegue 10 minutos
+# antes" — the margin went from 5 to 10, and the window from 60 to 90 so a
+# driver up to 80 minutes away is still told in time.
+RESERVATION_OFFER_EARLIEST_MIN = 90
 RESERVATION_OFFER_LATEST_MIN = 15
-RESERVATION_LEAVE_MARGIN_MIN = 5
+RESERVATION_LEAVE_MARGIN_MIN = 10
+# An offline holder is told to go online this long before he has to leave.
+RESERVATION_REMIND_BEFORE_LEAVE_MIN = 15
 RELEASED_OFFLINE = "released_offline"
 
 
@@ -2555,6 +2562,40 @@ def reservation_leave_lead(eta_min) -> float:
     return min(float(RESERVATION_OFFER_EARLIEST_MIN),
                max(float(RESERVATION_OFFER_LATEST_MIN),
                    float(eta_min) + RESERVATION_LEAVE_MARGIN_MIN))
+
+
+def reservation_go_online_copy(minutes_until, eta_min):
+    """(title_es, body_es, title_en, body_en) of the go-online reminder.
+    With his drive known it says how far he is and when to leave to be
+    there 10 minutes early; without it, only the deadline."""
+    until = max(1, int(round(minutes_until)))
+    keep = max(1, int(round(minutes_until - RESERVATION_GO_ONLINE_LEAD_MIN)))
+    # Close by, the 30-minute deadline is what counts, not his drive.
+    if (eta_min is None
+            or reservation_leave_lead(eta_min) <= RESERVATION_GO_ONLINE_LEAD_MIN):
+        return (
+            "Conéctate para mantener tu reserva",
+            f"Tu viaje reservado es en {until} minutos — conéctate en los "
+            f"próximos {keep} minutos para conservarlo.",
+            "Go online to keep your reservation",
+            f"Your reserved ride is in {until} minutes — go online within the "
+            f"next {keep} minutes to keep it.",
+        )
+    drive = max(1, int(round(eta_min)))
+    leave_in = int(round(minutes_until - reservation_leave_lead(eta_min)))
+    early = RESERVATION_LEAVE_MARGIN_MIN
+    if leave_in <= 1:
+        es_when, en_when = "Sal ahora", "Leave now"
+    else:
+        es_when, en_when = f"Sal en {leave_in} minutos", f"Leave in {leave_in} minutes"
+    return (
+        "Conéctate: tu reserva es pronto",
+        f"Tu viaje reservado es en {until} minutos y estás a {drive} min de la "
+        f"recogida. Conéctate ya. {es_when} para llegar {early} minutos antes.",
+        "Go online: your reservation is soon",
+        f"Your reserved ride is in {until} minutes and you are {drive} min from "
+        f"the pickup. Go online now. {en_when} to be there {early} minutes early.",
+    )
 
 
 async def _minutes_to_pickup(driver, trip):
@@ -2694,12 +2735,19 @@ async def _reservation_confirm_step(db, trip, driver, now, minutes_until,
             DispatchOffer.driver_id == driver.id,
         ).order_by(DispatchOffer.id.desc())
     )).scalars().all()
+    # The offer to leave comes AFTER he took the ride: an offer of his from
+    # before the take (one he let run out, then took the ride on the board)
+    # is not the confirm, and must not hand the ride back the moment he
+    # holds it. The take leaves an accepted row; older rows are history.
+    # By row id, not by clock: ids only grow.
+    taken_id = max((o.id for o in rows if o.status == "accepted"), default=0)
     confirm = next(
         (o for o in rows
          # "canceled" = an attempt that failed to go out (below)
          if o.status not in ("accepted", RELEASED_OFFLINE, "canceled", "removed_by_panel")
          and o.created_at is not None
-         and _aware(o.created_at) >= window_start),
+         and _aware(o.created_at) >= window_start
+         and o.id > taken_id),
         None,
     )
     if confirm is None and not due:
@@ -2972,40 +3020,52 @@ async def _dispatch_reserved_scheduled_rides(db, now):
             continue
 
         # --------------------------------------------------
-        # "Go online" reminder — 15 min BEFORE the 30-minute deadline (45 min
-        # out), once, and only to a driver who is not online yet.
+        # "Go online" reminder — once, to a driver who is not online yet,
+        # 15 min before he has to be online: the 30-minute deadline, or
+        # earlier when he is far and has to LEAVE before it to be there 10
+        # minutes early (owner 2026-12-26; before: always at 45 min out, too
+        # late for a driver 40 minutes away). Close by or drive unknown:
+        # 45 min out, as before.
         # --------------------------------------------------
         lead = RESERVATION_GO_ONLINE_LEAD_MIN
-        if (lead + 13 <= minutes_until <= lead + 17
-                and trip.reminder_sent_at is None and not driver.is_online):
-            trip.reminder_sent_at = now
-            await db.commit()
-            # No clock time in the copy: sched_at is UTC and the server has
-            # no per-driver timezone (1:40 PM Miami went out as "05:40 PM").
-            if driver.fcm_token:
-                try:
-                    _send_fcm_push(
-                        token=driver.fcm_token,
-                        title="Conéctate para mantener tu reserva",
-                        body="Tu viaje reservado es en 45 minutos — conéctate en los próximos 15 minutos para conservarlo.",
-                        title_en="Go online to keep your reservation",
-                        body_en="Your reserved ride is in 45 minutes — go online within the next 15 minutes to keep it.",
-                        locale=user_lang(driver),
-                        data={
-                            "type": "scheduled_reminder",
-                            "trip_id": str(trip.id),
-                            "reminder": "go_online",
-                        },
-                    )
-                except Exception as _fcm_err:
-                    logging.warning(
-                        "[Reserved] FCM go-online reminder failed trip=%d: %s",
-                        trip.id, _fcm_err,
-                    )
-            logging.info(
-                "[Reserved] go-online reminder sent to driver %d for trip %d (%.0f min out)",
-                driver.id, trip.id, minutes_until,
-            )
+        if (trip.reminder_sent_at is None and not driver.is_online
+                and lead + 5 <= minutes_until
+                <= RESERVATION_OFFER_EARLIEST_MIN
+                + RESERVATION_REMIND_BEFORE_LEAVE_MIN + 2):
+            eta_min = await _minutes_to_pickup(driver, trip)
+            # Online by: when he has to leave, never later than the deadline.
+            go_by = max(reservation_leave_lead(eta_min), float(lead))
+            if minutes_until <= go_by + RESERVATION_REMIND_BEFORE_LEAVE_MIN + 2:
+                trip.reminder_sent_at = now
+                await db.commit()
+                es_title, es_body, en_title, en_body = reservation_go_online_copy(
+                    minutes_until, eta_min)
+                # No clock time in the copy: sched_at is UTC and the server has
+                # no per-driver timezone (1:40 PM Miami went out as "05:40 PM").
+                if driver.fcm_token:
+                    try:
+                        _send_fcm_push(
+                            token=driver.fcm_token,
+                            title=es_title, body=es_body,
+                            title_en=en_title, body_en=en_body,
+                            locale=user_lang(driver),
+                            data={
+                                "type": "scheduled_reminder",
+                                "trip_id": str(trip.id),
+                                "reminder": "go_online",
+                            },
+                        )
+                    except Exception as _fcm_err:
+                        logging.warning(
+                            "[Reserved] FCM go-online reminder failed trip=%d: %s",
+                            trip.id, _fcm_err,
+                        )
+                logging.info(
+                    "[Reserved] go-online reminder sent to driver %d for trip %d "
+                    "(%.0f min out, drive %s min)",
+                    driver.id, trip.id, minutes_until,
+                    "?" if eta_min is None else round(eta_min),
+                )
 
         # Past -5 the reminder loop's no-show cancel owns the trip.
         if minutes_until > RESERVATION_OFFER_EARLIEST_MIN or minutes_until < -5:
@@ -3026,7 +3086,7 @@ async def _dispatch_reserved_scheduled_rides(db, now):
 
         # --------------------------------------------------
         # Online → the confirm offer when it is time to leave (his drive to
-        # the pickup + 5 min, 15 to 60 min out): accept starts the ride,
+        # the pickup + 10 min, 15 to 90 min out): accept starts the ride,
         # reject or no answer hands it back.
         # --------------------------------------------------
         leave_lead = reservation_leave_lead(await _minutes_to_pickup(driver, trip))

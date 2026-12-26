@@ -78,10 +78,11 @@ _ACTIVE_TRIP_STATUSES = [
 # A reservation its driver holds, not started yet.
 _RESERVATION_HELD = ("scheduled_accepted", "scheduled_active")
 
-# The confirm offer goes out when the holder has to leave, at most 1 hour
-# before pickup (main.reservation_leave_lead, owner 2026-12-10 "como Lyft"),
-# plus a minute for the dispatcher's once-a-minute tick.
-RESERVATION_CONFIRM_LEAD_MIN = 61
+# The confirm offer goes out when the holder has to leave, at most 90 min
+# before pickup (main.reservation_leave_lead, owner 2026-12-10 "como Lyft";
+# 60 until 2026-12-26, when the owner asked that he always be guided to
+# arrive 10 minutes early), plus a minute for the once-a-minute tick.
+RESERVATION_CONFIRM_LEAD_MIN = 91
 
 
 def _as_utc(dt):

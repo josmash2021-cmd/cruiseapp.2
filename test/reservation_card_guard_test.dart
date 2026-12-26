@@ -23,7 +23,9 @@ void main() {
     expect(offline, contains('s.reservedRideTitle('));
     // "como Lyft" (owner 2026-12-10): online 30 min before, not 1 hour.
     expect(offline,
-        contains('s.goOnlineBy(fmt.format(at.subtract(kReservationGoOnlineLead)))'));
+        // The time follows his distance (ReservationGuide, 2026-12-26); 30
+        // min before is what it prints until the server answers.
+        contains("fmt.format(ReservationGuide.goOnlineBy(r['id'], at))"));
     expect(read('lib/utils/reservation_times.dart'),
         contains('const Duration kReservationGoOnlineLead = Duration(minutes: 30);'));
     expect(offline, contains('Color(0xFFE8C547)'));

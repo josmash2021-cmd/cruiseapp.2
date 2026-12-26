@@ -4,6 +4,20 @@ import 'app_localizations.dart';
 /// Driver navigation strings kept in their own file. Use like any other:
 /// `S.of(context).speedLimitSignLines`.
 extension NavStrings on S {
+  // ── A reservation's times follow the driver's distance (owner
+  //    2026-12-26: "siempre debe de guiarlo para que llegue 10 minutos
+  //    antes") ──
+
+  /// Under "Conéctate antes de las…" when he is far: "Estás a 48 min. Sal a
+  /// las 9:50 AM para llegar 10 min antes."
+  String resLeaveBy(int driveMin, String leaveTime, int earlyMin) => isSpanish
+      ? 'Estás a $driveMin min. Sal a las $leaveTime para llegar $earlyMin min antes.'
+      : 'You are $driveMin min away. Leave at $leaveTime to be there $earlyMin min early.';
+
+  /// The same, short, for the one-line gold card.
+  String resLeaveByShort(String leaveTime) =>
+      isSpanish ? 'Sal a las $leaveTime' : 'Leave at $leaveTime';
+
   /// The words on the speed-limit sign above the mph box (owner
   /// 2026-12-11), one entry per line — the US sign reads SPEED / LIMIT.
   List<String> get speedLimitSignLines =>

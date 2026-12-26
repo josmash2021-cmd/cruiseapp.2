@@ -11,10 +11,10 @@ import '../../l10n/app_localizations.dart';
 import '../../services/api_service.dart';
 import '../../services/haptic_service.dart';
 import '../../services/notification_service.dart';
+import '../../services/reservation_guide.dart';
 import '../../services/scheduled_board_watcher.dart';
 import '../../utils/friendly_load_error.dart';
 import '../../utils/name_helper.dart' as nh;
-import '../../utils/reservation_times.dart';
 import '../../utils/server_time.dart';
 import '../../utils/vehicle_tier_style.dart';
 import '../../data/cruise_ports.dart' show cruiseLineFromAddress;
@@ -134,6 +134,9 @@ class _MyReservationsPageState extends State<MyReservationsPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     NotificationService.scheduledRideRefreshNotifier.addListener(_onBoard);
+    // "Conéctate antes de…" follows his distance, read again every minute.
+    ReservationGuide.watch();
+    ReservationGuide.changed.addListener(_onGuide);
     // Live board: a change anywhere refreshes this page at once.
     ScheduledBoardWatcher.acquire();
     // "en 3 h 25 min" keeps counting.
@@ -148,12 +151,18 @@ class _MyReservationsPageState extends State<MyReservationsPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     NotificationService.scheduledRideRefreshNotifier.removeListener(_onBoard);
+    ReservationGuide.changed.removeListener(_onGuide);
+    ReservationGuide.unwatch();
     ScheduledBoardWatcher.release();
     _clock?.cancel();
     super.dispose();
   }
 
   void _onBoard() => unawaited(_load());
+
+  void _onGuide() {
+    if (mounted) setState(() {});
+  }
 
   /// Back from the background: the live board signal may have been asleep
   /// (or its listener dropped) — read the list again.
@@ -652,7 +661,7 @@ class _MyReservationsPageState extends State<MyReservationsPage>
                 : (at == null
                     ? ''
                     : s.goOnlineBy(
-                        _time(at.subtract(kReservationGoOnlineLead)))),
+                        _time(ReservationGuide.goOnlineBy(t['id'], at)))),
             style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.88), fontSize: 15),
           ),

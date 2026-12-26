@@ -3274,6 +3274,30 @@ class ApiService {
     return null;
   }
 
+  /// When the driver has to be online and leave for each reservation he
+  /// holds, measured from where he is (GET /driver-reservations/times, owner
+  /// 2026-12-26). Null when it could not be read: the caller keeps what it
+  /// had. Never feeds the circuit breaker — an extra, not a trip call.
+  static Future<Map<String, dynamic>?> getReservationTimes(
+      {double? lat, double? lng}) async {
+    try {
+      final h = await _authHeaders();
+      final q = lat != null && lng != null
+          ? '?lat=${lat.toStringAsFixed(5)}&lng=${lng.toStringAsFixed(5)}'
+          : '';
+      final res = await _client
+          .get(Uri.parse('$_baseUrl/driver-reservations/times$q'), headers: h)
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final body = jsonDecode(res.body);
+        return body is Map<String, dynamic> ? body : null;
+      }
+    } catch (e) {
+      debugPrint('[ApiService] getReservationTimes failed: $e');
+    }
+    return null;
+  }
+
   /// One trip's waybill (GET /trips/{id}/waybill, owner 2026-12-14: every
   /// trip has one). The trip's driver gets the licence on file; the rider's
   /// copy never carries it. Null when it could not be read.

@@ -86,7 +86,7 @@ _HISTORY = timedelta(days=30)          # Completadas / Canceladas
 _SOON = timedelta(hours=3)             # "sale en menos de 3 h"
 _PILL_AHEAD = timedelta(hours=6)       # "Debe conectarse antes de …" only this close
 _ONLINE_LEAD = timedelta(minutes=30)   # main.py RESERVATION_GO_ONLINE_LEAD_MIN
-_CONFIRM_WINDOW = timedelta(minutes=61)  # routers.dispatch.RESERVATION_CONFIRM_LEAD_MIN
+_CONFIRM_WINDOW = timedelta(minutes=91)  # routers.dispatch.RESERVATION_CONFIRM_LEAD_MIN
 _ROWS_MAX = 300
 
 _DOW_FULL = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")

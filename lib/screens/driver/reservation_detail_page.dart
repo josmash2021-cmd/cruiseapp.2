@@ -8,7 +8,9 @@ import '../../config/page_transitions.dart';
 import '../../l10n/app_localizations.dart';
 import '../../services/api_service.dart';
 import '../../services/haptic_service.dart';
+import '../../l10n/nav_strings.dart';
 import '../../services/notification_service.dart';
+import '../../services/reservation_guide.dart';
 import '../../utils/name_helper.dart' as nh;
 import '../../utils/reservation_times.dart';
 import '../../utils/server_time.dart';
@@ -207,12 +209,21 @@ class _ReservationDetailPageState extends State<ReservationDetailPage>
       WidgetsBinding.instance.addObserver(this);
       NotificationService.scheduledRideRefreshNotifier.addListener(_onBoard);
     }
+    // "Conéctate antes de…" follows his distance, read again every minute.
+    ReservationGuide.watch();
+    ReservationGuide.changed.addListener(_onGuide);
+  }
+
+  void _onGuide() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     NotificationService.scheduledRideRefreshNotifier.removeListener(_onBoard);
+    ReservationGuide.changed.removeListener(_onGuide);
+    ReservationGuide.unwatch();
     super.dispose();
   }
 
@@ -592,7 +603,8 @@ class _ReservationDetailPageState extends State<ReservationDetailPage>
   /// The "More info" page [sub], built for [at] (the pickup time).
   Widget _buildSub(S s, _ResSub sub, DateTime? at, bool isEs, double bottom) {
     String t(DateTime? d) => d == null ? '—' : _time(d);
-    final goBy = at?.subtract(kReservationGoOnlineLead);
+    final goBy =
+        at == null ? null : ReservationGuide.goOnlineBy(_r['id'], at);
     final cancelBy = at?.subtract(kReservationCancelLead);
     final lead = at == null ? null : _subLead(s, at, isEs);
     final back = _disc(Icons.arrow_back_rounded, _closeSub,
@@ -610,7 +622,8 @@ class _ReservationDetailPageState extends State<ReservationDetailPage>
             title: s.goOnlineBy(t(goBy)),
             // The server's reminder goes out 15 min before that deadline,
             // only to a driver still offline (main.py).
-            body: s.resHowStep1Body(t(at?.subtract(kReservationReminderLead))),
+            body: s.resHowStep1Body(t(goBy?.subtract(
+                kReservationReminderLead - kReservationGoOnlineLead))),
           ),
           // When it is his time to leave the reservation comes in as an offer
           // to confirm (owner 2026-11-03; "como Lyft" 2026-12-10): accept
@@ -925,7 +938,10 @@ class _ReservationDetailPageState extends State<ReservationDetailPage>
   Widget _buildMain(S s, bool isEs, double bottom) {
     final r = _r;
     final at = parseServerTime(r['scheduled_at']);
-    final goBy = at?.subtract(kReservationGoOnlineLead);
+    final goBy = at == null ? null : ReservationGuide.goOnlineBy(r['id'], at);
+    // Far from the pickup: how far, and when to leave to be there early.
+    final guide = ReservationGuide.of(r['id']);
+    final leaveAt = at == null ? null : ReservationGuide.leaveAt(r['id'], at);
     final fare = (r['fare'] as num?)?.toDouble() ?? 0;
     final rider = nh.shortName((r['rider_name'] ?? '').toString());
     final firstName = rider.split(' ').first;
@@ -1033,7 +1049,9 @@ class _ReservationDetailPageState extends State<ReservationDetailPage>
         if (goBy != null)
           _step(
             title: s.goOnlineBy(_time(goBy)),
-            sub: s.resDetailGoOnlineSub,
+            sub: leaveAt != null && guide?.driveMinutes != null
+                ? '${s.resLeaveBy(guide!.driveMinutes!, _time(leaveAt), guide.arriveEarlyMinutes)}\n${s.resDetailGoOnlineSub}'
+                : s.resDetailGoOnlineSub,
             last: false,
             dottedBelow: true,
           ),

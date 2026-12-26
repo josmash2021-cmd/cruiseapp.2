@@ -246,6 +246,55 @@ async def test_go_online_reminder_sent_exactly_once(
     assert len(reminders) == 1, f"reminder re-sent: {fcm_spy}"
 
 
+async def test_a_far_offline_driver_is_reminded_before_he_has_to_leave(
+    db, test_rider, test_driver, fcm_spy, monkeypatch
+):
+    """Owner 2026-12-26: "siempre debe de guiarlo para que llegue 10 minutos
+    antes". 50 minutes away he has to leave 60 min out, so the reminder goes
+    15 min before that — not at 45 min out, when he is already late — and it
+    says how far he is and when to leave."""
+    rider, _ = test_rider
+    driver, _ = test_driver
+    driver.is_online = False
+    driver.fcm_token = "tok"
+
+    async def _far(d, t):
+        return 50.0
+    monkeypatch.setattr(main, "_minutes_to_pickup", _far)
+
+    trip = _reserved_trip(rider.id, driver.id, minutes_out=80)
+    db.add(trip)
+    await db.commit()
+    await _run_pass(db)
+    await db.refresh(trip)
+    assert trip.reminder_sent_at is None, "80 min out: 20 min before leaving, not yet"
+
+    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=75)
+    await db.commit()
+    await _run_pass(db)
+    await db.refresh(trip)
+    assert trip.reminder_sent_at is not None
+    sent = [c for c in fcm_spy if c["data"].get("reminder") == "go_online"]
+    assert len(sent) == 1, fcm_spy
+    await db.refresh(trip)
+    assert trip.status == "scheduled_accepted" and trip.driver_id == driver.id
+
+
+def test_the_reminder_says_when_to_leave_to_be_10_minutes_early():
+    es_t, es_b, en_t, en_b = main.reservation_go_online_copy(75, 50)
+    assert "50 min" in es_b and "Sal en 15 minutos" in es_b and "10 minutos antes" in es_b
+    assert "50 min" in en_b and "Leave in 15 minutes" in en_b and "10 minutes early" in en_b
+    _, late_es, _, late_en = main.reservation_go_online_copy(58, 50)
+    assert "Sal ahora" in late_es and "Leave now" in late_en
+    # Close by or drive unknown: the 30-minute deadline, as before.
+    for eta in (None, 8):
+        _, es, _, en = main.reservation_go_online_copy(45, eta)
+        assert "próximos 15 minutos" in es and "next 15 minutes" in en
+        assert "Sal " not in es
+    for text in (es_t, es_b, en_t, en_b):
+        assert "dispatch" not in text.lower() and "despacho" not in text.lower()
+
+
 async def test_unclaimed_scheduled_ride_untouched(
     db, test_rider, test_driver, fcm_spy
 ):

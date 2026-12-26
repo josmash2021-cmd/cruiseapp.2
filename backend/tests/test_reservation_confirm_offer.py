@@ -800,11 +800,61 @@ async def test_a_failed_send_leaves_no_live_row_behind(
 
 # ── When the offer goes out: when he has to leave (owner 2026-12-10) ──
 
-def test_the_leave_time_is_his_drive_plus_5_between_15_and_60():
-    assert main.reservation_leave_lead(5) == 15, "never later than 15 min before"
-    assert main.reservation_leave_lead(20) == 25
-    assert main.reservation_leave_lead(70) == 60, "never earlier than 1 hour"
+def test_the_leave_time_is_his_drive_plus_10_between_15_and_90():
+    """Owner 2026-12-26: "siempre debe de guiarlo para que llegue 10 minutos
+    antes" (it was his drive + 5, at most 1 hour before)."""
+    assert main.reservation_leave_lead(3) == 15, "never later than 15 min before"
+    assert main.reservation_leave_lead(20) == 30
+    assert main.reservation_leave_lead(50) == 60
+    assert main.reservation_leave_lead(70) == 80, "a far driver is told in time"
+    assert main.reservation_leave_lead(120) == 90, "never earlier than 90 min"
     assert main.reservation_leave_lead(None) == 30, "drive unknown: the go-online deadline"
+
+
+def test_the_confirm_window_covers_the_earliest_offer():
+    from routers import dispatch as D, admin_reservations as AR
+    assert D.RESERVATION_CONFIRM_LEAD_MIN == main.RESERVATION_OFFER_EARLIEST_MIN + 1
+    assert AR._CONFIRM_WINDOW == timedelta(minutes=D.RESERVATION_CONFIRM_LEAD_MIN)
+
+
+async def test_a_driver_70_minutes_away_is_offered_it_80_minutes_out(
+        db, test_rider, test_driver, no_expiry_timer, long_drive):
+    rider, _ = test_rider
+    driver, _ = test_driver
+    long_drive["min"] = 70.0
+    trip = await _held(db, rider, driver, minutes_out=84)
+    await _run_pass(db)
+    assert await _pending_confirm(db, trip) == [], "84 min out: not his time yet"
+
+    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=79, seconds=50)
+    await db.commit()
+    await _run_pass(db)
+    assert len(await _pending_confirm(db, trip)) == 1
+
+
+async def test_an_offer_from_before_he_took_it_is_not_the_confirm(
+        db, test_rider, test_driver, no_expiry_timer, long_drive):
+    """He let an offer run out, then took the ride on the board: that old
+    row must not read as "the confirm he did not answer" and hand the ride
+    back the moment he holds it."""
+    rider, _ = test_rider
+    driver, _ = test_driver
+    long_drive["min"] = 5.0
+    driver.is_online = True
+    driver.last_active_at = datetime.now(timezone.utc)
+    trip = _trip(rider.id, driver.id, 70)
+    db.add(trip)
+    await db.commit()
+    await db.refresh(trip)
+    db.add(DispatchOffer(trip_id=trip.id, driver_id=driver.id, status="expired"))
+    await db.commit()
+    db.add(DispatchOffer(trip_id=trip.id, driver_id=driver.id, status="accepted"))
+    await db.commit()
+
+    await _run_pass(db)
+
+    await db.refresh(trip)
+    assert trip.status == "scheduled_accepted" and trip.driver_id == driver.id
 
 
 async def test_a_driver_5_minutes_away_waits_until_15_minutes_out(
@@ -827,18 +877,18 @@ async def test_a_driver_5_minutes_away_waits_until_15_minutes_out(
     assert offer.status == "pending"
 
 
-async def test_a_driver_20_minutes_away_gets_it_25_minutes_out(
+async def test_a_driver_20_minutes_away_gets_it_30_minutes_out(
         db, test_rider, test_driver, no_expiry_timer, long_drive):
     rider, _ = test_rider
     driver, _ = test_driver
     long_drive["min"] = 20.0
-    trip = await _held(db, rider, driver, minutes_out=27)
+    trip = await _held(db, rider, driver, minutes_out=32)
     await _run_pass(db)
     pending = (await db.execute(select(DispatchOffer).where(
         DispatchOffer.trip_id == trip.id, DispatchOffer.status == "pending"))).scalars().all()
     assert pending == []
 
-    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=24)
+    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=29)
     await db.commit()
     await _run_pass(db)
     await _confirm_offer(db, trip, driver)
@@ -977,7 +1027,7 @@ async def test_the_distance_still_wins_when_it_asks_for_more(
     await set_pinned_lead(db, trip.id, 30)
     await db.commit()
     await _run_pass(db)
-    assert len(await _pending_confirm(db, trip)) == 1, "40 min away leaves 45 min out"
+    assert len(await _pending_confirm(db, trip)) == 1, "40 min away leaves 50 min out"
 
 
 async def test_a_bad_fixed_time_is_ignored(db):

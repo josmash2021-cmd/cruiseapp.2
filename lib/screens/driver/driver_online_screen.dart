@@ -34,6 +34,7 @@ import '../../widgets/neu_style.dart';
 import '../../widgets/glass_style.dart';
 import '../../widgets/glass_notification_banner.dart';
 import '../../widgets/animated_count_badge.dart';
+import '../../services/reservation_guide.dart';
 import '../../services/scheduled_board_watcher.dart';
 import '../../services/rider_heat_watcher.dart';
 import '../../widgets/offer_countdown_ring.dart';
@@ -839,6 +840,23 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
   /// gold card on the offline sheet. Null = none; the card fades away.
   Map<String, dynamic>? _nextReservation;
 
+  /// While he holds a reservation, "Conéctate antes de…" on its gold card
+  /// follows his distance (ReservationGuide, read again every minute).
+  bool _guideWatching = false;
+
+  void _syncReservationGuide() {
+    final want = _nextReservation != null;
+    if (want == _guideWatching) return;
+    _guideWatching = want;
+    if (want) {
+      ReservationGuide.watch();
+    } else {
+      ReservationGuide.unwatch();
+    }
+  }
+
+  void _onReservationGuide() => _setState(() {});
+
   /// Its callout on the map was tapped: the callout turns gold and the
   /// "Scheduled Ride" card takes the sheet's place (owner 2026-11-05). Reset
   /// when the reservation changes or goes.
@@ -1490,6 +1508,7 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
         .addListener(_onScheduledRidePush);
     // Live board: a booking anywhere refreshes this screen at once.
     ScheduledBoardWatcher.acquire();
+    ReservationGuide.changed.addListener(_onReservationGuide);
     // Live heat: riders building a trip, on this map.
     _heatAttach();
     _startScheduledPoll();
@@ -2359,6 +2378,11 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
     NotificationService.scheduledRideRefreshNotifier
         .removeListener(_onScheduledRidePush);
     ScheduledBoardWatcher.release();
+    ReservationGuide.changed.removeListener(_onReservationGuide);
+    if (_guideWatching) {
+      _guideWatching = false;
+      ReservationGuide.unwatch();
+    }
     _heatDetach();
     DriverOnlineScreen.shiftEndedNotifier.removeListener(_onShiftEndedPush);
     DriverOnlineScreen.assignedTripNotifier

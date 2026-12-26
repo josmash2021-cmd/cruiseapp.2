@@ -2595,7 +2595,8 @@ extension _DriverOnlineOfflineChrome on _DriverOnlineScreenState {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    s.goOnlineBy(fmt.format(at.subtract(kReservationGoOnlineLead))),
+                    s.goOnlineBy(
+                        fmt.format(ReservationGuide.goOnlineBy(r['id'], at))),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

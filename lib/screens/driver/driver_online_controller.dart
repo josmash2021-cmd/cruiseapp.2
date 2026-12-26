@@ -3358,6 +3358,7 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
             if (next?['id'] != _nextReservation?['id']) _resvCardOpen = false;
             _nextReservation = next;
           });
+          _syncReservationGuide();
         }
       }
     } catch (_) {}

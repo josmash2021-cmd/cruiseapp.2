@@ -35,13 +35,19 @@ void main() {
 
   test('the rating backdrops are one still per screen, not per keyboard frame',
       () {
-    for (final p in [
-      'lib/screens/rider_rating_screen.dart',
-      'lib/screens/driver/driver_rate_rider_screen.dart',
-    ]) {
-      expect(read(p), contains('height: MediaQuery.sizeOf(context).height,'),
-          reason: p);
-    }
+    expect(read('lib/screens/rider_rating_screen.dart'),
+        contains('height: MediaQuery.sizeOf(context).height,'));
+    // The driver's end-of-trip page (2026-12-25) no longer has a full-screen
+    // backdrop: its still is the route on top, in a box of fixed height that
+    // the keyboard cannot resize, drawn only once the route has answered
+    // (the camera follows the route — drawing before it bought a second
+    // still).
+    final end = read('lib/screens/driver/driver_rate_rider_screen.dart');
+    expect(end, contains('height: _kMapH,'));
+    expect(end, contains('holdForRoute: true,'));
+    expect(end, isNot(contains('StaticRoutePreview(')));
+    expect(end, isNot(contains('MapWidget')),
+        reason: 'never a second live map here');
     expect(read('lib/widgets/static_route_preview.dart'),
         contains('if (box.maxHeight < 24 || box.maxWidth < 24) {'),
         reason: 'a collapsed card buys no still');

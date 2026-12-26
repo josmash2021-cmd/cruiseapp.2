@@ -2525,6 +2525,13 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
             fare: widget.fare,
             dropoffLat: _dropoffLL.latitude,
             dropoffLng: _dropoffLL.longitude,
+            // The rest of the trip, for the end page's route and rail.
+            pickupLat: widget.pickupLatLng.latitude,
+            pickupLng: widget.pickupLatLng.longitude,
+            pickupAddress: _pickupAddr,
+            dropoffAddress: _dropoffAddr,
+            stopLat: _stopLatLng?.latitude,
+            stopLng: _stopLatLng?.longitude,
           ),
           transitionsBuilder: (_, anim, __, child) => FadeTransition(
             opacity: CurvedAnimation(parent: anim, curve: Curves.easeInOutCubic),
@@ -2648,6 +2655,13 @@ class _DriverTripAcceptScreenState extends State<DriverTripAcceptScreen>
             fare: widget.fare,
             dropoffLat: _dropoffLL.latitude,
             dropoffLng: _dropoffLL.longitude,
+            // The rest of the trip, for the end page's route and rail.
+            pickupLat: widget.pickupLatLng.latitude,
+            pickupLng: widget.pickupLatLng.longitude,
+            pickupAddress: _pickupAddr,
+            dropoffAddress: _dropoffAddr,
+            stopLat: _stopLatLng?.latitude,
+            stopLng: _stopLatLng?.longitude,
           ),
           transitionsBuilder: (_, anim, __, child) => FadeTransition(
             opacity: CurvedAnimation(parent: anim, curve: Curves.easeInOutCubic),

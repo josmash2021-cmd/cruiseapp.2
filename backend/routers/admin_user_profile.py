@@ -253,6 +253,27 @@ async def admin_user_notes(user_id: int, db: AsyncSession = Depends(get_db)):
     return {"notes": _load_notes(row)}
 
 
+async def append_profile_note(db: AsyncSession, user_id: int, text: str) -> list[dict]:
+    """Put one note on top of a person's team notes and return the list.
+
+    No commit: it joins the caller's transaction (the panel's own "add note"
+    below, and a driver's report about a rider — routers/driver_trip_report.py).
+    """
+    key = _notes_key(user_id)
+    row = (await db.execute(
+        select(AppConfig).where(AppConfig.key == key).with_for_update()
+    )).scalar_one_or_none()
+    notes = _load_notes(row)
+    notes.insert(0, {"text": text, "at": datetime.now(timezone.utc).isoformat()})
+    notes = notes[:_NOTES_MAX]
+    value = json.dumps(notes, ensure_ascii=False)
+    if row is None:
+        db.add(AppConfig(key=key, value=value, description="Notas del equipo (panel)"))
+    else:
+        row.value = value
+    return notes
+
+
 class NoteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=1000)
@@ -266,18 +287,7 @@ async def admin_add_user_note(user_id: int, body: NoteIn, db: AsyncSession = Dep
     exists = (await db.execute(select(User.id).where(User.id == user_id))).scalar_one_or_none()
     if exists is None:
         raise HTTPException(404, "User not found")
-    key = _notes_key(user_id)
-    row = (await db.execute(
-        select(AppConfig).where(AppConfig.key == key).with_for_update()
-    )).scalar_one_or_none()
-    notes = _load_notes(row)
-    notes.insert(0, {"text": text, "at": datetime.now(timezone.utc).isoformat()})
-    notes = notes[:_NOTES_MAX]
-    value = json.dumps(notes, ensure_ascii=False)
-    if row is None:
-        db.add(AppConfig(key=key, value=value, description="Notas del equipo (panel)"))
-    else:
-        row.value = value
+    notes = await append_profile_note(db, user_id, text)
     await db.commit()
     _security_audit_log("ADMIN_PROFILE_NOTE", "admin", f"user_id={user_id} len={len(text)}")
     return {"notes": notes}

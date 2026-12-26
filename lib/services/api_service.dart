@@ -5120,6 +5120,37 @@ class ApiService {
     return _parse(res);
   }
 
+  /// The driver's report about the rider of a trip he just finished (the
+  /// end-of-trip page, under 3 stars): `POST /trips/{id}/driver-report`.
+  /// Returns the HTTP status and the server's `detail` — 200 stored, 409
+  /// `already_reported` (it is there already) or `trip_not_finished` (the
+  /// completion has not landed yet). Throws only when no answer came.
+  static Future<({int status, String detail})> reportTripRider({
+    required int tripId,
+    required String text,
+    int? stars,
+  }) async {
+    final h = await _authHeaders();
+    h['Content-Type'] = 'application/json';
+    final res = await _client
+        .post(
+          Uri.parse('$_baseUrl/trips/$tripId/driver-report'),
+          headers: h,
+          body: jsonEncode({
+            'text': text,
+            if (stars != null) 'stars': stars,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (res.statusCode == 401) _signal401(res);
+    var detail = '';
+    try {
+      final m = jsonDecode(res.body);
+      if (m is Map) detail = '${m['detail'] ?? ''}';
+    } catch (_) {}
+    return (status: res.statusCode, detail: detail);
+  }
+
   /// Get ratings for a user.
   static Future<Map<String, dynamic>> getUserRatings(int userId) async {
     final h = await _authHeaders();

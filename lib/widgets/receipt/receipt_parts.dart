@@ -625,6 +625,17 @@ class ReceiptRouteMap extends StatefulWidget {
     this.stops = const [],
     this.chip = '',
     this.loadNetwork = true,
+    this.fitPadding,
+    this.background = _navy,
+    this.fadeTo = kReceiptCard,
+    this.fadeHeight = 34,
+    this.lineWidth = 3.6,
+    this.ringSize = 20,
+    this.pickupDot = true,
+    this.holdForRoute = false,
+    this.streetsFilter = kTierNavyStreets,
+    this.streetsDim = 0.30,
+    this.straightLineFallback = true,
   });
 
   final LatLng pickup;
@@ -633,6 +644,43 @@ class ReceiptRouteMap extends StatefulWidget {
   final String chip;
   final bool loadNetwork;
 
+  // What follows is for the pages that are not the receipt card (the
+  // driver's end-of-trip page draws this same map as its top); every
+  // default is the receipt's own look.
+
+  /// Room kept around the route. Null = the receipt's.
+  final EdgeInsets? fitPadding;
+
+  /// What shows before the streets arrive, and if they never do.
+  final Color background;
+
+  /// The colour the map's bottom edge melts into, and over how many points.
+  final Color fadeTo;
+  final double fadeHeight;
+
+  /// The route line's width and the end rings' size.
+  final double lineWidth;
+  final double ringSize;
+
+  /// The dot inside the pickup's ring.
+  final bool pickupDot;
+
+  /// Draw nothing but [background] until the road route has answered (or
+  /// failed), then bring the map in with a short fade: the camera depends on
+  /// the route, so drawing first on the straight line buys a streets image
+  /// that is thrown away a moment later.
+  final bool holdForRoute;
+
+  /// The tint the streets image is drawn through, and how much navy is
+  /// laid over it (0 = none).
+  final List<double> streetsFilter;
+  final double streetsDim;
+
+  /// Without a road route, join the ends with a straight line (the
+  /// receipt). False = draw the two ends and no line at all, where a line
+  /// that no car drove would read as the trip's route.
+  final bool straightLineFallback;
+
   @override
   State<ReceiptRouteMap> createState() => _ReceiptRouteMapState();
 }
@@ -640,10 +688,17 @@ class ReceiptRouteMap extends StatefulWidget {
 class _ReceiptRouteMapState extends State<ReceiptRouteMap> {
   List<LatLng>? _route;
 
+  /// The route request has answered, either way.
+  bool _routeAsked = false;
+
   @override
   void initState() {
     super.initState();
-    if (widget.loadNetwork) unawaited(_loadRoute());
+    if (widget.loadNetwork) {
+      unawaited(_loadRoute());
+    } else {
+      _routeAsked = true;
+    }
   }
 
   /// The road between the two ends (the same directions call the booking
@@ -659,12 +714,17 @@ class _ReceiptRouteMapState extends State<ReceiptRouteMap> {
       );
       if (!mounted) return;
       if (r != null && r.points.length >= 2) {
-        setState(() => _route = r.points);
+        setState(() {
+          _route = r.points;
+          _routeAsked = true;
+        });
       } else {
         debugPrint('[Receipt] no road route — drawing the straight line');
+        setState(() => _routeAsked = true);
       }
     } catch (e) {
       debugPrint('[Receipt] route failed: $e — drawing the straight line');
+      if (mounted) setState(() => _routeAsked = true);
     }
   }
 
@@ -678,16 +738,20 @@ class _ReceiptRouteMapState extends State<ReceiptRouteMap> {
       final line = (_route != null && _route!.length >= 2)
           ? _route!
           : [widget.pickup, ...widget.stops, widget.dropoff];
+      if (widget.holdForRoute && !_routeAsked) {
+        return ColoredBox(color: widget.background);
+      }
+      final fit = widget.fitPadding;
       final cam = FlatMapProjection.fitFlat(
         points: [...line, widget.pickup, widget.dropoff],
         viewport: size,
-        top: widget.chip.isEmpty ? 26 : 52,
-        bottom: 30,
-        left: 34,
-        right: 34,
+        top: fit?.top ?? (widget.chip.isEmpty ? 26 : 52),
+        bottom: fit?.bottom ?? 30,
+        left: fit?.left ?? 34,
+        right: fit?.right ?? 34,
         maxZoom: 15.5,
       );
-      if (cam == null) return const ColoredBox(color: _navy);
+      if (cam == null) return ColoredBox(color: widget.background);
       final center = LatLng(
         double.parse(cam.center.latitude.toStringAsFixed(5)),
         double.parse(cam.center.longitude.toStringAsFixed(5)),
@@ -703,52 +767,64 @@ class _ReceiptRouteMapState extends State<ReceiptRouteMap> {
             viewport: size,
           ) ??
           Offset(size.width / 2, size.height / 2);
-      final pts = [for (final p in line) at(p)];
+      final hasRoad = _route != null && _route!.length >= 2;
+      final pts = hasRoad || widget.straightLineFallback ? [for (final p in line) at(p)] : const <Offset>[];
       final a = at(widget.pickup);
       final b = at(widget.dropoff);
       final showStreets = widget.loadNetwork && MapboxConfig.accessToken.isNotEmpty;
-      return Stack(
+      final ring = widget.ringSize;
+      final map = Stack(
         clipBehavior: Clip.hardEdge,
         children: [
-          const Positioned.fill(child: ColoredBox(color: _navy)),
+          Positioned.fill(child: ColoredBox(color: widget.background)),
           if (showStreets)
             Positioned.fill(
               child: ColorFiltered(
-                colorFilter: const ColorFilter.matrix(kTierNavyStreets),
+                colorFilter: ColorFilter.matrix(widget.streetsFilter),
                 child: Image.network(
                   TierRouteCard.streetsUrl(center, zoom, size.width.toInt(), size.height.toInt()),
                   fit: BoxFit.fill,
                   gaplessPlayback: true,
                   filterQuality: FilterQuality.medium,
                   errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  frameBuilder: widget.holdForRoute
+                      ? (_, child, frame, sync) => AnimatedOpacity(
+                            opacity: sync || frame != null ? 1 : 0,
+                            duration: const Duration(milliseconds: 300),
+                            child: child,
+                          )
+                      : null,
                 ),
+              ),
+            ),
+          if (widget.streetsDim > 0)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(color: _navy.withValues(alpha: widget.streetsDim)),
               ),
             ),
           Positioned.fill(
             child: IgnorePointer(
-              child: ColoredBox(color: _navy.withValues(alpha: 0.30)),
+              child: CustomPaint(painter: ReceiptRoutePainter(pts, width: widget.lineWidth)),
             ),
           ),
-          Positioned.fill(
-            child: IgnorePointer(child: CustomPaint(painter: ReceiptRoutePainter(pts))),
-          ),
           for (final s in widget.stops)
-            _ringAt(at(s), const _MapRing(color: kReceiptGold, dot: false, size: 12)),
-          _ringAt(a, const _MapRing(color: kReceiptGold, dot: true, size: 20)),
-          _ringAt(b, const _MapRing(color: Colors.white, dot: false, size: 20)),
-          // The map melts into the card below it.
+            _ringAt(at(s), _MapRing(color: kReceiptGold, dot: false, size: ring * 0.6)),
+          _ringAt(a, _MapRing(color: kReceiptGold, dot: widget.pickupDot, size: ring)),
+          _ringAt(b, _MapRing(color: Colors.white, dot: false, size: ring)),
+          // The map melts into what is below it.
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            height: 34,
+            height: widget.fadeHeight,
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [kReceiptCard.withValues(alpha: 0), kReceiptCard],
+                    colors: [widget.fadeTo.withValues(alpha: 0), widget.fadeTo],
                   ),
                 ),
               ),
@@ -769,6 +845,14 @@ class _ReceiptRouteMapState extends State<ReceiptRouteMap> {
               ),
             ),
         ],
+      );
+      if (!widget.holdForRoute) return map;
+      return TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOut,
+        builder: (_, t, child) => Opacity(opacity: t, child: child),
+        child: map,
       );
     });
   }
@@ -813,9 +897,12 @@ class _MapRing extends StatelessWidget {
 /// The route drawn gold at the pickup fading to white at the drop-off,
 /// over a dark casing so it reads on any street.
 class ReceiptRoutePainter extends CustomPainter {
-  ReceiptRoutePainter(this.pts);
+  ReceiptRoutePainter(this.pts, {this.width = 3.6});
 
   final List<Offset> pts;
+
+  /// The gold line's width; its dark casing is 3.4 wider.
+  final double width;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -829,7 +916,7 @@ class ReceiptRoutePainter extends CustomPainter {
       Paint()
         ..color = const Color(0x990A1128)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 7
+        ..strokeWidth = width + 3.4
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
     );
@@ -837,7 +924,7 @@ class ReceiptRoutePainter extends CustomPainter {
     // along the trip, so a short or straight line shows it too.
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.6
+      ..strokeWidth = width
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     if ((pts.last - pts.first).distance < 1) {
@@ -855,7 +942,7 @@ class ReceiptRoutePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(ReceiptRoutePainter old) {
-    if (old.pts.length != pts.length) return true;
+    if (old.width != width || old.pts.length != pts.length) return true;
     for (var i = 0; i < pts.length; i++) {
       if (old.pts[i] != pts[i]) return true;
     }

@@ -2551,6 +2551,24 @@ RESERVATION_OFFER_LATEST_MIN = 15
 RESERVATION_LEAVE_MARGIN_MIN = 10
 # An offline holder is told to go online this long before he has to leave.
 RESERVATION_REMIND_BEFORE_LEAVE_MIN = 15
+# Owner 2026-12-26, "si no está o no llega a tiempo, sí": a holder who is far
+# and still offline when it is his time to leave loses the ride then (not at
+# the 30-minute deadline, when nobody else has time left) — but never less
+# than this long after the reminder told him. And one who is online but
+# would get there more than RESERVATION_LATE_TOLERANCE_MIN after the pickup
+# time is not offered it: it goes to a driver who can make it, while there
+# are still RESERVATION_LATE_RELEASE_MIN_OUT minutes to find one (closer to
+# the pickup a late driver beats none).
+RESERVATION_RELEASE_AFTER_REMINDER_MIN = 10
+RESERVATION_LATE_TOLERANCE_MIN = 5
+RESERVATION_LATE_RELEASE_MIN_OUT = 20
+
+
+def reservation_cannot_make_it(eta_min, minutes_until) -> bool:
+    """He would reach the pickup too late, with time left to find another."""
+    return (eta_min is not None
+            and minutes_until >= RESERVATION_LATE_RELEASE_MIN_OUT
+            and float(eta_min) > minutes_until + RESERVATION_LATE_TOLERANCE_MIN)
 RELEASED_OFFLINE = "released_offline"
 
 
@@ -2599,14 +2617,17 @@ def reservation_go_online_copy(minutes_until, eta_min):
 
 
 async def _minutes_to_pickup(driver, trip):
-    """The holder's drive to the pickup in minutes (traffic when Mapbox
-    answers, OSRM otherwise; cached 60 s), or None."""
+    """The holder's drive to the pickup in minutes, WITH TRAFFIC (owner
+    2026-12-26: "debe de medir siempre el tráfico"): Mapbox driving-traffic
+    at full priority — it was low priority, which fell to OSRM (no traffic)
+    as soon as half the minute's Mapbox share was used. OSRM only when
+    Mapbox does not answer; cached 60 s; None when nobody answers."""
     if trip.pickup_lat is None or trip.pickup_lng is None:
         return None
     try:
         from services.pickup_eta import pickup_minutes_for
         eta = await pickup_minutes_for(driver, trip.pickup_lat, trip.pickup_lng,
-                                       low_priority=True)
+                                       low_priority=False)
     except Exception as e:
         logging.warning("[Reserved] trip=%s: drive time unknown: %s",
                         getattr(trip, "id", "?"), type(e).__name__)
@@ -2699,7 +2720,7 @@ async def _lock_out_reserved_driver(db, trip, driver_id) -> bool:
 
 
 async def _reservation_confirm_step(db, trip, driver, now, minutes_until,
-                                    due: bool = True) -> bool:
+                                    due: bool = True, eta_min=None) -> bool:
     """The confirm offer (owner 2026-11-03), for an ONLINE driver, sent when
     it is time for him to leave (`due`, reservation_leave_lead — owner
     2026-12-10, "como Lyft"). True when this tick is handled:
@@ -2792,6 +2813,14 @@ async def _reservation_confirm_step(db, trip, driver, now, minutes_until,
             await _release_reservation(db, trip, now, minutes_until,
                                        "driver no longer in the pickup's state")
             return True
+        # He cannot be there on time (owner 2026-12-26): not offered — the
+        # ride goes to a driver who can make it.
+        if reservation_cannot_make_it(eta_min, minutes_until):
+            await _release_reservation(
+                db, trip, now, minutes_until,
+                f"driver {round(eta_min)} min away with {round(minutes_until)} "
+                "min to the pickup: cannot arrive on time")
+            return True
         trip_id, driver_id = trip.id, driver.id
         try:
             offer = await send_reservation_confirm_offer(db, trip, driver)
@@ -2882,6 +2911,7 @@ async def _release_reservation(db, trip, now, minutes_until, why: str) -> bool:
         )
         return False
     trip.driver_id = None
+    trip.reminder_sent_at = None  # the next holder gets his own reminder
     trip.rider_approach_notified_at = None
     trip.scheduled_target_driver_id = None
     trip.status = "scheduled"
@@ -3028,6 +3058,21 @@ async def _dispatch_reserved_scheduled_rides(db, now):
         # 45 min out, as before.
         # --------------------------------------------------
         lead = RESERVATION_GO_ONLINE_LEAD_MIN
+        # The reminder on the trip belongs to whoever held it then. A ride
+        # that changed hands since (released, dropped, moved by the panel)
+        # still carried the old stamp: the new holder was never reminded.
+        if (trip.reminder_sent_at is not None and not driver.is_online
+                and minutes_until <= RESERVATION_OFFER_EARLIEST_MIN
+                + RESERVATION_REMIND_BEFORE_LEAVE_MIN + 2):
+            took_at = (await db.execute(
+                select(func.max(DispatchOffer.created_at)).where(
+                    DispatchOffer.trip_id == trip.id,
+                    DispatchOffer.driver_id == driver.id,
+                    DispatchOffer.status == "accepted",
+                )
+            )).scalar()
+            if took_at is not None and _aware(took_at) > _aware(trip.reminder_sent_at):
+                trip.reminder_sent_at = None
         if (trip.reminder_sent_at is None and not driver.is_online
                 and lead + 5 <= minutes_until
                 <= RESERVATION_OFFER_EARLIEST_MIN
@@ -3082,6 +3127,20 @@ async def _dispatch_reserved_scheduled_rides(db, now):
             if minutes_until <= lead:
                 await _release_reservation(db, trip, now, minutes_until,
                                            "not online by the 30-minute deadline")
+                continue
+            # Far, and his time to leave has passed (owner 2026-12-26): he
+            # can no longer be there on time, and at the 30-minute deadline
+            # nobody else would have time either. Only after the reminder
+            # told him, with RESERVATION_RELEASE_AFTER_REMINDER_MIN to react.
+            reminded = _aware(trip.reminder_sent_at)
+            if (reminded is not None and now - reminded >= timedelta(
+                    minutes=RESERVATION_RELEASE_AFTER_REMINDER_MIN)):
+                eta_off = await _minutes_to_pickup(driver, trip)
+                if (eta_off is not None
+                        and minutes_until <= reservation_leave_lead(eta_off)):
+                    await _release_reservation(
+                        db, trip, now, minutes_until,
+                        f"offline at his time to leave ({round(eta_off)} min away)")
             continue
 
         # --------------------------------------------------
@@ -3089,13 +3148,15 @@ async def _dispatch_reserved_scheduled_rides(db, now):
         # the pickup + 10 min, 15 to 90 min out): accept starts the ride,
         # reject or no answer hands it back.
         # --------------------------------------------------
-        leave_lead = reservation_leave_lead(await _minutes_to_pickup(driver, trip))
+        eta_on = await _minutes_to_pickup(driver, trip)
+        leave_lead = reservation_leave_lead(eta_on)
         # Dispatch may fix a latest time for this one trip (owner 2026-12-20);
         # a far driver still gets it as early as his drive asks.
         from services.reservation_offer_time import pinned_lead
         leave_lead = max(leave_lead, await pinned_lead(db, trip.id))
         if await _reservation_confirm_step(db, trip, driver, now, minutes_until,
-                                           due=minutes_until <= leave_lead):
+                                           due=minutes_until <= leave_lead,
+                                           eta_min=eta_on):
             continue
 
         # --------------------------------------------------

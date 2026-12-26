@@ -832,6 +832,34 @@ async def test_a_driver_70_minutes_away_is_offered_it_80_minutes_out(
     assert len(await _pending_confirm(db, trip)) == 1
 
 
+async def test_online_but_too_far_to_be_on_time_it_goes_to_another(
+        db, test_rider, test_driver, no_expiry_timer, long_drive):
+    """Owner 2026-12-26, "si no llega a tiempo, sí": 100 minutes away with
+    88 to go he is not offered it — the ride goes back for a driver who can
+    make it."""
+    rider, _ = test_rider
+    driver, _ = test_driver
+    long_drive["min"] = 100.0
+    trip = await _held(db, rider, driver, minutes_out=88)
+    await _run_pass(db)
+    await db.refresh(trip)
+    assert trip.status == "scheduled" and trip.driver_id is None
+    assert await _pending_confirm(db, trip) == []
+
+
+async def test_a_few_minutes_late_close_to_the_pickup_he_keeps_it(
+        db, test_rider, test_driver, no_expiry_timer, long_drive):
+    """18 minutes out and 30 away: there is no time to find anyone else."""
+    rider, _ = test_rider
+    driver, _ = test_driver
+    long_drive["min"] = 30.0
+    trip = await _held(db, rider, driver, minutes_out=18)
+    await _run_pass(db)
+    await db.refresh(trip)
+    assert trip.driver_id == driver.id
+    assert len(await _pending_confirm(db, trip)) == 1
+
+
 async def test_an_offer_from_before_he_took_it_is_not_the_confirm(
         db, test_rider, test_driver, no_expiry_timer, long_drive):
     """He let an offer run out, then took the ride on the board: that old

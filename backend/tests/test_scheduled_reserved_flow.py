@@ -280,6 +280,130 @@ async def test_a_far_offline_driver_is_reminded_before_he_has_to_leave(
     assert trip.status == "scheduled_accepted" and trip.driver_id == driver.id
 
 
+# ── "Si no está o no llega a tiempo, sí" (owner 2026-12-26) ──
+
+async def test_far_and_still_offline_at_his_leave_time_loses_it_then(
+    db, test_rider, test_driver, fcm_spy, monkeypatch
+):
+    """50 minutes away he has to leave 60 min out. Still offline then — and
+    told at least 10 minutes before — the ride goes back to the board at
+    once, not at the 30-minute deadline when nobody else has time left."""
+    rider, _ = test_rider
+    driver, _ = test_driver
+    driver.is_online = False
+
+    async def _far(d, t):
+        return 50.0
+    monkeypatch.setattr(main, "_minutes_to_pickup", _far)
+
+    trip = _reserved_trip(rider.id, driver.id, minutes_out=75)
+    db.add(trip)
+    await db.commit()
+    await _run_pass(db)                      # the reminder goes now
+    await db.refresh(trip)
+    assert trip.reminder_sent_at is not None and trip.driver_id == driver.id
+
+    # 62 min out: his time to leave has not come.
+    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=62)
+    trip.reminder_sent_at = datetime.now(timezone.utc) - timedelta(minutes=13)
+    await db.commit()
+    await _run_pass(db)
+    await db.refresh(trip)
+    assert trip.driver_id == driver.id, "62 min out: still his"
+
+    # 59 min out, reminded 16 minutes ago, still offline.
+    trip.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=59)
+    trip.reminder_sent_at = datetime.now(timezone.utc) - timedelta(minutes=16)
+    await db.commit()
+    await _run_pass(db)
+    await db.refresh(trip)
+    assert trip.status == "scheduled" and trip.driver_id is None
+    assert trip.reminder_sent_at is None, "the next holder gets his own reminder"
+
+
+async def test_he_always_gets_10_minutes_after_the_reminder(
+    db, test_rider, test_driver, fcm_spy, monkeypatch
+):
+    """He took it late, offline and far: the reminder goes at once and the
+    ride is not taken from him on the same breath."""
+    rider, _ = test_rider
+    driver, _ = test_driver
+    driver.is_online = False
+
+    async def _far(d, t):
+        return 50.0
+    monkeypatch.setattr(main, "_minutes_to_pickup", _far)
+
+    trip = _reserved_trip(rider.id, driver.id, minutes_out=55)
+    db.add(trip)
+    await db.commit()
+    await _run_pass(db)
+    await db.refresh(trip)
+    assert trip.reminder_sent_at is not None
+    assert trip.driver_id == driver.id, "past his leave time, but only just told"
+    await _run_pass(db)
+    await db.refresh(trip)
+    assert trip.driver_id == driver.id
+
+
+async def test_close_and_offline_keeps_it_until_the_30_minute_deadline(
+    db, test_rider, test_driver, fcm_spy, monkeypatch
+):
+    rider, _ = test_rider
+    driver, _ = test_driver
+    driver.is_online = False
+
+    async def _near(d, t):
+        return 8.0
+    monkeypatch.setattr(main, "_minutes_to_pickup", _near)
+
+    trip = _reserved_trip(rider.id, driver.id, minutes_out=33)
+    trip.reminder_sent_at = datetime.now(timezone.utc) - timedelta(minutes=20)
+    db.add(trip)
+    await db.commit()
+    await _run_pass(db)
+    await db.refresh(trip)
+    assert trip.driver_id == driver.id, "8 min away: the 30-minute rule is his deadline"
+
+
+async def test_a_new_holder_is_reminded_even_if_the_last_one_was(
+    db, test_rider, test_driver, fcm_spy
+):
+    """The stamp on the trip was the last holder's: the driver who took the
+    ride after it must still get his reminder."""
+    rider, _ = test_rider
+    driver, _ = test_driver
+    driver.is_online = False
+
+    trip = _reserved_trip(rider.id, driver.id, minutes_out=45)
+    trip.reminder_sent_at = datetime.now(timezone.utc) - timedelta(hours=2)
+    db.add(trip)
+    await db.commit()
+    await db.refresh(trip)
+    db.add(DispatchOffer(trip_id=trip.id, driver_id=driver.id, status="accepted"))
+    await db.commit()
+
+    await _run_pass(db)
+    sent = [c for c in fcm_spy if c["data"].get("reminder") == "go_online"]
+    assert len(sent) == 1, fcm_spy
+
+
+def test_cannot_make_it_only_with_time_left_to_find_another():
+    late = main.reservation_cannot_make_it
+    assert late(100, 90) is True, "100 min away, 90 to go: 10 late"
+    assert late(93, 90) is False, "3 late is inside the tolerance"
+    assert late(40, 60) is False
+    assert late(40, 15) is False, "15 min out: a late driver beats none"
+    assert late(None, 60) is False, "drive unknown: never"
+
+
+def test_the_drive_is_always_measured_with_traffic():
+    import inspect
+    src = inspect.getsource(main._minutes_to_pickup)
+    assert "low_priority=False" in src, (
+        "low priority falls to OSRM (no traffic) once half the Mapbox share is used")
+
+
 def test_the_reminder_says_when_to_leave_to_be_10_minutes_early():
     es_t, es_b, en_t, en_b = main.reservation_go_online_copy(75, 50)
     assert "50 min" in es_b and "Sal en 15 minutos" in es_b and "10 minutos antes" in es_b

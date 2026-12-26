@@ -76,12 +76,24 @@ async def test_test_rider_on_the_web(client: AsyncClient, db, monkeypatch):
     r = await client.post("/auth/web/send-otp", json={"identifier": "0123456789"})
     assert r.status_code == 200, r.text
     assert sent == []
+    assert r.json().get("no_code") is True, "the page skips the code screen"
     v = await client.post("/auth/web/verify-otp", json={"identifier": "0123456789", "code": "482913"})
     token = v.json().get("otp_token")
     assert token, v.text
     login = await client.post("/auth/web/otp-login", json={
         "identifier": "0123456789", "otp_token": token, "role": "rider"})
     assert login.status_code == 200, login.text
+
+
+async def test_a_real_number_still_gets_the_code_screen(client: AsyncClient, db, monkeypatch):
+    monkeypatch.setattr(payments, "_send_sms", lambda to, msg: True)
+    monkeypatch.setattr(payments, "TWILIO_SERVICE_SID", "")
+    _web_noop(monkeypatch)
+
+    r = await client.post("/auth/web/send-otp", json={"identifier": "2055550143"})
+
+    assert r.status_code == 200, r.text
+    assert "no_code" not in r.json()
 
 
 async def test_user_payload_flags_test_mode_only_for_tester_riders(client: AsyncClient, db, monkeypatch):

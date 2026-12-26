@@ -3656,7 +3656,11 @@ async def web_send_otp(request: Request, db: AsyncSession = Depends(get_db)):
     await db.commit()
     if review:
         logging.info("[WebOTP] Apple review number %s — no SMS, any code", masked)
-        return {"ok": True, "channel": channel, "masked": masked}
+        # no_code: the page skips the code screen and signs these test
+        # accounts straight in, as the app does (owner 2026-12-25). Nothing
+        # new is given away: any 6 digits already passed for them.
+        return {"ok": True, "channel": channel, "masked": masked,
+                "no_code": True}
 
     # Deliver. Both senders are blocking — run them off the event loop.
     # A delivery failure is logged but never leaked to the caller.

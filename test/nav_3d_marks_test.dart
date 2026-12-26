@@ -91,12 +91,17 @@ void main() {
   });
 
   test('camera 17.3 / 52 and the turn box 7 pt higher', () {
-    expect(nav, contains('static const _chaseZoomDefault = 17.3;'));
-    expect(nav, contains('static const _chasePitch = 52.0;'));
+    // City pace is still 17.3 / 52; the numbers live in NavCameraPose
+    // since the six-pose rule of 2026-12-25.
+    expect(nav, contains('double _chaseZoom = NavCameraPose.cityZoom;'));
+    expect(nav, contains('static const _chasePitch = NavCameraPose.cityPitch;'));
+    final pose = File('lib/map/nav_camera_pose.dart').readAsStringSync();
+    expect(pose, contains('cityZoom = 17.3'));
+    expect(pose, contains('cityPitch = 52'));
     expect(nav, contains('top: media.padding.top + 3,'));
     // The opening camera keeps sharing the chase pose and inset (regla #51).
     final cam = nav.substring(nav.indexOf('cameraOptions: mapbox.CameraOptions('));
-    expect(cam.substring(0, 900), contains('zoom: _chaseZoomDefault,'));
+    expect(cam.substring(0, 900), contains('zoom: NavCameraPose.cityZoom,'));
     expect(cam.substring(0, 900), contains('pitch: _chasePitch,'));
     expect(cam.substring(0, 900), contains('top: media.padding.top + 240,'));
   });

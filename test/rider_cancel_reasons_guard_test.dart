@@ -65,7 +65,9 @@ void main() {
       expect(start, isNonNegative,
           reason: 'cancelTrip did not grow the cancelReason param');
       final body = api.substring(start, start + 700);
-      expect(body.contains('{String? cancelReason}'), isTrue);
+      // quoteToken rides with it since the cancel fee by distance (#148).
+      expect(body.contains('{String? cancelReason, String? quoteToken}'),
+          isTrue);
       expect(body.contains("'cancel_reason': cancelReason"), isTrue,
           reason: 'the reason must reach the backend audit trail');
     });
@@ -124,7 +126,8 @@ void main() {
     });
 
     test('reason reaches ApiService on both cancel paths', () {
-      final instant = buttons.indexOf('_cancelTripInstantly({String? reason})');
+      final instant = buttons.indexOf(
+          '_cancelTripInstantly({String? reason, String? quoteToken})');
       expect(instant, isNonNegative,
           reason: '_cancelTripInstantly must accept the reason');
       expect(
@@ -142,7 +145,10 @@ void main() {
               '_showCancelConfirmDialog({String? reason, bool inTrip = false})'),
           isTrue,
           reason: 'the confirm dialog forwards the reason AND the phase');
-      expect(card.contains('_cancelTripInstantly(reason: reason)'), isTrue);
+      expect(
+          card.contains(
+              '_cancelTripInstantly(reason: reason, quoteToken: quoteToken)'),
+          isTrue);
     });
 
     test('on-trip cancel passes through the sheet too', () {

@@ -91,7 +91,8 @@ void main() {
             matching: find.byType(Scrollable)));
     expect(noShow, findsOneWidget, reason: 'names the real no-show slider');
     // Owner 2026-11-03: once confirmed, a rider cancel is like any ride.
-    expect(find.textContaining('paga \$5'), findsOneWidget);
+    // …and since 2026-12-25 what the driver already drove, "mínimo \$5".
+    expect(find.textContaining('mínimo \$5'), findsOneWidget);
     await goBack(tester, 'res-cancel-policy', system: true);
   });
 

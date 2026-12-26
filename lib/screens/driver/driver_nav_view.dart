@@ -30,6 +30,7 @@ import '../../map/nav_night_style.dart';
 import '../../map/nav_off_route.dart';
 import '../../map/nav_sign_badges.dart';
 import '../../map/nav_hazard_layer.dart';
+import '../../map/nav_turn_chevrons.dart';
 import '../../map/nav_traffic.dart';
 import '../../map/nav_traffic_line.dart';
 import '../../map/rider_arc.dart';
@@ -980,6 +981,13 @@ class DriverNavViewState extends State<DriverNavView>
   String _maneuverType = 'depart';
   String _maneuverModifier = '';
   String _maneuverExit = ''; // structured maneuver.exit when Mapbox has it
+  // The turn marker's chevrons (2026-12-25), their timer, the maneuver
+  // they mark and its place along the route.
+  final NavTurnChevrons _chev = NavTurnChevrons();
+  Timer? _chevTimer;
+  NavStep? _chevStep;
+  double _chevS = 0;
+  final Stopwatch _chevClock = Stopwatch()..start();
   // The lanes before the maneuver and the road sign's text (2026-12-25).
   List<NavLane> _maneuverLanes = const [];
   String _maneuverSign = '';
@@ -1340,6 +1348,7 @@ class DriverNavViewState extends State<DriverNavView>
     MapSurfaceCoordinator.instance.release(_mapSurfaceOwner);
     unawaited(_gps?.stop());
     _gpsWatchdog?.cancel();
+    _chevTimer?.cancel();
     _tunnelTimer?.cancel();
     _offlineRetryTimer?.cancel();
     _riderLocSub?.cancel();
@@ -2250,11 +2259,27 @@ class DriverNavViewState extends State<DriverNavView>
     // passed (the row animates both ways, see NavLaneReveal).
     final toManeuverM =
         cur == null ? double.infinity : nav.distanceToCurrentMeters(driverPos);
-    final lanes = (cur != null &&
-            cur.lanes.isNotEmpty &&
-            toManeuverM <= (NavCameraPose.isTurn(type) ? 100.0 : 300.0))
-        ? cur.lanes
+    // The bar moves on to the next maneuver about 25 m before the corner
+    // (NavProgress): the lanes of the one being taken stay until the car
+    // is through it.
+    var laneStep = cur;
+    var laneDistM = toManeuverM;
+    final curIdx = cur == null ? -1 : nav.steps.indexOf(cur);
+    if (curIdx >= 2) {
+      final prev = nav.steps[curIdx - 1];
+      final dPrev = RouteSplice.haversineM(driverPos, prev.location);
+      if (prev.lanes.isNotEmpty && dPrev <= 30) {
+        laneStep = prev;
+        laneDistM = dPrev;
+      }
+    }
+    final lanes = (laneStep != null &&
+            laneStep.lanes.isNotEmpty &&
+            laneDistM <=
+                (NavCameraPose.isTurn(laneStep.maneuverType) ? 100.0 : 300.0))
+        ? laneStep.lanes
         : const <NavLane>[];
+    _syncChevrons(nav, cur, toManeuverM);
     final sign = cur?.destinations ?? '';
     if (street == _streetLabel &&
         dist == _maneuverDistLabel &&
@@ -2717,6 +2742,73 @@ class DriverNavViewState extends State<DriverNavView>
     final seg = RouteSplice.closestSegmentIndex(pts, from);
     final proj = RouteSplice.projectOnSegment(from, pts[seg], pts[seg + 1]);
     return (_routeLenM - _routeSOf(pts, seg, proj)).clamp(0.0, _routeLenM);
+  }
+
+  // ── The turn marker: chevrons running inside the gold line ──────────
+
+  /// Starts the chevrons when a maneuver is under 90 m ahead and keeps
+  /// them until the car is through it — the bar itself moves on to the next
+  /// maneuver ~25 m before the corner.
+  void _syncChevrons(NavProgress nav, NavStep? cur, double toManeuverM) {
+    if (kIsWeb) return;
+    final latched = _chevStep;
+    if (latched != null &&
+        nav.steps.contains(latched) &&
+        _trimS < _chevS + NavTurnChevrons.afterM - 3 &&
+        _trimS > _chevS - 140) {
+      return; // still going through it
+    }
+    final want = cur != null &&
+        !_overview &&
+        _routeLine.isShown &&
+        cur.maneuverType != 'arrive' &&
+        cur.maneuverType != 'depart' &&
+        toManeuverM <= 90;
+    if (!want) {
+      _stopChevrons();
+      return;
+    }
+    if (!identical(cur, latched)) {
+      final hit = _drawnRoute.project(cur.location);
+      if (hit == null || hit.distM > 30) {
+        _stopChevrons();
+        return;
+      }
+      _chevStep = cur;
+      _chevS = hit.rawS;
+    }
+    _chevTimer ??= Timer.periodic(
+        const Duration(milliseconds: 80), (_) => _chevTick());
+  }
+
+  void _chevTick() {
+    final m = _map;
+    if (m == null || !mounted || _overview || !_routeLine.isShown) {
+      _stopChevrons();
+      return;
+    }
+    final from = math.max(_chevS - NavTurnChevrons.beforeM, _trimS + 7);
+    var to = _chevS + NavTurnChevrons.afterM;
+    final end = _drawEndS;
+    if (end != null && end < to) to = end;
+    if (from >= to - 3) {
+      _stopChevrons();
+      return;
+    }
+    unawaited(_chev.show(
+      m,
+      NavTurnChevrons.marks(
+          _drawnSlice(from, to), _chevClock.elapsedMicroseconds / 1e6),
+      _routeLine.layerId,
+    ));
+  }
+
+  void _stopChevrons() {
+    _chevTimer?.cancel();
+    _chevTimer = null;
+    _chevStep = null;
+    final m = _map;
+    if (m != null && _chev.isShown) unawaited(_chev.clear(m));
   }
 
   /// Eats the route line behind [pos]: splices the polyline from the
@@ -5285,6 +5377,8 @@ class DriverNavViewState extends State<DriverNavView>
                             _bldg3d.forget();
                             _bldgDone = false;
                           }
+                          // …and the turn chevrons' layer.
+                          _chev.forget();
                           // The route is a style layer: a draw that ran
                           // before the style loaded did not take.
                           if (!_routeLine.isShown) await _drawRoute();

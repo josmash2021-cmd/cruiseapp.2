@@ -85,6 +85,16 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
     Fire-and-forget from the trip-create paths; never raises — a push
     failure must not fail the booking that triggered it.
     """
+    # The rider asked for a favorite driver (services/favorite_drivers.py,
+    # 2026-12-26): he is asked first. Exclusive → he alone got his own push
+    # and nobody else hears yet; open (pickup under 2 hours away) → everyone
+    # else hears now and he is not told twice. Never raises.
+    from services import favorite_drivers
+    fav_mode, fav_driver_id = await favorite_drivers.before_broadcast(trip_id)
+    if fav_mode in ("exclusive", "held"):
+        logging.info("[ScheduledPush] trip %s — asked of the rider's favorite driver %s first",
+                     trip_id, fav_driver_id)
+        return
     try:
         async with SessionLocal() as db:
             trip = (
@@ -168,6 +178,8 @@ async def notify_new_scheduled_ride(trip_id: int, exclude_driver_id: int | None 
             )).scalars().all())
             if exclude_driver_id:
                 skip_ids.add(exclude_driver_id)
+            if fav_mode == "open" and fav_driver_id:
+                skip_ids.add(fav_driver_id)  # he got "… quiere viajar contigo"
 
             from datetime import datetime as _dt, timezone as _tz
             title, body, title_en, body_en = _copy(trip, _dt.now(_tz.utc))

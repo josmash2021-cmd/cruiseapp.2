@@ -5,8 +5,10 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_theme.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/favorite_strings.dart';
 import '../widgets/animated_biometric_icon.dart';
 import '../widgets/neu_style.dart';
 import '../widgets/user_profile_photo.dart';
@@ -31,6 +33,7 @@ import 'ride_history_screen.dart';
 import 'promo_code_screen.dart';
 import 'referral_screen.dart';
 import 'schedule_hub_screen.dart';
+import 'favorite_drivers_screen.dart';
 
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key});
@@ -60,10 +63,26 @@ class _AccountScreenState extends State<AccountScreen> {
   /// you" once this is true, and "we have not asked yet" while it is false.
   bool _ratingLoaded = false;
 
+  /// "Conductores favoritos" wears NUEVO until the rider opens it once
+  /// (owner 2026-12-26).
+  static const _kFavSeenKey = 'fav_drivers_row_seen_v1';
+  bool _favNew = false;
+
+  Future<void> _loadFavNew() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final seen = prefs.getBool(_kFavSeenKey) ?? false;
+      if (mounted && !seen) setState(() => _favNew = true);
+    } catch (e) {
+      debugPrint('[AccountScreen] favorites NEW flag failed: $e');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _loadUser();
+    unawaited(_loadFavNew());
     UserSession.photoNotifier.addListener(_onPhotoChanged);
     UserSession.photoUrlNotifier.addListener(_onPhotoChanged);
     // Name, email or phone changed from the panel (owner 2026-12-12).
@@ -595,6 +614,17 @@ class _AccountScreenState extends State<AccountScreen> {
           context,
         ).push(slideFromRightRoute(const ScheduleHubScreen()));
         break;
+      case 'favorites':
+        if (_favNew) {
+          setState(() => _favNew = false);
+          unawaited(SharedPreferences.getInstance()
+              .then((p) => p.setBool(_kFavSeenKey, true))
+              .catchError((Object _) => false));
+        }
+        Navigator.of(
+          context,
+        ).push(slideFromRightRoute(const FavoriteDriversScreen()));
+        break;
       case 'promos':
         Navigator.of(
           context,
@@ -620,6 +650,8 @@ class _AccountScreenState extends State<AccountScreen> {
       _MenuSection(s.accountSectionRides, [
         _MenuItem('trips', Icons.route_rounded, s.yourTrips),
         _MenuItem('scheduled', Icons.event_available_rounded, s.scheduledRides),
+        _MenuItem('favorites', Icons.favorite_rounded, s.favDriversTitle,
+            badge: _favNew ? s.favNewTag : null),
       ]),
       _MenuSection(s.accountSectionPayments, [
         _MenuItem('wallet', Icons.account_balance_wallet_rounded, s.wallet),
@@ -671,6 +703,7 @@ class _AccountScreenState extends State<AccountScreen> {
                   _NeuMenuRow(
                     icon: section.items[i].icon,
                     label: section.items[i].label,
+                    badge: section.items[i].badge,
                     onTap: () => _onMenuTap(section.items[i].id),
                   ),
                 ],
@@ -692,6 +725,9 @@ class _NeuMenuRow extends StatelessWidget {
   final IconData icon;
   final String label;
   final String? subtitle;
+
+  /// A small gold outline tag after the label ("NUEVO").
+  final String? badge;
   final VoidCallback onTap;
 
   const _NeuMenuRow({
@@ -699,6 +735,7 @@ class _NeuMenuRow extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.subtitle,
+    this.badge,
   });
 
   @override
@@ -722,14 +759,73 @@ class _NeuMenuRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    label,
-                    style: TextStyle(
+                  // The tag shows only where the whole label fits beside
+                  // it: on a narrow phone the label wins, at full size.
+                  LayoutBuilder(builder: (context, box) {
+                    final style = TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
                       color: c.textPrimary,
-                    ),
-                  ),
+                    );
+                    final text = Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style,
+                    );
+                    final tag = badge;
+                    if (tag == null) return text;
+                    const tagStyle = TextStyle(
+                      color: _gold,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
+                    );
+                    // Measured in the font the row is drawn in.
+                    final base = DefaultTextStyle.of(context).style;
+                    double width(String t, TextStyle st) {
+                      final tp = TextPainter(
+                        text: TextSpan(text: t, style: base.merge(st)),
+                        maxLines: 1,
+                        textDirection: Directionality.of(context),
+                        textScaler: MediaQuery.textScalerOf(context),
+                      )..layout();
+                      final w = tp.width;
+                      tp.dispose();
+                      return w;
+                    }
+
+                    final labelW = width(label, style);
+                    final short =
+                        labelW + 8 + width(tag, tagStyle) + 16 - box.maxWidth;
+                    // A few pixels short: the label gives them (it shrinks
+                    // under a tenth). Any more and the tag stays out.
+                    if (short > labelW * 0.1) return text;
+                    return Row(
+                      children: [
+                        Flexible(
+                          child: short <= 0
+                              ? text
+                              : FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(label, maxLines: 1, style: style),
+                                ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          key: const ValueKey('menu-row-badge'),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(color: _gold),
+                          ),
+                          child: Text(tag, style: tagStyle),
+                        ),
+                      ],
+                    );
+                  }),
                   if (subtitle != null) ...[
                     const SizedBox(height: 2),
                     Text(
@@ -939,7 +1035,8 @@ class _MenuItem {
   final String id;
   final IconData icon;
   final String label;
-  const _MenuItem(this.id, this.icon, this.label);
+  final String? badge;
+  const _MenuItem(this.id, this.icon, this.label, {this.badge});
 }
 
 class _MenuSection {

@@ -1341,6 +1341,14 @@ extension _RideRequestWidgets on _RideRequestScreenState {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // "Conductor · Cualquier conductor" (owner 2026-12-26): only on
+            // a reservation, and only once the rider has a favorite — the
+            // row draws nothing otherwise.
+            FavoriteDriverRow(
+              controller: _favPick,
+              tier: option.canonicalTier,
+              scheduledAt: _ctrl.state.scheduledAt ?? widget.scheduledAt,
+            ),
             Row(
               children: [
                 Expanded(

@@ -16,11 +16,14 @@ import '../map/map_surface_coordinator.dart';
 import '../map/web_map_view.dart';
 import '../models/lat_lng.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/favorite_strings.dart';
 import '../l10n/vip_reservation_strings.dart';
 import '../services/api_service.dart';
+import '../services/favorite_drivers_service.dart';
 import '../services/directions_service.dart';
 import '../services/local_data_service.dart';
 import '../utils/trip_stops.dart';
+import '../widgets/favorite/favorite_request_card.dart';
 import '../widgets/map/circular_pin_renderer.dart';
 import '../widgets/neu_style.dart';
 import '../widgets/reservation_card.dart';
@@ -88,6 +91,16 @@ class RideBookingConfirmedScreen extends StatefulWidget {
   /// Set when the page shows an existing reservation, not a fresh booking.
   final Reservation? reservation;
 
+  /// Right after booking with a favorite driver (owner 2026-12-26): the
+  /// first name of the driver who is asked first. Null = any driver.
+  final String? askedFavoriteName;
+
+  /// Tests only: what answers for the reservation's favorite request
+  /// instead of the server.
+  @visibleForTesting
+  static Future<FavoriteRequestView?> Function(int tripId)?
+      debugFavoriteLoader;
+
   /// Tests only: what stands in for the native map (it cannot run in a
   /// widget test), drawn for the camera this page framed; the page then
   /// treats the map as ready, so the pins fall as they do on a phone. Null
@@ -111,7 +124,8 @@ class RideBookingConfirmedScreen extends StatefulWidget {
         routeMinutes = null,
         carAsset = r.carAsset,
         paymentLabel = null,
-        dropoffIsAirport = r.isAirport;
+        dropoffIsAirport = r.isAirport,
+        askedFavoriteName = null;
 
   const RideBookingConfirmedScreen({
     super.key,
@@ -130,6 +144,7 @@ class RideBookingConfirmedScreen extends StatefulWidget {
     this.carAsset,
     this.paymentLabel,
     this.dropoffIsAirport = false,
+    this.askedFavoriteName,
   }) : reservation = null;
 
   @override
@@ -279,6 +294,11 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   /// shows without closing the app (owner 2026-11-17).
   Reservation? _reservation;
   Timer? _reservationTimer;
+
+  /// The favorite driver asked for this reservation, if any (owner
+  /// 2026-12-26). It keeps itself fresh and counts its own minutes.
+  FavoriteRequestController? _fav;
+  bool _favCardShown = false;
   bool _refreshing = false;
   bool _refreshAgain = false;
 
@@ -363,6 +383,16 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
           unawaited(_refreshReservation());
         }
       });
+      final resvId = widget.reservation!.id;
+      if (resvId != null) {
+        _fav = FavoriteRequestController(
+          tripId: resvId,
+          refreshOn: HomeScreen.scheduledRideRefresh,
+          loader: RideBookingConfirmedScreen.debugFavoriteLoader,
+        )
+          ..addListener(_onFavoriteChanged)
+          ..start();
+      }
       // The VIP card names the car's year, which only GET /trips/{id}
       // carries (the reservations list does not): read it on open.
       final r = widget.reservation!;
@@ -379,6 +409,9 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   @override
   void dispose() {
     _reservationTimer?.cancel();
+    _fav
+      ?..removeListener(_onFavoriteChanged)
+      ..dispose();
     HomeScreen.scheduledRideRefresh.removeListener(_onReservationSignal);
     WidgetsBinding.instance.removeObserver(this);
     MapSurfaceCoordinator.instance.release(_mapSurfaceOwner);
@@ -400,6 +433,53 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   }
 
   void _onReservationSignal() => unawaited(_refreshReservation());
+
+  /// The favorite's request changed (a new state, a new minute): redraw,
+  /// and frame the route again when the card that holds it came or went.
+  void _onFavoriteChanged() {
+    if (!mounted) return;
+    final shown = _fav?.asking ?? false;
+    setState(() {});
+    if (shown != _favCardShown) {
+      _favCardShown = shown;
+      unawaited(
+          Future<void>.delayed(const Duration(milliseconds: 420), _fitRoute));
+    }
+  }
+
+  /// "Cambiar a cualquier conductor": asks first.
+  Future<void> _switchFavoriteToAny() async {
+    final fav = _fav;
+    final driver = fav?.view?.driver;
+    if (fav == null || driver == null) return;
+    final ok = await confirmSwitchToAnyDriver(context, driver.shortFirst);
+    if (!ok || !mounted) return;
+    final done = await fav.switchToAny();
+    if (!mounted || done) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(S.of(context).somethingWentWrong)),
+    );
+  }
+
+  /// The favorite asked for this reservation holds it now.
+  bool _favoriteHolds(Reservation r) {
+    final v = _fav?.view;
+    return v != null &&
+        v.state == FavoriteRequestState.taken &&
+        v.driver != null &&
+        '${v.driver!.driverId}' == '${r.trip['driver_id'] ?? ''}';
+  }
+
+  /// The favorite did not take it: his first name, for the line under
+  /// "Buscando conductor".
+  String? _favoritePassedName() {
+    final v = _fav?.view;
+    if (v == null || v.driver == null) return null;
+    return v.state == FavoriteRequestState.passed ||
+            v.state == FavoriteRequestState.declined
+        ? v.driver!.shortFirst
+        : null;
+  }
 
   /// Re-read the reservation. Cancelled or completed → back with `true`
   /// (the list fades the card out); started → this page becomes the live
@@ -444,6 +524,7 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
           }
         }
       }
+      unawaited(_fav?.refresh());
       final r = Reservation.fromTrip(fresh);
       if (r != null) {
         final cardChanged =
@@ -1113,6 +1194,28 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                           height: 1.35,
                         ),
                       ),
+                      if ((widget.askedFavoriteName ?? '').isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          key: const ValueKey('booked-favorite-asked'),
+                          children: [
+                            const Icon(Icons.favorite_rounded,
+                                size: 14, color: _gold),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                s.favBookedAsked(widget.askedFavoriteName!),
+                                style: const TextStyle(
+                                  color: _gold,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1191,44 +1294,58 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
           // Who is coming (owner 2026-12-11). No steps: this page only lives
           // until the driver heads out — then the live trip opens by itself.
           if (r != null) ...[
-            SizedBox(
-              height: 50,
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 350),
-                switchInCurve: Curves.easeOut,
-                switchOutCurve: Curves.easeIn,
-                transitionBuilder: (child, anim) => FadeTransition(
-                  opacity: anim,
-                  child: SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0, 0.1),
-                      end: Offset.zero,
-                    ).animate(anim),
-                    child: child,
+            // A favorite being asked takes this place with its own card
+            // (owner 2026-12-26); it redraws itself as its minutes pass.
+            FavoriteRequestPanel(
+              controller: _fav,
+              showCard: !r.hasDriver,
+              onSwitch: _switchFavoriteToAny,
+              breath: _pulseCtrl,
+              orElse: (_) => SizedBox(
+                // One more line when it reads "Tu favorito confirmó".
+                height: r.hasDriver && _favoriteHolds(r) ? 66 : 50,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 350),
+                  switchInCurve: Curves.easeOut,
+                  switchOutCurve: Curves.easeIn,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.1),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
+                    ),
                   ),
-                ),
-                child: r.hasDriver
-                    ? _ResvDriverRow(
-                        key: ValueKey('resv-driver-${r.trip['driver_id']}'),
-                        reservation: r,
-                        carLine: vehicleCarLine(
-                          make: (r.trip['vehicle_make'] ?? '').toString(),
-                          model: (r.trip['vehicle_model'] ?? '').toString(),
-                          color: (r.trip['vehicle_color'] ?? '').toString(),
-                          es: s.isSpanish,
+                  child: r.hasDriver
+                      ? _ResvDriverRow(
+                          key: ValueKey('resv-driver-${r.trip['driver_id']}'),
+                          reservation: r,
+                          carLine: vehicleCarLine(
+                            make: (r.trip['vehicle_make'] ?? '').toString(),
+                            model: (r.trip['vehicle_model'] ?? '').toString(),
+                            color: (r.trip['vehicle_color'] ?? '').toString(),
+                            es: s.isSpanish,
+                          ),
+                          plate:
+                              (r.trip['vehicle_plate'] ?? '').toString().trim(),
+                          plateState:
+                              (r.trip['vehicle_plate_state'] ?? '').toString(),
+                          plateLabel: s.plateLabel.toUpperCase(),
+                          favoriteLine:
+                              _favoriteHolds(r) ? s.favConfirmed : null,
+                        )
+                      : _ResvSearchingRow(
+                          key: const ValueKey('resv-searching'),
+                          title: s.findingDriverLabel,
+                          subtitle: _favoritePassedName() == null
+                              ? s.resvSearchingSub
+                              : s.favPassedSub(_favoritePassedName()!),
+                          breath: _pulseCtrl,
+                          shimmer: _shimmerCtrl,
                         ),
-                        plate: (r.trip['vehicle_plate'] ?? '').toString().trim(),
-                        plateState:
-                            (r.trip['vehicle_plate_state'] ?? '').toString(),
-                        plateLabel: s.plateLabel.toUpperCase(),
-                      )
-                    : _ResvSearchingRow(
-                        key: const ValueKey('resv-searching'),
-                        title: s.findingDriverLabel,
-                        subtitle: s.resvSearchingSub,
-                        breath: _pulseCtrl,
-                        shimmer: _shimmerCtrl,
-                      ),
+                ),
               ),
             ),
             const SizedBox(height: 18),
@@ -1543,6 +1660,12 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
       (trip['vehicle_model'] ?? '').toString().trim(),
     ].where((p) => p.isNotEmpty).join(' ');
     final body = Theme.of(context).textTheme.bodyMedium;
+    // A favorite being asked (owner 2026-12-26): the gold card names who,
+    // and the note and "Cambiar a cualquier conductor" sit under it.
+    final favView = _fav?.view;
+    final favAsked = !driver && favView != null && favView.asking
+        ? favView.driver
+        : null;
 
     return Container(
       key: _sheetKey,
@@ -1597,7 +1720,8 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                 const Spacer(),
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 300),
-                  child: _vipStatusPill(s, driver),
+                  child: _vipStatusPill(s, driver,
+                      favorite: driver && _favoriteHolds(r)),
                 ),
               ],
             ),
@@ -1672,16 +1796,44 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
                     : _VipSearchingCard(
                         key: const ValueKey('vip-searching'),
                         label: s.vipYourChauffeur,
-                        title: s.findingDriverLabel,
-                        subtitle: s.vipSearchingSub,
+                        title: favAsked == null
+                            ? s.findingDriverLabel
+                            : s.favRequested(favAsked.name),
+                        subtitle: favAsked != null
+                            ? (favView!.state == FavoriteRequestState.waiting
+                                ? s.favWaiting(_fav?.minutesLeft)
+                                : s.favOpenLine)
+                            : _favoritePassedName() != null
+                                ? s.favPassedSub(_favoritePassedName()!)
+                                : s.vipSearchingSub,
                         fleet: s.vipFleet,
-                        fleetSub: s.vipFleetSub,
+                        // With a favorite asked, what happens if they
+                        // cannot — the page has no room for a second box.
+                        fleetSub: favAsked == null
+                            ? s.vipFleetSub
+                            : s.favIfCannot(favAsked.shortFirst),
                         breath: _pulseCtrl,
                         shimmer: _shimmerCtrl,
                       ),
               ),
             ),
-            const SizedBox(height: 14),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOut,
+              alignment: Alignment.topCenter,
+              child: favAsked == null
+                  ? const SizedBox(width: double.infinity)
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: FavoriteAskedFooter(
+                        name: favAsked.shortFirst,
+                        busy: _fav?.switching ?? false,
+                        onSwitch: _switchFavoriteToAny,
+                        compact: true,
+                      ),
+                    ),
+            ),
+            SizedBox(height: favAsked == null ? 14 : 6),
 
             // Pickup → drop-off, each with its time; the note for the driver
             // belongs to the pickup, so it sits under it.
@@ -1791,10 +1943,10 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
   }
 
   /// "Reservada" (gold) or "Chofer asignado" (green), top right.
-  Widget _vipStatusPill(S s, bool driver) {
+  Widget _vipStatusPill(S s, bool driver, {bool favorite = false}) {
     final c = driver ? _vipGreen : _gold;
     return Container(
-      key: ValueKey('vip-pill-$driver'),
+      key: ValueKey('vip-pill-$driver-$favorite'),
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
         color: c.withValues(alpha: 0.13),
@@ -1810,7 +1962,12 @@ class _RideBookingConfirmedScreenState extends State<RideBookingConfirmedScreen>
           ),
           const SizedBox(width: 4),
           Text(
-            driver ? s.vipResvAssigned : s.vipResvBooked,
+            // The favorite the rider asked for took it (owner 2026-12-26).
+            favorite
+                ? s.favConfirmed
+                : driver
+                    ? s.vipResvAssigned
+                    : s.vipResvBooked,
             style: TextStyle(
               color: c,
               fontSize: 12,
@@ -2299,6 +2456,7 @@ class _ResvDriverRow extends StatelessWidget {
     required this.plate,
     required this.plateState,
     required this.plateLabel,
+    this.favoriteLine,
   });
 
   final Reservation reservation;
@@ -2308,6 +2466,11 @@ class _ResvDriverRow extends StatelessWidget {
   /// The plate's state ("FL", "AL"…): its own plate design.
   final String plateState;
   final String plateLabel;
+
+  /// "Tu favorito confirmó" when the driver is the favorite the rider
+  /// asked for (owner 2026-12-26): a green ✓ before the car, and the
+  /// photo's badge is the heart.
+  final String? favoriteLine;
 
   static const _gold = Color(0xFFE8C547);
 
@@ -2358,8 +2521,12 @@ class _ResvDriverRow extends StatelessWidget {
                       shape: BoxShape.circle,
                       border: Border.all(color: neuBase, width: 2),
                     ),
-                    child: const Icon(Icons.check_rounded,
-                        size: 12, color: Color(0xFF14141A)),
+                    child: Icon(
+                        favoriteLine != null
+                            ? Icons.favorite_rounded
+                            : Icons.check_rounded,
+                        size: favoriteLine != null ? 11 : 12,
+                        color: const Color(0xFF14141A)),
                   ),
                 ),
               ),
@@ -2402,6 +2569,28 @@ class _ResvDriverRow extends StatelessWidget {
                   ],
                 ],
               ),
+              if (favoriteLine != null) ...[
+                const SizedBox(height: 2),
+                Row(
+                  key: const ValueKey('resv-favorite-confirmed'),
+                  children: [
+                    const Icon(Icons.check_rounded,
+                        size: 14, color: Color(0xFF3DDC84)),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        favoriteLine!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: muted.copyWith(
+                          color: Colors.white.withValues(alpha: 0.82),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               if (carLine.isNotEmpty) ...[
                 const SizedBox(height: 2),
                 Text(

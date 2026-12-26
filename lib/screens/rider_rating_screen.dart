@@ -7,6 +7,10 @@ import '../config/page_transitions.dart';
 import '../services/api_service.dart';
 import '../services/analytics_service.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/profile_strings.dart';
+import '../services/favorite_drivers_service.dart';
+import '../widgets/driver_public_card.dart' show kComplimentKeys;
+import '../widgets/favorite/save_favorite_card.dart';
 import '../widgets/static_route_preview.dart';
 import '../widgets/verified_avatar.dart';
 import 'home_screen.dart';
@@ -46,7 +50,13 @@ class _RiderRatingScreenState extends State<RiderRatingScreen>
   int _ratingStars = 5;
   double _tipAmount = 0;
   bool _customTip = false;
+  /// "Guardar a Carlos como favorito" (owner 2026-12-26): saved when the
+  /// rating is sent, only with 4 or 5 stars.
   bool _saveDriver = false;
+
+  /// Compliment KEYS (kComplimentKeys). Sent with a 5-star rating — the
+  /// server takes them only then (rule #111). Before 2026-12-26 these chips
+  /// were plain labels that never left the phone.
   final Set<String> _feedbackChips = {};
   String _anonymousFeedback = '';
   bool _submitting = false;
@@ -159,10 +169,34 @@ class _RiderRatingScreenState extends State<RiderRatingScreen>
         return;
       }
     }
+    await _sendExtras();
     AnalyticsService.instance.logRideCompleted('', widget.fare, 0, 0);
 
     if (!mounted) return;
     _navigateToHome();
+  }
+
+  /// What rides along with a sent rating: the compliments (5 stars) and
+  /// the favorite (4 or 5 stars, switch on). Neither holds the rider here:
+  /// both are capped, and a failure only logs — the rating itself is in.
+  Future<void> _sendExtras() async {
+    final tripId = widget.tripId;
+    if (tripId == null) return;
+    final stars = _ratingStars;
+    final keys = [
+      for (final k in kComplimentKeys)
+        if (_feedbackChips.contains(k)) k,
+    ];
+    try {
+      await Future.wait<void>([
+        if (stars == 5 && keys.isNotEmpty)
+          ApiService.sendTripCompliments(tripId, keys),
+        if (stars >= 4 && _saveDriver)
+          FavoriteDriversService.save(tripId: tripId),
+      ]).timeout(const Duration(seconds: 5));
+    } catch (e) {
+      debugPrint('[RiderRatingScreen] extras after the rating failed: $e');
+    }
   }
 
   void _skip() {
@@ -197,14 +231,7 @@ class _RiderRatingScreenState extends State<RiderRatingScreen>
     // no fare to work.
     final fare = widget.fare;
     final tipPercents = [15, 20, 25];
-    final chipOptions = [
-      s.friendlyDriver,
-      s.cleanCar,
-      s.goodDriving,
-      s.aboveAndBeyond,
-      s.greatMusic,
-      s.goodConversation,
-    ];
+    const chipOptions = kComplimentKeys;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
@@ -305,6 +332,17 @@ class _RiderRatingScreenState extends State<RiderRatingScreen>
                         ),
                       ),
                     ),
+                    // ── Save this driver as a favorite (4-5 stars) ──
+                    SaveFavoriteSection(
+                      tripId: widget.tripId,
+                      driverName: widget.driverName,
+                      stars: _ratingStars,
+                      value: _saveDriver,
+                      onChanged: (v) {
+                        HapticService.selectionClick();
+                        setState(() => _saveDriver = v);
+                      },
+                    ),
                     const SizedBox(height: 12),
 
                     // ── "What went well?" ──
@@ -325,15 +363,16 @@ class _RiderRatingScreenState extends State<RiderRatingScreen>
                       spacing: 8,
                       runSpacing: 8,
                       alignment: WrapAlignment.center,
-                      children: chipOptions.map((label) {
-                        final sel = _feedbackChips.contains(label);
+                      children: chipOptions.map((key) {
+                        final label = s.complimentLabel(key);
+                        final sel = _feedbackChips.contains(key);
                         return GestureDetector(
                           onTap: () {
                             HapticService.selectionClick();
                             setState(() {
                               sel
-                                  ? _feedbackChips.remove(label)
-                                  : _feedbackChips.add(label);
+                                  ? _feedbackChips.remove(key)
+                                  : _feedbackChips.add(key);
                             });
                           },
                           child: AnimatedContainer(
@@ -601,91 +640,7 @@ class _RiderRatingScreenState extends State<RiderRatingScreen>
                     ],
                     const SizedBox(height: 22),
 
-                    // ── Favorite driver ──
-                    GestureDetector(
-                      onTap: () {
-                        HapticService.selectionClick();
-                        setState(() => _saveDriver = !_saveDriver);
-                      },
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: BackdropFilter(
-                          filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 16,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1A1A1F),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: _saveDriver
-                                    ? _gold.withValues(alpha: 0.5)
-                                    : _gold.withValues(alpha: 0.12),
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.3),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: Row(
-                              children: [
-                                AnimatedContainer(
-                                  duration: const Duration(milliseconds: 200),
-                                  width: 26,
-                                  height: 26,
-                                  decoration: BoxDecoration(
-                                    color:
-                                        _saveDriver ? _gold : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(7),
-                                    border: Border.all(
-                                      color: _saveDriver
-                                          ? _gold
-                                          : _gold.withValues(alpha: 0.3),
-                                      width: 2,
-                                    ),
-                                  ),
-                                  child: _saveDriver
-                                      ? const Icon(Icons.check_rounded,
-                                          size: 18, color: Colors.black)
-                                      : null,
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        s.favoriteThisDriver,
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w700,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        s.favoriteDriverNote,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color:
-                                              Colors.white.withValues(alpha: 0.45),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 6),
 
                     // ── Send button ──
                     Container(

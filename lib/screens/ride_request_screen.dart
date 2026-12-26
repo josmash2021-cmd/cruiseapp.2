@@ -72,6 +72,7 @@ import '../widgets/tier_badge.dart';
 import '../widgets/tier_showcase.dart';
 import '../widgets/verified_avatar.dart';
 import '../widgets/cancel_reason_sheet.dart';
+import '../widgets/favorite/favorite_driver_pick.dart';
 import 'schedule_datetime_screen.dart';
 import 'set_pickup_location_screen.dart';
 import '../utils/mapbox_safe.dart';
@@ -569,6 +570,10 @@ class _RideRequestScreenState extends State<RideRequestScreen>
   // Cash") when > 0. Backend applies it for real at dispatch time;
   // this is just the visible preview for the rider.
   int _cruiseCashCents = 0;
+
+  /// The favorite driver picked for a reservation (owner 2026-12-26); the
+  /// row above the payment method reads and sets it. Null pick = any driver.
+  final FavoritePickController _favPick = FavoritePickController();
 
   // ── Map elements (raw bytes) ──
   Uint8List? _goldPinIcon;
@@ -1431,6 +1436,7 @@ class _RideRequestScreenState extends State<RideRequestScreen>
     _goldDot.dispose();
     _ctrl.removeListener(_onStateChange);
     _ctrl.dispose();
+    _favPick.dispose();
     _pulseCtrl.dispose();
     _radarCtrl.dispose();
     _shimmerCtrl.dispose();

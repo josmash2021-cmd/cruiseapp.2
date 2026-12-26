@@ -31,7 +31,11 @@ RETIRED = "canceled"
 # or "Avisar a los demás conductores"). One row per driver and trip.
 RELEASED_OFFLINE = "released_offline"
 REMOVED_BY_PANEL = "removed_by_panel"
-NOT_FOR_DRIVER = (RELEASED_OFFLINE, REMOVED_BY_PANEL)
+# favorite_declined = the rider asked for him as their favorite and he
+# answered "No puedo ese día" (services/favorite_drivers.py, 2026-12-26).
+# Not a rejection: it never counts in his acceptance rate.
+FAVORITE_DECLINED = "favorite_declined"
+NOT_FOR_DRIVER = (RELEASED_OFFLINE, REMOVED_BY_PANEL, FAVORITE_DECLINED)
 
 
 async def retire_offers(db, trip_id: int, statuses: Iterable[str] = ("pending", "accepted")) -> int:

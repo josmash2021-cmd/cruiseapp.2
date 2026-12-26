@@ -3381,6 +3381,43 @@ class ApiService {
     }
   }
 
+  /// One call of the favorite-drivers feature (owner 2026-12-26; the
+  /// endpoints live in backend/routers/favorite_drivers.py and the app's
+  /// side in services/favorite_drivers_service.dart). Never throws: status 0
+  /// = no answer. Respects an open breaker and never feeds it — an extra
+  /// must not open the breaker that reserving goes through.
+  static Future<({int status, dynamic body})> favoriteDriversCall(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    try {
+      if (!_breaker.allowRequest()) return (status: 0, body: null);
+      final h = await _authHeaders();
+      final uri = Uri.parse('$_baseUrl$path');
+      final payload = body == null ? null : jsonEncode(body);
+      final http.Response res;
+      switch (method) {
+        case 'POST':
+          res = await _client.post(uri, headers: h, body: payload).timeout(timeout);
+        case 'DELETE':
+          res = await _client.delete(uri, headers: h).timeout(timeout);
+        default:
+          res = await _client.get(uri, headers: h).timeout(timeout);
+      }
+      _signal401(res);
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(res.body);
+      } catch (_) {}
+      return (status: res.statusCode, body: decoded);
+    } catch (e) {
+      debugPrint('[ApiService] favoriteDriversCall $method $path failed: $e');
+      return (status: 0, body: null);
+    }
+  }
+
   /// What the rider sees about the driver of [tripId].
   static Future<Map<String, dynamic>?> getTripDriverProfile(int tripId) async {
     try {
@@ -5150,6 +5187,7 @@ class ApiService {
     } catch (_) {}
     return (status: res.statusCode, detail: detail);
   }
+
   /// The stars a driver gives the rider of a trip he just finished (the
   /// end-of-trip page, every rating): `POST /trips/{id}/driver-rating`.
   /// `POST /trips/{id}/rate` is the rider's only and answers a driver 403.

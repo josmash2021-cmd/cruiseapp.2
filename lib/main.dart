@@ -699,7 +699,10 @@ void _showPushBanner(
   GlassNotificationBanner.show(
     title: title,
     body: body,
-    icon: glassBannerIconForType(type),
+    // A rider asked for this driver (owner 2026-12-26): the heart.
+    icon: message.data['favorite'] == '1'
+        ? Icons.favorite_rounded
+        : glassBannerIconForType(type),
     onTap: _kPushBannerTapTypes.contains(type)
         ? () => _handleNotificationTap(message)
         : null,
@@ -848,7 +851,8 @@ void _handleNotificationTap(RemoteMessage message) {
   }
 
   // Rider: driver cancelled scheduled → refresh home card
-  if (type == 'scheduled_driver_cancelled') {
+  if (type == 'scheduled_driver_cancelled' ||
+      type == 'scheduled_driver_dropped') {
     HomeScreen.scheduledRideRefresh.value++;
     return;
   }
@@ -1013,6 +1017,9 @@ double _haversineKm(LatLng a, LatLng b) {
 /// Foreground pushes after which a trip or reservation on screen is re-read.
 const _tripRefreshPushTypes = {
   'scheduled_claimed', 'scheduled_driver_cancelled',
+  // "Buscando otro conductor": the server's type when a reservation goes
+  // back to everyone (released, or a favorite who did not take it).
+  'scheduled_driver_dropped',
   'driver_assigned', 'driver_en_route', 'driver_arrived',
   'trip_completed', 'trip_canceled', 'trip_cancelled',
 };

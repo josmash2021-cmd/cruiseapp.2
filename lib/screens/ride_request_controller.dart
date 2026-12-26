@@ -2544,7 +2544,19 @@ extension _RideRequestController on _RideRequestScreenState {
         return;
       }
 
-      await ApiService.createTrip(
+      // A favorite driver was picked (owner 2026-12-26): the server hears
+      // it BEFORE the reservation exists, so nobody else is told about it
+      // meanwhile. Capped, and a failure reserves as usual.
+      await _favPick.beforeReserve(
+        scheduledAt: state.scheduledAt!,
+        tier: option.canonicalTier,
+      );
+      if (!mounted) {
+        _favPick.reserveFailed();
+        return;
+      }
+
+      final created = await ApiService.createTrip(
         riderId: userId,
         pickupAddress: state.pickupLabel,
         dropoffAddress: state.dropoffLabel,
@@ -2572,6 +2584,8 @@ extension _RideRequestController on _RideRequestScreenState {
         stopAddress:
             (state.stopAddress ?? '').isNotEmpty ? state.stopAddress : null,
       );
+      final favAsked =
+          await _favPick.afterReserve((created['id'] as num?)?.toInt());
 
       if (!mounted) return;
 
@@ -2598,6 +2612,9 @@ extension _RideRequestController on _RideRequestScreenState {
             carAsset: _carAssetForOption(option.name),
             paymentLabel: _paymentLabel(_selectedPaymentMethod),
             dropoffIsAirport: state.isAirportTrip || widget.isAirportTrip,
+            askedFavoriteName: (favAsked?.asking ?? false)
+                ? favAsked!.driver?.shortFirst
+                : null,
           ),
           transitionsBuilder: (_, anim, __, child) => FadeTransition(
             opacity: CurvedAnimation(parent: anim, curve: Curves.easeInOut),
@@ -2607,6 +2624,8 @@ extension _RideRequestController on _RideRequestScreenState {
         (_) => false,
       );
     } catch (e) {
+      // No reservation: the server must not keep waiting for one.
+      _favPick.reserveFailed();
       if (!mounted) return;
       if (e is ApiException && e.statusCode == 409) {
         _ctrl.releaseQuoteConfirmation();

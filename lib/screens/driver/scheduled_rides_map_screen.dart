@@ -31,6 +31,7 @@ import '../../utils/fix_kinematics.dart';
 import '../../utils/friendly_load_error.dart';
 import '../../utils/mapbox_safe.dart';
 import '../../widgets/taken_over_card.dart';
+import '../../widgets/favorite/driver_favorite_request.dart';
 import '../../widgets/gold_location_dot.dart';
 import '../../widgets/map/map_callout_bubble.dart';
 import '../../widgets/neu_style.dart';
@@ -438,6 +439,9 @@ class _ScheduledRidesMapScreenState extends State<ScheduledRidesMapScreen>
         maxLng: bbox?.northeast.coordinates.lng.toDouble(),
       );
       if (!mounted) return;
+      // A favorite request's seconds left change with every poll: fix its
+      // deadline once, so the list below still compares equal.
+      FavoriteDeadlines.settle(trips);
       // Same list as on screen (the 15 s poll's usual case): nothing to
       // redraw. Re-syncing deleted and re-created every bubble each poll —
       // the map blinked every 15 s (review 2026-10-30).
@@ -1017,7 +1021,12 @@ class _ScheduledRidesMapScreenState extends State<ScheduledRidesMapScreen>
     // (fitFlat), flown with no map padding, so the second pass knows where
     // the pickup will be.
     final size = media.size;
-    final bottom = media.padding.bottom + _kDetailCardSpace;
+    final bottom = media.padding.bottom +
+        _kDetailCardSpace +
+        // A favorite request's card is taller (pill, note, "No puedo").
+        (_selected != null && isFavoriteRequest(_selected!)
+            ? kFavoriteCardExtra
+            : 0);
     final ceiling = media.padding.top + 12; // the callout's top may reach
     const side = 32.0;
     const calloutH = 70.0;
@@ -1611,6 +1620,16 @@ class _ScheduledRidesMapScreenState extends State<ScheduledRidesMapScreen>
           card,
           const SizedBox(height: 8),
           button,
+          // "No puedo ese día" — only on a ride whose rider asked for him.
+          if (isFavoriteRequest(trip))
+            FavoriteDeclineAction(
+              tripId: tripId,
+              onDeclined: () {
+                if (!mounted) return;
+                _dismissSelection();
+                _loadAvailable(force: true);
+              },
+            ),
         ],
       ),
     );
@@ -1829,6 +1848,15 @@ class _ScheduledRidesMapScreenState extends State<ScheduledRidesMapScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
+          // The rider asked for this driver (owner 2026-12-26).
+          if (isFavoriteRequest(trip))
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 14, 18, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FavoritePickedYouPill(),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
             child: Row(

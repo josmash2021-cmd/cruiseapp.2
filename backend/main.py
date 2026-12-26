@@ -1596,6 +1596,7 @@ from routers.driver_levels import router as driver_levels_router
 from routers.driver_profile import router as driver_profile_router
 from routers.driver_waybill import router as driver_waybill_router
 from routers.driver_reservation_times import router as driver_reservation_times_router
+from routers.favorite_drivers import router as favorite_drivers_router
 from routers.admin_rider_create import router as admin_rider_create_router
 from routers.admin_reschedule import router as admin_reschedule_router
 from routers.admin_drivers_list import router as admin_drivers_list_router
@@ -1652,6 +1653,7 @@ app.include_router(driver_levels_router)
 app.include_router(driver_profile_router)
 app.include_router(driver_waybill_router)
 app.include_router(driver_reservation_times_router)
+app.include_router(favorite_drivers_router)
 app.include_router(admin_rider_create_router)
 app.include_router(admin_reschedule_router)
 app.include_router(admin_drivers_list_router)
@@ -3273,6 +3275,14 @@ async def _scheduled_ride_dispatcher():
             async with SessionLocal() as db:
                 now = datetime.now(timezone.utc)
 
+                # A reservation asked of the rider's favorite driver that he
+                # did not take in his 30 minutes opens to everyone (2026-12-26).
+                try:
+                    from services import favorite_drivers
+                    await favorite_drivers.expire_due(now)
+                except Exception as _fav_err:
+                    logging.error("[Favorites] expiry pass failed: %s", _fav_err)
+
                 # Reserved (claimed) rides first: direct-assign or release
                 # BEFORE the unclaimed pass runs, so a ride just released
                 # from an offline reservador cascades in this same tick.
@@ -3622,7 +3632,7 @@ async def _scheduled_ride_dispatcher():
                         select(DispatchOffer.driver_id).where(
                             DispatchOffer.trip_id == trip.id,
                             DispatchOffer.status.in_((RELEASED_OFFLINE, "rejected", "expired",
-                                                      "removed_by_panel")),
+                                                      "removed_by_panel", "favorite_declined")),
                         )
                     )).scalars().all())
                     drivers = [d for d in drivers if d.id not in done_with]

@@ -300,6 +300,12 @@ async def get_available_scheduled_trips(
         rres = await db.execute(select(User).where(User.id.in_(rider_ids)))
         riders = {u.id: u for u in rres.scalars().all()}
 
+    # A reservation seconds old whose rider asked for a favorite driver and
+    # whose broadcast has not adopted that yet: already his alone
+    # (services/favorite_drivers.py, 2026-12-26).
+    from services import favorite_drivers
+    fav_holds = await favorite_drivers.intent_holds(db, trips, now)
+
     # All four or nothing — a partial bbox is a client bug, not a hint.
     bbox = None
     if None not in (min_lat, min_lng, max_lat, max_lng):
@@ -307,13 +313,17 @@ async def get_available_scheduled_trips(
                 max(min_lat, max_lat), max(min_lng, max_lng))
 
     cards = []
+    shown = []
     dropped = 0
     tier_dropped = 0
     for t in trips:
         # Dispatch-aimed reservation (2026-10-26): while
         # scheduled_target_driver_id stands, only that driver sees the card;
         # the scheduler clears it when the ride enters its dispatch window.
-        if t.scheduled_target_driver_id and t.scheduled_target_driver_id != user.id:
+        # Same for the favorite a rider asked for (the same column, or the
+        # fresh intent the broadcast has not adopted yet).
+        aimed_at = t.scheduled_target_driver_id or fav_holds.get(t.id)
+        if aimed_at and aimed_at != user.id:
             dropped += 1
             continue
         if t.id not in all_tiers and normalize_tier(t.vehicle_type) not in eligible_request_tiers:
@@ -335,6 +345,18 @@ async def get_available_scheduled_trips(
                 dropped += 1
                 continue
         cards.append(_scheduled_trip_card(t, lat, lng, rider=riders.get(t.rider_id)))
+        shown.append(t)
+
+    # "Te eligió como favorito": only on the card of the driver the rider
+    # asked for — nobody else learns a favorite was asked.
+    try:
+        fav_flags = await favorite_drivers.board_flags(db, shown, user.id, fav_holds, now)
+    except Exception:
+        logging.exception("[Scheduled] favorite flags failed for driver %s", user.id)
+        fav_flags = {}
+    if fav_flags:
+        for card in cards:
+            card.update(fav_flags.get(card["id"], {}))
 
     if dropped or tier_dropped:
         logging.info(
@@ -397,6 +419,11 @@ async def claim_scheduled_trip(
             DispatchOffer.status.in_(NOT_FOR_DRIVER),
     ).limit(1))).scalar_one_or_none() is not None:
         raise HTTPException(409, "This ride has already been claimed")
+    # A reservation seconds old whose rider asked for a favorite driver: it
+    # is that driver's already, before its broadcast runs (2026-12-26). This
+    # aims the row we hold locked; the check right below refuses the rest.
+    from services import favorite_drivers
+    await favorite_drivers.adopt_under_lock(db, trip)
     # Dispatch-aimed reservation (2026-10-26): only the driver dispatch chose
     # may claim it while the targeting stands. Claiming consumes the target.
     if (
@@ -488,6 +515,8 @@ async def claim_scheduled_trip(
     await retire_stale_claims(db, trip.id)
     offer = DispatchOffer(trip_id=trip.id, driver_id=user.id, status="accepted")
     db.add(offer)
+    # The favorite the rider asked for took it → the rider hears exactly that.
+    took_as_favorite = await favorite_drivers.on_claimed(db, trip, user.id)
     await db.commit()
     await db.refresh(trip)
     from services.socketio_service import notify_rider_ride_changed
@@ -509,18 +538,26 @@ async def claim_scheduled_trip(
         rider = rider_r.scalar_one_or_none()
         if rider and rider.fcm_token:
             full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
+            _copy = {
+                "title": "Conductor asignado a tu viaje reservado",
+                "body": f"{full_name or 'Tu conductor'} aceptó tu viaje programado. "
+                        "Te avisaremos cuando vaya en camino.",
+                "title_en": "A driver is assigned to your reserved ride",
+                "body_en": f"{full_name or 'Your driver'} accepted your scheduled "
+                           "ride. We'll let you know when they're on the way.",
+            }
+            if took_as_favorite:
+                _copy = favorite_drivers.claimed_copy(user)
             # Fire-and-forget: the rider is a third party to this request and the
             # response makes no delivery claim, so a slow token must not stall the
             # driver's claim. _safe_create_task keeps a strong ref and logs failures.
             _safe_create_task(
                 _send_fcm_push_async(
                     token=rider.fcm_token,
-                    title="Conductor asignado a tu viaje reservado",
-                    body=f"{full_name or 'Tu conductor'} aceptó tu viaje programado. "
-                         "Te avisaremos cuando vaya en camino.",
-                    title_en="A driver is assigned to your reserved ride",
-                    body_en=f"{full_name or 'Your driver'} accepted your scheduled "
-                            "ride. We'll let you know when they're on the way.",
+                    title=_copy["title"],
+                    body=_copy["body"],
+                    title_en=_copy["title_en"],
+                    body_en=_copy["body_en"],
                     locale=rider.locale,
                     data={"type": "scheduled_claimed", "trip_id": str(trip.id)},
                 ),

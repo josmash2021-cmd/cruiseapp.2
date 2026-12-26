@@ -38,7 +38,7 @@ async def board_fingerprint(db) -> tuple[int, str]:
     """(open rides, digest) of the board exactly as drivers browse it."""
     cutoff = datetime.now(timezone.utc) + _BOARD_LEAD
     rows = (await db.execute(
-        select(Trip.id, Trip.scheduled_at).where(
+        select(Trip.id, Trip.scheduled_at, Trip.scheduled_target_driver_id).where(
             Trip.status == "scheduled",
             Trip.scheduled_at.isnot(None),
             Trip.driver_id.is_(None),
@@ -56,8 +56,11 @@ async def board_fingerprint(db) -> tuple[int, str]:
             Trip.driver_id.isnot(None),
         ).order_by(Trip.id)
     )).all()
-    raw = ",".join(f"{tid}:{int(at.timestamp()) if at else 0}"
-                   for tid, at in rows)
+    # Who it is aimed at too (2026-12-26): a reservation asked of a rider's
+    # favorite driver is his alone for 30 minutes and then opens to everyone
+    # — the row stays on the board the whole time, only the aim moves.
+    raw = ",".join(f"{tid}:{int(at.timestamp()) if at else 0}:{aim or 0}"
+                   for tid, at, aim in rows)
     raw += "|" + ",".join(
         f"{tid}:{did}:{int(at.timestamp()) if at else 0}"
         for tid, did, at in held)

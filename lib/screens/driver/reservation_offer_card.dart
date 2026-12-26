@@ -11,6 +11,7 @@ import '../../utils/offer_metrics.dart';
 import '../../data/cruise_ports.dart' show cruiseLineFromAddress;
 import '../../widgets/airline_logo.dart';
 import '../../widgets/cruise_line_logo.dart' show CruiseLineLogo;
+import '../../widgets/favorite/driver_favorite_request.dart';
 import '../../widgets/route_connector_line.dart';
 
 const _gold = Color(0xFFE8C547);
@@ -94,6 +95,9 @@ class ReservationOfferCard extends StatelessWidget {
     final riderName = short.isNotEmpty ? short : s.riderFallback;
     final rating = _num(trip['rider_rating']);
     final verified = trip['rider_verified'] == true;
+    // The rider asked for THIS driver (owner 2026-12-26): the gold pill
+    // under the pay, and how long the ride is his alone under the rider.
+    final favorite = isFavoriteRequest(trip);
     final hairline =
         Container(height: 1, color: Colors.white.withValues(alpha: 0.08));
 
@@ -194,6 +198,14 @@ class ReservationOfferCard extends StatelessWidget {
               ],
             ),
           ),
+          if (favorite)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 0, 18, 14),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FavoritePickedYouPill(),
+              ),
+            ),
           hairline,
           // ── Pickup (its day and time in gold) over the drop-off ──
           Padding(
@@ -214,7 +226,7 @@ class ReservationOfferCard extends StatelessWidget {
           // ── Who is riding: no photo; Verificado and ★ on the right, as on
           // the offer card (owner 2026-11-04, "a la derecha como estaba") ──
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+            padding: EdgeInsets.fromLTRB(18, 14, 18, favorite ? 10 : 16),
             child: Row(
               children: [
                 Expanded(
@@ -268,6 +280,11 @@ class ReservationOfferCard extends StatelessWidget {
               ],
             ),
           ),
+          if (favorite)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+              child: FavoriteDriverNote(trip: trip),
+            ),
         ],
       ),
     );

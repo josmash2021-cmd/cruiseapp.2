@@ -84,6 +84,65 @@ typedef NavFurniture = ({LatLng at, bool isStopSign});
 
 /// One turn-by-turn maneuver from a Mapbox Directions step.
 ///
+/// One lane of the road just before a maneuver, left to right as the
+/// driver sees them (Mapbox `intersections[0].lanes` of the step). [valid]
+/// is true for a lane that makes the maneuver; [validIndication] says which
+/// of its arrows is the one to follow ("right" on a "straight + right"
+/// lane). Owner 2026-12-25: "que no se equivoquen de línea y salida".
+class NavLane {
+  const NavLane({
+    required this.indications,
+    required this.valid,
+    this.validIndication = '',
+  });
+
+  final List<String> indications;
+  final bool valid;
+  final String validIndication;
+
+  /// The arrow to draw in gold on a valid lane.
+  String get goldIndication => validIndication.isNotEmpty
+      ? validIndication
+      : (indications.isNotEmpty ? indications.first : 'straight');
+
+  /// Lanes of a Mapbox step, or none: anything malformed gives an empty
+  /// list (the row simply does not show), never a throw.
+  static List<NavLane> parse(Object? step) {
+    try {
+      if (step is! Map) return const [];
+      final inter = step['intersections'];
+      if (inter is! List || inter.isEmpty) return const [];
+      final first = inter.first;
+      if (first is! Map) return const [];
+      final raw = first['lanes'];
+      if (raw is! List || raw.isEmpty) return const [];
+      final out = <NavLane>[];
+      for (final l in raw) {
+        if (l is! Map) return const [];
+        final ind = l['indications'];
+        final list = <String>[
+          if (ind is List)
+            for (final i in ind)
+              if (i is String && i.isNotEmpty && i != 'none') i,
+        ];
+        out.add(NavLane(
+          indications: list.isEmpty ? const ['straight'] : list,
+          valid: l['valid'] == true,
+          validIndication: l['valid_indication'] is String
+              ? l['valid_indication'] as String
+              : '',
+        ));
+      }
+      // A row with no lane to take, or with every lane good, says nothing.
+      final good = out.where((l) => l.valid).length;
+      if (good == 0 || good == out.length || out.length > 7) return const [];
+      return List.unmodifiable(out);
+    } catch (_) {
+      return const [];
+    }
+  }
+}
+
 /// The maneuver happens AT [location] and turns onto the street [name];
 /// [distanceMeters]/[durationSeconds] measure the step that begins there.
 /// Type and modifier travel separately (instead of a precomposed string)
@@ -103,6 +162,13 @@ class NavStep {
   /// the provider carries none (Google/OSRM).
   final String exitNumber;
 
+  /// The lanes at the maneuver (empty when the map has none there).
+  final List<NavLane> lanes;
+
+  /// What the road sign says at an exit or a fork ("Miami International
+  /// Airport"), the first of Mapbox's `destinations`. Empty with none.
+  final String destinations;
+
   const NavStep({
     required this.maneuverType,
     required this.modifier,
@@ -112,6 +178,8 @@ class NavStep {
     required this.durationSeconds,
     required this.instruction,
     this.exitNumber = '',
+    this.lanes = const [],
+    this.destinations = '',
   });
 }
 
@@ -1333,10 +1401,19 @@ class DirectionsService {
           durationSeconds: (s['duration'] as num?)?.toInt() ?? 0,
           instruction: (maneuver['instruction'] as String?) ?? '',
           exitNumber: (maneuver['exit'] ?? '').toString(),
+          lanes: NavLane.parse(s),
+          destinations: _firstDestination(s['destinations']),
         ));
       }
     }
     return out;
+  }
+
+  /// "Miami International Airport, Le Jeune Road" → the first place named.
+  static String _firstDestination(Object? raw) {
+    if (raw is! String) return '';
+    final first = raw.split(',').first.trim();
+    return first.length > 40 ? '' : first;
   }
 
   /// Filter out points with invalid lat/lng or outliers that jump off-road.

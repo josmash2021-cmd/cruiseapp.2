@@ -35,6 +35,7 @@ import '../../map/rider_arc.dart';
 import '../../map/route_fillet.dart';
 import '../../map/route_follower.dart';
 import '../../map/speed_limits.dart';
+import 'nav_lane_guidance.dart';
 import 'nav_speed_card.dart';
 import '../../map/map_surface_coordinator.dart';
 import '../../map/web_map_view.dart';
@@ -978,6 +979,9 @@ class DriverNavViewState extends State<DriverNavView>
   String _maneuverType = 'depart';
   String _maneuverModifier = '';
   String _maneuverExit = ''; // structured maneuver.exit when Mapbox has it
+  // The lanes before the maneuver and the road sign's text (2026-12-25).
+  List<NavLane> _maneuverLanes = const [];
+  String _maneuverSign = '';
   double _speedMps = 0;
   // Where the fix stood when the arrow's heading was last set — the anchor
   // the stoplight heading-freeze measures genuine movement against.
@@ -2240,6 +2244,17 @@ class DriverNavViewState extends State<DriverNavView>
     final type = cur?.maneuverType ?? 'arrive';
     final modifier = cur?.modifier ?? '';
     final exitNum = cur?.exitNumber ?? '';
+    // Lanes come in close to the maneuver — 100 m before a turn, 300 m
+    // before a fork or an exit, which is taken faster — and go when it is
+    // passed (the row animates both ways, see NavLaneReveal).
+    final toManeuverM =
+        cur == null ? double.infinity : nav.distanceToCurrentMeters(driverPos);
+    final lanes = (cur != null &&
+            cur.lanes.isNotEmpty &&
+            toManeuverM <= (NavCameraPose.isTurn(type) ? 100.0 : 300.0))
+        ? cur.lanes
+        : const <NavLane>[];
+    final sign = cur?.destinations ?? '';
     if (street == _streetLabel &&
         dist == _maneuverDistLabel &&
         then == _thenLabel &&
@@ -2249,6 +2264,8 @@ class DriverNavViewState extends State<DriverNavView>
         type == _maneuverType &&
         modifier == _maneuverModifier &&
         exitNum == _maneuverExit &&
+        identical(lanes, _maneuverLanes) &&
+        sign == _maneuverSign &&
         (secs - _remainSecs).abs() < 15) {
       return;
     }
@@ -2263,6 +2280,8 @@ class DriverNavViewState extends State<DriverNavView>
       _maneuverType = type;
       _maneuverModifier = modifier;
       _maneuverExit = exitNum;
+      _maneuverLanes = lanes;
+      _maneuverSign = sign;
       _remainSecs = secs;
       _remainMeters = meters;
     });
@@ -5841,6 +5860,16 @@ class DriverNavViewState extends State<DriverNavView>
                             padding: const EdgeInsets.only(bottom: 6),
                             child: _exitChip(exitLabel),
                           ),
+                        // The road's own sign ("Miami International
+                        // Airport"), like the plate over the lane.
+                        if (useInstruction && _maneuverSign.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(
+                                left: 3, top: 2, bottom: 9),
+                            child: NavExitSign(
+                                text: _maneuverSign,
+                                modifier: _maneuverModifier),
+                          ),
                         Text.rich(
                           TextSpan(
                             children: useInstruction
@@ -5878,6 +5907,13 @@ class DriverNavViewState extends State<DriverNavView>
                   ),
                 ],
               ),
+            ),
+            // Which lane to take, close to the maneuver.
+            NavLaneReveal(
+              lanes: (_endRouteVisible || arriveNext)
+                  ? const <NavLane>[]
+                  : _maneuverLanes,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             ),
             if (list != null) list,
           ],

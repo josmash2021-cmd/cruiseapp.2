@@ -4,6 +4,7 @@ import{r as React,j as J,y as useNavigate}from"./vendor-react-DprhJQz-.js";
 import{W as apiGet,L as apiPost}from"./index-CuQT_62K.js";
 import{a8 as apiPatch}from"./index-CuQT_62K.js";
 import{Modal,CallModal,ensureCss as ensureProfileCss}from"./user-profile-Cruise2026.js";
+import{ReportsStrip}from"./panel-pulse-Cruise2026.js";
 
 function el(type,props,...kids){
  const p=Object.assign({},props||{});const key=p.key;delete p.key;
@@ -513,6 +514,8 @@ function RidersList(){
      el("input",{ref:searchRef,type:"search",value:qText,placeholder:"Nombre, teléfono, correo o #id","aria-label":"Buscar pasajeros",autoComplete:"off",spellCheck:false,onChange:e=>setQText(e.target.value),onKeyDown:e=>{if(e.key==="Escape"&&qText){e.preventDefault();setQText('')}}}),
      qText?null:el("span",{className:"rl-kbd","aria-hidden":"true"},'/')),
     el("button",{type:"button",className:"rl-new",onClick:()=>setModal({kind:"add"})},el(Ico,{n:"plus"}),"Agregar pasajero"))),
+  /*! guard-pin riders_driver_reports: los reportes de un conductor sin revisar, arriba de la lista (dueño 2026-12-26) - a donde lleva el número rojo de "Pasajeros" */
+  el(ReportsStrip),
   el("div",{className:"rl-kpis"},kLive,kAsked,kCard,kVerif,kNew),
   el("div",{className:"rl-filters"},el("div",{className:"rl-seg",role:"tablist","aria-label":"Pestañas"},
    TABS.map(([id,label])=>el("button",{type:"button",key:id,role:"tab","aria-selected":id===view.tab,className:id===view.tab?"on":undefined,onClick:()=>setView({tab:id})},label,el("em",null,countOf(id)))))),

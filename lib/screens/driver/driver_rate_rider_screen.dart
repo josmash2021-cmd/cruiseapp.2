@@ -135,6 +135,35 @@ int? tripEndMinutes(DateTime? from, DateTime? to) {
   return m;
 }
 
+/// Sends the driver's stars to the server and says whether they are kept.
+///
+/// [post] is the call itself (`POST /trips/{id}/driver-rating`). The page
+/// opens the moment the trip ends, so the completion can still be on its
+/// way: a `trip_not_finished` is asked once more after [retryAfter]. Any
+/// other refusal, or no answer, is `false` — never thrown: the stars must
+/// not hold the driver on this page.
+Future<bool> sendTripEndStars(
+  Future<({int status, String detail})> Function() post, {
+  Duration retryAfter = const Duration(seconds: 2),
+}) async {
+  for (var attempt = 0; attempt < 2; attempt++) {
+    try {
+      final r = await post();
+      if (r.status >= 200 && r.status < 300) return true;
+      if (r.status == 409 && r.detail == 'trip_not_finished' && attempt == 0) {
+        await Future<void>.delayed(retryAfter);
+        continue;
+      }
+      debugPrint('[DriverRateRider] stars refused: ${r.status} ${r.detail}');
+      return false;
+    } catch (e) {
+      debugPrint('[DriverRateRider] stars failed: $e');
+      return false;
+    }
+  }
+  return false;
+}
+
 class DriverRateRiderScreen extends StatefulWidget {
   const DriverRateRiderScreen({
     super.key,
@@ -475,9 +504,11 @@ class _DriverRateRiderScreenState extends State<DriverRateRiderScreen>
     return false;
   }
 
-  /// The three places the rating has always been written, each on its own
-  /// and none of them able to hold the driver here: a write that has not
-  /// answered in 6 s is left behind.
+  /// The places the rating is written, each on its own and none of them
+  /// able to hold the driver here: a write that has not answered in 6 s is
+  /// left behind. The first is where the stars are kept (every rating, 1 to
+  /// 5): the rider's average on their page and in the app. The other three
+  /// are the ones it has always made.
   Future<void> _saveRating(TripEndFeedback f) async {
     Future<void> guarded(String what, Future<void> Function() write) async {
       try {
@@ -489,7 +520,14 @@ class _DriverRateRiderScreenState extends State<DriverRateRiderScreen>
 
     final comment = f.report ?? (f.tags.isNotEmpty ? f.tags.join(', ') : null);
     await Future.wait([
-      // Backend SQL database.
+      // The driver's own endpoint: the stars and the chips.
+      guarded('driver rating', () async {
+        await sendTripEndStars(
+          () => ApiService.rateTripRider(tripId: widget.tripId, stars: f.stars, tags: f.tags),
+        );
+      }),
+      // Backend SQL database (the rider's endpoint: refuses a driver since
+      // 2026-10-24, kept for a server that still takes it).
       guarded('backend rating', () async {
         await ApiService.rateTrip(tripId: widget.tripId, stars: f.stars, comment: comment);
       }),

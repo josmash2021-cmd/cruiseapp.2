@@ -14,11 +14,14 @@ Only these notify, because someone must act now:
     grouped notice with the number, never one per trip; such a trip is not
     also counted as unassigned (the action is the approval)
 Everything else is a number: reservations with no driver (24 h), drivers
-online / without signal, payouts that failed. Read-only and cheap: no
-ETAs, no geocoding.
+online / without signal, payouts that failed, and a driver's report about a
+rider that nobody has reviewed yet (owner 2026-12-26: a number on
+"Pasajeros" and a line in the bell — no window, no sound, no push; the
+count only, never the words). Read-only and cheap: no ETAs, no geocoding.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -28,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.database import Cashout, Trip, User, get_db
 from routers.admin_home import (_PAYOUT_WINDOW, _STALE_DRIVER_S, _aware, _iso, _place)
 from routers.admin_support_inbox import waiting_chats
+from services import driver_reports
 from services.driver_share_policy import is_waiting_vip_approval, waiting_trips
 from utils.helpers import ACTIVE_ACCOUNT_STATUSES, is_real_reservation
 from utils.security import _require_dispatch_auth
@@ -116,6 +120,14 @@ async def pulse_snapshot(db: AsyncSession) -> dict:
         latest[user_id] = (status, amount)
     failed = [a for s, a in latest.values() if s == "failed"]
 
+    # Drivers' reports nobody has reviewed. A number, like the two above:
+    # a failure here must never take the counts that DO notify with it.
+    try:
+        reports = await driver_reports.open_summary(db)
+    except Exception:
+        logging.getLogger(__name__).exception("[Pulse] driver reports count failed")
+        reports = {"n": 0, "first": None}
+
     return {
         "now": _iso(now),
         "support": {"n": len(support), "oldest": support[0]["since"] if support else None,
@@ -128,6 +140,7 @@ async def pulse_snapshot(db: AsyncSession) -> dict:
         "reservations_open": reservations_open,
         "drivers": {"online": len(drivers), "quiet": quiet},
         "payouts_failed": {"n": len(failed), "amount": round(sum(float(a or 0) for a in failed), 2)},
+        "driver_reports": reports,
     }
 
 

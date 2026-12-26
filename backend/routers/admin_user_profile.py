@@ -2,7 +2,11 @@
 https://claude.ai/artifact/FrBPF6VbtsioBEzWUMLJT6).
 
   GET  /admin/users/{id}/profile  → header numbers, what is happening now,
-                                    upcoming reservations and the trip list
+                                    upcoming reservations and the trip list;
+                                    since 2026-12-26 also the stars drivers
+                                    gave a rider (`driver_ratings`) and the
+                                    drivers' reports kept on this page
+                                    (`driver_reports`)
   GET  /admin/users/{id}/notes    → the team's notes on this person
   POST /admin/users/{id}/notes    → add one
 
@@ -24,6 +28,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import AppConfig, CruiseCashBalance, Trip, User, Vehicle, get_db
+from services import driver_reports, rider_rating
 from utils.helpers import _resolve_rider_display, is_real_reservation
 from utils.security import _require_dispatch_auth, _security_audit_log
 
@@ -227,6 +232,12 @@ async def admin_user_profile(
         "upcoming": [_trip_row(t, users) for t in upcoming],
         "trips": [_trip_row(t, users) for t in trips],
         "trips_total": sum(int(v) for v in counts.values()),
+        # What drivers gave this rider (services/rider_rating.py). A driver's
+        # own rating is the header's number, as before.
+        "driver_ratings": None if is_driver else await rider_rating.summary(db, user.id),
+        # Drivers' reports kept on this page: a rider's own, and on a
+        # driver's page the ones about a passenger without an account.
+        "driver_reports": await driver_reports.for_user(db, user.id),
     }
 
 

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cruise_app/l10n/app_localizations.dart';
 import 'package:cruise_app/screens/driver/driver_rate_rider_screen.dart';
 import 'package:flutter/foundation.dart';
@@ -14,6 +16,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// numbers (a missing one is left out, never guessed), past an hour the
 /// duration reads in hours, under 3 stars the note opens, is required and is
 /// what gets sent, and the buttons stay pinned and whole on a small screen.
+///
+/// And since 2026-12-26 the stars themselves are kept: every rating, 1 to 5,
+/// goes to the driver's own endpoint (`POST /trips/{id}/driver-rating` —
+/// `/rate` has refused drivers since 2026-10-24), and a failure there never
+/// holds the driver on the page.
 
 /// GET /trips/901/fare-breakdown as the server sends it — WITH its money, so
 /// the test proves the page does not print it.
@@ -522,6 +529,95 @@ void main() {
     test('the report limit is the server\'s', () {
       expect(kTripEndReportMaxChars, 500);
       expect(kTripEndReportBelowStars, 3);
+    });
+  });
+
+  group('the stars go to the driver\'s own endpoint', () {
+    ({int status, String detail}) answer(int status, [String detail = '']) => (status: status, detail: detail);
+
+    test('kept at the first answer', () async {
+      var calls = 0;
+      final ok = await sendTripEndStars(() async {
+        calls++;
+        return answer(200);
+      });
+      expect(ok, isTrue);
+      expect(calls, 1);
+    });
+
+    test('the completion still on its way: asked once more, and no more than that', () async {
+      var calls = 0;
+      final ok = await sendTripEndStars(() async {
+        calls++;
+        return calls == 1 ? answer(409, 'trip_not_finished') : answer(200);
+      }, retryAfter: Duration.zero);
+      expect(ok, isTrue);
+      expect(calls, 2);
+
+      calls = 0;
+      final never = await sendTripEndStars(() async {
+        calls++;
+        return answer(409, 'trip_not_finished');
+      }, retryAfter: Duration.zero);
+      expect(never, isFalse);
+      expect(calls, 2, reason: 'one retry, not a loop');
+    });
+
+    test('a refusal is not retried, and nothing is ever thrown', () async {
+      for (final status in [403, 404, 422, 500]) {
+        var calls = 0;
+        final ok = await sendTripEndStars(() async {
+          calls++;
+          return answer(status, 'no');
+        }, retryAfter: Duration.zero);
+        expect(ok, isFalse, reason: '$status');
+        expect(calls, 1, reason: '$status');
+      }
+      var calls = 0;
+      final ok = await sendTripEndStars(() async {
+        calls++;
+        throw const SocketException('no network');
+      }, retryAfter: Duration.zero);
+      expect(ok, isFalse);
+      expect(calls, 1);
+    });
+
+    test('the page sends every rating there, capped at 6 s like its other writes', () {
+      final src = File('lib/screens/driver/driver_rate_rider_screen.dart').readAsStringSync().replaceAll('\r\n', '\n');
+      final save = src.substring(src.indexOf('Future<void> _saveRating('), src.indexOf('Future<void> _goOnline('));
+      // Inside the same guard as the others: its own try, its own 6 s.
+      expect(save, contains("await write().timeout(const Duration(seconds: 6));"));
+      expect(
+        save,
+        contains("guarded('driver rating', () async {\n"
+            "        await sendTripEndStars(\n"
+            "          () => ApiService.rateTripRider(tripId: widget.tripId, stars: f.stars, tags: f.tags),"),
+      );
+      // Every rating: no star count decides whether it is sent.
+      expect(save, isNot(contains('f.stars >')));
+      expect(save, isNot(contains('f.stars <')));
+      expect(save, isNot(contains('if (f.report')));
+      // Its other writes are still there.
+      expect(save, contains('ApiService.rateTrip(tripId: widget.tripId'));
+      expect(save, contains("ref('ratings/riders')"));
+      expect(save, contains("'riderRating': f.stars"));
+      // The report still goes first, and only it can keep the driver here.
+      final send = src.substring(src.indexOf('Future<bool> _send('), src.indexOf('Future<bool> _sendReport('));
+      expect(send, contains('if (f.report != null && !await _sendReport(f)) return false;'));
+      expect(send, contains('await _saveRating(f);\n    return true;'));
+    });
+
+    test('the call is POST /trips/{id}/driver-rating with the stars and the chips, never money or words', () {
+      final api = File('lib/services/api_service.dart').readAsStringSync().replaceAll('\r\n', '\n');
+      final start = api.indexOf('static Future<({int status, String detail})> rateTripRider({');
+      expect(start, greaterThan(0));
+      final body = api.substring(start, api.indexOf('/// Get ratings for a user.', start));
+      expect(body, contains(r"Uri.parse('$_baseUrl/trips/$tripId/driver-rating')"));
+      expect(body, contains("'stars': stars,"));
+      expect(body, contains("if (tags.isNotEmpty) 'tags': tags,"));
+      expect(body, isNot(contains('tip')));
+      expect(body, isNot(contains('comment')));
+      expect(body, contains('.timeout(const Duration(seconds: 10))'));
     });
   });
 }

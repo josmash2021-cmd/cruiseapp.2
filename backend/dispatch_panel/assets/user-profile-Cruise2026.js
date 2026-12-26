@@ -107,6 +107,19 @@ const CSS=`
 .up-skel{height:84px;border-radius:14px;background:linear-gradient(90deg,#1C1C24,#23232D,#1C1C24);background-size:200% 100%;animation:upsk 1.2s infinite}
 @keyframes upsk{to{background-position:-200% 0}}
 .up-phone{font-size:26px;font-weight:700;color:#fff;letter-spacing:.01em;user-select:all}
+.up-rep{border-left:3px solid #FF6B57;scroll-margin-top:96px;transition:box-shadow .4s ease,opacity .3s ease}
+.up-rep.done{border-left-color:rgba(255,255,255,.2);opacity:.6}
+.up-rep.flash{box-shadow:0 0 0 2px rgba(255,107,87,.6)}
+.up-rep-h{display:flex;justify-content:space-between;align-items:baseline;gap:6px 12px;flex-wrap:wrap}
+.up-rep-h b{font-size:14px;font-weight:700;color:#fff}
+.up-rep-q{font-size:14px;color:#fff;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.up-rate{display:flex;justify-content:space-between;align-items:flex-end;gap:10px 16px;flex-wrap:wrap;margin-top:-6px}
+.up-rate-k{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.5)}
+.up-rate-n{font-size:24px;font-weight:800;color:#fff;white-space:nowrap}
+.up-rate-n i{font-style:normal;color:#E8C547}
+.up-rate-n span{font-size:13px;font-weight:500;color:rgba(255,255,255,.5)}
+.up-rate-d{font-size:12.5px;color:rgba(255,255,255,.55);text-align:right;line-height:1.6;white-space:nowrap;margin-left:auto}
+.up-tab i.hot{background:#FF6B57;color:#14141A;font-weight:800}
 
 /* Phones and tablets (no sidebar below 1024 px): 40 px touch targets, iPhone safe areas. Desktop untouched. */
 @media(max-width:1023px){
@@ -316,6 +329,36 @@ function NotesCard({id}){
   el("div",null,el("button",{type:"button",className:"up-btn sm gold",disabled:!text.trim()||busy,onClick:save},busy?"Guardando…":"Guardar nota")));
 }
 
+/*! guard-pin profile_driver_reports: en la ficha, las estrellas que los conductores le dan al pasajero y los reportes de 1-2 estrellas (dueño 2026-12-26, dibujo "2 · PANEL · Aviso de un reporte de 1-2 estrellas"). Datos: driver_ratings y driver_reports de GET /admin/users/{id}/profile; "Marcar revisado" = POST /admin/driver-reports/{viaje}/review (quién y cuándo; el revisado se queda en la lista, en gris). En el menú y la campana es un NÚMERO (panel-pulse-Cruise2026.js), nunca una ventana (#89). Escribirle a alguien = window.__cruiseWriteSupport, el chat de soporte (#86). Un reporte de una reserva sin cuenta propia sale en la ficha del CONDUCTOR. */
+function RatingCard({r}){
+ if(!r)return null;
+ const n=Number(r.count)||0,dist=r.distribution||{};
+ const label=el("div",{className:"up-rate-k"},"Calificación que le dan los conductores");
+ if(n<=0)return el("section",{className:"up-card"},label,el("div",{className:"up-empty"},"Todavía ningún conductor lo ha calificado."));
+ const cell=s=>`${s}★ ${Number(dist[s])||0}`;
+ const avg=r.average!=null?Number(r.average).toFixed(1):"—";
+ const app=r.app_score!=null?Number(r.app_score).toFixed(1):null;
+ return el("section",{className:"up-card"},label,
+  el("div",{className:"up-rate"},
+   el("div",{className:"up-rate-n"},el("i",null,"★"),` ${avg} `,el("span",null,`· ${n} ${n===1?"calificación":"calificaciones"}`)),
+   el("div",{className:"up-rate-d"},[5,4,3].map(cell).join(" · "),el("br"),[2,1].map(cell).join(" · "))),
+  app&&app!==avg?el("div",{className:"up-muted"},`Es el promedio de sus estrellas. En las apps se ve ★ ${app}: ese número sube o baja un paso con cada calificación.`):null);
+}
+function ReportCard({rep,pageRole,busy,flash,onReview,onTrip,onWrite}){
+ const done=!!rep.reviewed,drv=rep.driver||{},pas=rep.passenger||{},onDriver=pageRole==="driver";
+ const stars=rep.stars?` · ${rep.stars}★`:"";
+ return el("section",{className:"up-card up-rep"+(done?" done":"")+(flash?" flash":""),id:`up-rep-${rep.trip_id}`},
+  el("div",{className:"up-rep-h"},el("b",null,onDriver?`Reportó a un pasajero sin cuenta propia · viaje #${rep.trip_id}${stars}`:`Reporte de un conductor · viaje #${rep.trip_id}${stars}`),el("span",{className:"up-muted"},when(rep.at))),
+  el("div",{className:"up-rep-q"},`«${rep.text||""}»`),
+  el("div",{className:"up-muted"},onDriver?`Pasajero: ${pas.name||"—"} · reservó sin cuenta propia`:`${drv.name||"Conductor"} (conductor #${drv.id})`),
+  done?el("div",{className:"up-muted"},`Revisado${rep.reviewed.by&&!["panel","owner"].includes(rep.reviewed.by)?` por ${rep.reviewed.by}`:""} · ${when(rep.reviewed.at)}`):null,
+  el("div",{className:"up-actions"},
+   done?null:el("button",{type:"button",className:"up-btn sm gold",disabled:busy,onClick:()=>onReview(rep)},busy?"Guardando…":"Marcar revisado"),
+   el("button",{type:"button",className:"up-btn sm",onClick:()=>onTrip(rep.trip_id)},"Abrir viaje"),
+   drv.id>0?el("button",{type:"button",className:"up-btn sm",onClick:()=>onWrite(drv.id,drv.name)},"Escribirle al conductor"):null,
+   !onDriver&&pas.id>0?el("button",{type:"button",className:"up-btn sm",onClick:()=>onWrite(pas.id,pas.name)},"Escribirle al pasajero"):null));
+}
+
 /*! guard-pin profile_driver_license: tarjeta "Licencia de conducir (Waybill)" en Documentos del conductor (dueño 2026-12-14). GET/POST /admin/drivers/{id}/license; el número sale en la Waybill de la app (services/driver_waybill.py). */
 function LicenseCard({id}){
  const[lic,setLic]=React.useState(undefined),[num,setNum]=React.useState(""),[st,setSt]=React.useState("FL"),[busy,setBusy]=React.useState(false),[err,setErr]=React.useState(null),[ok,setOk]=React.useState(false);
@@ -389,14 +432,28 @@ function ProfileShell(props){
  /*! guard-pin profile_open_tab: Pasajeros/Conductores abren la ficha en una pestaña ("Desactivar o bloquear…" = Cuenta) con navigate(..., {state:{profileTab}}) (2026-11-18) */
  const[tab,setTab]=React.useState(()=>{try{const u=window.history.state&&window.history.state.usr;const t=u&&(u.profileTab||u.cruiseProfileTab);return ["resumen","viajes","pagos","soporte","verificacion","cuenta","historial","ganancias","documentos","vehiculo"].includes(t)?t:"resumen"}catch{return"resumen"}}),[filter,setFilter]=React.useState("todos"),[trip,setTrip]=React.useState(null),[modal,setModal]=React.useState(null),[toastMsg,setToastMsg]=React.useState(null);
  const tripPays=useTripPayments(id,!isDriver&&tab==="pagos");
+ const[repOver,setRepOver]=React.useState({}),[repBusy,setRepBusy]=React.useState(0),[focusRep,setFocusRep]=React.useState(0),[flashRep,setFlashRep]=React.useState(0),[writeTo,setWriteTo]=React.useState(null);
  const toastTimer=React.useRef(0);
  const toast=React.useCallback(m=>{setToastMsg(m);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToastMsg(null),3500)},[]);
  React.useEffect(()=>()=>clearTimeout(toastTimer.current),[]);
  // "Mensaje al driver / Chat con rider" (the old header button) lands here:
  // the open support chat, or the first message that opens one.
  React.useEffect(()=>{if(!(id>0))return;
-  const fn=async uid=>{if(uid!==id)return;try{const r=await apiGet(`/admin/users/${id}/support-chat`,{retry:{maxAttempts:1}});if(r&&r.chat_id){navigate(`/soporte/chat/${r.chat_id}`);return}}catch{}setModal("write")};
+  const fn=async(uid,nm)=>{
+   // Someone else named on this page (a report's driver): their open support chat, or the first message that opens one.
+   if(uid!==id){if(!(uid>0)||!nm)return;try{const r=await apiGet(`/admin/users/${uid}/support-chat`,{retry:{maxAttempts:1}});if(r&&r.chat_id){navigate(`/soporte/chat/${r.chat_id}`);return}}catch{}setWriteTo({id:uid,name:nm});return}
+   try{const r=await apiGet(`/admin/users/${id}/support-chat`,{retry:{maxAttempts:1}});if(r&&r.chat_id){navigate(`/soporte/chat/${r.chat_id}`);return}}catch{}setModal("write")};
   window.__cruiseWriteSupport=fn;return()=>{if(window.__cruiseWriteSupport===fn)delete window.__cruiseWriteSupport}},[id,navigate]);
+
+ // Drivers' reports on this page. The bell's line and the strip on
+ // Pasajeros land on one: Resumen, scrolled to its card.
+ React.useEffect(()=>{setRepOver({});try{const s=window.history.state&&window.history.state.usr;const t=s&&Number(s.cruiseReport);if(t>0){setTab("resumen");setFocusRep(t)}}catch{}
+  const on=e=>{const v=e&&e.detail;if(v&&v.user_id===id&&v.trip_id>0){setTab("resumen");setFocusRep(v.trip_id)}};
+  window.addEventListener("cruise:open-report",on);return()=>window.removeEventListener("cruise:open-report",on)},[id]);
+ React.useEffect(()=>{if(!focusRep||!data||tab!=="resumen")return;const t=setTimeout(()=>{const n=document.getElementById(`up-rep-${focusRep}`);if(n&&n.scrollIntoView)n.scrollIntoView({block:"center",behavior:"smooth"});setFlashRep(focusRep);setFocusRep(0)},80);return()=>clearTimeout(t)},[focusRep,data,tab]);
+ React.useEffect(()=>{if(!flashRep)return;const t=setTimeout(()=>setFlashRep(0),2600);return()=>clearTimeout(t)},[flashRep]);
+ const reviewReport=async rep=>{if(repBusy)return;setRepBusy(rep.trip_id);try{const r=await apiPost(`/admin/driver-reports/${rep.trip_id}/review`,{},{retry:{maxAttempts:1}});if(r&&r.report)setRepOver(o=>Object.assign({},o,{[rep.trip_id]:r.report}));if(r&&r.open)window.dispatchEvent(new CustomEvent("cruise:driver-reports",{detail:r.open}));toast("Reporte marcado como revisado")}catch(e){toast(`No se pudo guardar: ${e instanceof Error?e.message:String(e)}`)}setRepBusy(0)};
+ const writeOther=(uid,nm)=>{if(typeof window.__cruiseWriteSupport==="function")window.__cruiseWriteSupport(uid,nm)};
 
  // Old cards → tabs by their title; anything without a title (dialogs,
  // re-auth) always renders. A titled card nobody mapped lands in Cuenta.
@@ -433,7 +490,7 @@ function ProfileShell(props){
  const stats=!data?null:isDriver?[
   ["Viajes",st.trips_completed??0],["Calificación",st.rating?`★ ${Number(st.rating).toFixed(2)}`:"—"],["Aceptación",st.acceptance!=null?`${Math.round(st.acceptance*100)}%`:"—"],["Esta semana",money(st.week_earnings),"gold"],["Por pagarle",money(st.pending_balance)]
  ]:[
-  ["Viajes",st.trips_completed??0],["Gastado",money(st.spent),"gold"],["Reservas",st.reservations_upcoming??0],["Calificación",st.rating?`★ ${Number(st.rating).toFixed(1)}`:"—"],["Cancelaciones",st.trips_cancelled??0]
+  ["Viajes",st.trips_completed??0],["Gastado",money(st.spent),"gold"],["Reservas",st.reservations_upcoming??0],["Calificación",st.rating&&(!data.driver_ratings||data.driver_ratings.count>0)?`★ ${Number(st.rating).toFixed(1)}`:"—"],["Cancelaciones",st.trips_cancelled??0]
  ];
 
  const tabs=isDriver?DRIVER_TABS:RIDER_TABS;
@@ -444,15 +501,22 @@ function ProfileShell(props){
  const nextCard=data&&data.upcoming&&data.upcoming.length?el(TripCard,{t:data.upcoming[0],role,kicker:data.upcoming.length>1?`Próxima reserva · ${data.upcoming.length} en total`:"Próxima reserva",onOpen:setTrip}):null;
  const recentCard=el(Card,{title:"Últimos viajes",action:trips.length?el("button",{type:"button",className:"up-link",onClick:()=>setTab("viajes")},"Ver todos"):null},data?el(TripTable,{trips:recent,role,onOpen:setTrip,compact:true}):el("div",{className:"up-skel"}));
  const contactCard=el(Card,{title:"Contacto"},el("div",{className:"up-rows"},Row("Teléfono",phone?phoneFmt(phone):"—"),Row("Correo",u.email||person&&person.email||"—"),Row("ID",id>0?String(id):"—")));
+ const reports=(data&&Array.isArray(data.driver_reports)?data.driver_reports:[]).map(r=>repOver[r.trip_id]||r);
+ const openReps=reports.filter(r=>!r.reviewed).length;
+ const repCards=list=>list.map(rep=>el(ReportCard,{key:rep.trip_id,rep,pageRole:role,busy:repBusy===rep.trip_id,flash:flashRep===rep.trip_id,onReview:reviewReport,onTrip:tid=>navigate(`/viajes/viaje/sql_${tid}`),onWrite:writeOther}));
+ // Resumen: the open ones, the ones just reviewed here, and the last three reviewed; all of them live in Historial.
+ let doneShown=0;const repResumen=reports.filter(r=>!r.reviewed||repOver[r.trip_id]||r.trip_id===flashRep||doneShown++<3);
+ const repRest=reports.length-repResumen.length;
+ const ratingCard=!isDriver&&data?el(RatingCard,{r:data.driver_ratings}):null;
  const supportMini=el(Card,{title:"Soporte",action:el("button",{type:"button",className:"up-link",onClick:()=>setTab("soporte")},"Ver todo")},el(ChatList,{chats,navigate,limit:3}));
 
  let body=null;
  if(tab==="resumen"){
   body=el("div",{className:"up-grid"},
-   el("div",{className:"up-col"},nowCard,nextCard,
+   el("div",{className:"up-col"},repCards(repResumen),repRest>0?el("div",null,el("button",{type:"button",className:"up-link",onClick:()=>setTab("historial")},`Ver los ${reports.length} reportes en Historial`)):null,nowCard,nextCard,
     isDriver?el(Card,{title:"Esta semana",action:el("button",{type:"button",className:"up-link",onClick:()=>setTab("ganancias")},"Ver detalle")},data?el("div",{className:"up-rows"},Row("Viajes",String(st.week_trips??0)),Row("Propinas",money(st.week_tips)),Row("Ganó",money(st.week_earnings),"gold"),Row("Por pagarle",money(st.pending_balance),"total")):el("div",{className:"up-skel"}),el("div",{className:"up-muted"},"Pago automático los lunes a su banco.")):null,
     recentCard),
-   el("div",{className:"up-col"},
+   el("div",{className:"up-col"},ratingCard,
     isDriver&&data&&data.vehicle?el(Card,{title:"Vehículo",action:el("button",{type:"button",className:"up-link",onClick:()=>setTab("vehiculo")},"Ver")},el("div",{className:"up-big"},[data.vehicle.make,data.vehicle.model,data.vehicle.year].filter(Boolean).join(" ")),el("div",{className:"up-muted"},[data.vehicle.color,data.vehicle.plate,data.vehicle.plate_state,tier(data.vehicle.vehicle_type)].filter(Boolean).join(" · "))):null,
     !isDriver?el(Card,{title:"Pagos",action:el("button",{type:"button",className:"up-link",onClick:()=>setTab("pagos")},"Ver pagos")},el("div",{className:"up-rows"},Row("Cruise Cash",data?cents(st.cruise_cash_cents):"—"),Row("Gastado en total",data?money(st.spent):"—"))):null,
     supportMini,contactCard,el(NotesCard,{id})));
@@ -474,7 +538,8 @@ function ProfileShell(props){
    el("div",{className:"up-col"},id>0?el(WriteSupport,{id,name,navigate}):null,null));
  }else{
   const cards=old(tab);
-  body=el("div",{className:"up-col"},cards.length?cards:el(Card,null,el("div",{className:"up-empty"},"Nada aquí todavía.")),tab==="cuenta"?el(NotesCard,{id}):null,tab==="documentos"&&isDriver&&id>0?el(LicenseCard,{id}):null);
+  const reps=tab==="historial"?repCards(reports):[];
+  body=el("div",{className:"up-col"},reps,cards.length?cards:reps.length?null:el(Card,null,el("div",{className:"up-empty"},"Nada aquí todavía.")),tab==="cuenta"?el(NotesCard,{id}):null,tab==="documentos"&&isDriver&&id>0?el(LicenseCard,{id}):null);
  }
 
  return el("div",{className:"up-page"},
@@ -488,12 +553,13 @@ function ProfileShell(props){
     isDriver&&id>0?el("button",{type:"button",className:"up-btn",onClick:()=>setModal("offer")},"Ofrecer viaje"):null,
     isDriver&&online?el("button",{type:"button",className:"up-btn",onClick:()=>navigate("/mapa")},"Ver en el mapa"):null),
    err?el("div",{className:"up-err"},`No se pudieron cargar los números: ${err}`):stats?el("div",{className:"up-stats"},stats.map(([l,v,c])=>el("div",{className:"up-stat",key:l},el("span",null,l),el("b",{className:c==="gold"?"gold":undefined},String(v))))):id>0?el("div",{className:"up-skel",style:{height:64}}):null),
-  el("nav",{className:"up-tabs","aria-label":"Secciones"},tabs.map(([k,l])=>el("button",{type:"button",key:k,className:tab===k?"up-tab on":"up-tab",onClick:()=>setTab(k)},l,k==="viajes"&&tripsTotal?el("i",null,tripsTotal):null))),
+  el("nav",{className:"up-tabs","aria-label":"Secciones"},tabs.map(([k,l])=>el("button",{type:"button",key:k,className:tab===k?"up-tab on":"up-tab",onClick:()=>setTab(k)},l,k==="viajes"&&tripsTotal?el("i",null,tripsTotal):null,k==="resumen"&&openReps?el("i",{className:"hot",title:"Reportes de conductores sin revisar"},openReps):null))),
   body,
   ...always,
   trip?el(TripModal,{t:trip,role,onClose:()=>setTrip(null)}):null,
   modal==="call"?el(CallModal,{name:fullName||name,phone,onClose:()=>setModal(null),toast}):null,
   modal==="write"?el(Modal,{title:`Escribirle a ${name}`,onClose:()=>setModal(null),width:480},el(WriteSupport,{id,name,navigate})):null,
+  writeTo?el(Modal,{title:`Escribirle a ${writeTo.name}`,onClose:()=>setWriteTo(null),width:480},el(WriteSupport,{id:writeTo.id,name:writeTo.name,navigate})):null,
   modal==="offer"?el(OfferModal,{driverId:id,name,onClose:()=>setModal(null),toast}):null,
   modal==="approve"?el(ApproveNoIdModal,{id,name:fullName||name,onClose:()=>setModal(null),onDone:reload,toast}):null,
   modal==="pay"?el(PayModal,{driverId:id,name,amount:st.pending_balance,onClose:()=>setModal(null),onDone:reload,toast}):null,

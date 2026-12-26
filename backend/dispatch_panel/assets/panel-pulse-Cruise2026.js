@@ -57,20 +57,34 @@ const CSS=`
 .cp-toast .bar{height:3px;background:#FF6B57;transform-origin:left;animation:cp-drain 8s linear forwards}
 @keyframes cp-drain{from{transform:scaleX(1)}to{transform:scaleX(0)}}
 @media (prefers-reduced-motion:reduce){.cp-cnt.hot,.cp-cnt.bump,.cp-live,.cp-toast,.cp-toast.pulse{animation:none}}
+.cp-reps{background:#1C1C24;border:1px solid rgba(255,255,255,.06);border-left:3px solid #FF6B57;border-radius:14px;padding:10px 12px;margin-bottom:14px;color:#F4F4F5;font-family:inherit}
+.cp-reps h4{margin:2px 4px 6px;font-size:13.5px;font-weight:700;display:flex;align-items:center;gap:8px}
+.cp-reps h4 i{font-style:normal;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#FF6B57;color:#14141A;font-size:11px;font-weight:800;display:inline-grid;place-items:center;box-sizing:border-box}
+.cp-rep{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;padding:8px;border:0;border-top:1px solid rgba(255,255,255,.06);background:transparent;color:#F4F4F5;text-align:left;cursor:pointer;font-family:inherit}
+.cp-rep:hover{background:rgba(255,255,255,.04)}
+.cp-rep .l{min-width:0;display:flex;flex-direction:column;gap:2px}
+.cp-rep b{font-size:13px;font-weight:600}
+.cp-rep small{font-size:12px;color:rgba(244,244,245,.55)}
+.cp-rep .go{flex:none;color:#E8C547;font-size:12.5px;font-weight:700;white-space:nowrap}
+.cp-reps .more{padding:6px 8px 2px;font-size:12px;color:rgba(244,244,245,.55)}
 `;
 function ensureCss(){if(typeof document==="undefined"||document.getElementById("cp-css"))return;const s=document.createElement("style");s.id="cp-css";s.textContent=CSS;document.head.appendChild(s)}
 
 // ── One shared poll ───────────────────────────────────────────────────────
-const P={data:null,subs:new Set,timer:null,users:0,busy:false};
+const P={data:null,subs:new Set,timer:null,users:0,busy:false,hold:null};
 function emit(){for(const f of P.subs)f(P.data)}
 async function poll(){
  clearTimeout(P.timer);P.timer=null;
  if(P.users<=0||P.busy)return;
  P.busy=true;
- try{const d=await apiGet("/admin/panel/pulse",{retry:{maxAttempts:1},timeoutMs:8e3});if(d&&d.support){P.data=d;emit()}}catch{}
+ try{const d=await apiGet("/admin/panel/pulse",{retry:{maxAttempts:1},timeoutMs:8e3});if(d&&d.support){if(P.hold&&Date.now()<P.hold.until)d.driver_reports=P.hold.v;P.data=d;emit()}}catch{}
  finally{P.busy=false;if(P.users>0)P.timer=setTimeout(poll,document.visibilityState==="visible"?1e4:2e4)}
 }
 if(typeof document!=="undefined")document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&P.users>0)poll()});
+// "Marcar revisado" on a person's page says at once what is still open (the
+// server answers it). Held 12 s: a poll answered by a server process that
+// still remembers the old count cannot bring the number back.
+if(typeof window!=="undefined")window.addEventListener("cruise:driver-reports",e=>{const v=e&&e.detail;if(!v||typeof v.n!=="number")return;P.hold={until:Date.now()+12e3,v};if(P.data){P.data=Object.assign({},P.data,{driver_reports:v});emit()}});
 function usePulse(){
  const[d,setD]=React.useState(P.data);
  React.useEffect(()=>{ensureCss();P.subs.add(setD);P.users++;if(P.users===1||!P.data)poll();else setD(P.data);return()=>{P.subs.delete(setD);P.users--;if(P.users<=0){clearTimeout(P.timer);P.timer=null}}},[]);
@@ -89,6 +103,17 @@ const money=v=>"$"+Number(v||0).toLocaleString("en-US",{minimumFractionDigits:2,
 // trip; an older server without the key reads as 0.
 const vipOf=d=>d&&d.vip_approval&&typeof d.vip_approval.n==="number"?d.vip_approval:{n:0,oldest:null,first:null};
 
+// guard-pin driver_reports_number (owner 2026-12-26, drawing "2 · PANEL"):
+// a driver's report about a rider that nobody has reviewed is a NUMBER — a
+// red count on "Pasajeros" and one line in the bell (d.driver_reports of
+// the same pulse; the count and who, never the words). It is not a notice:
+// no window, no sound, no tab title, no push (#89). An older server
+// without the key reads as 0.
+const repOf=d=>d&&d.driver_reports&&typeof d.driver_reports.n==="number"?d.driver_reports:{n:0,first:null};
+const repWhere=f=>f&&f.on&&f.on.user_id>0?`/personas/${f.on.role==="driver"?"driver":"rider"}/sql_${f.on.user_id}`:"/riders";
+const repStars=f=>f&&f.stars?` · ${f.stars}★`:"";
+const since=iso=>{const m=Math.floor(ago(iso)/6e4);if(m<1)return"ahora";if(m<60)return`hace ${m} min`;const h=Math.floor(m/60);return h<24?`hace ${h} h`:`hace ${Math.floor(h/24)} d`};
+
 // ── Menu counts ───────────────────────────────────────────────────────────
 function countFor(id,d){
  if(!d)return null;
@@ -96,6 +121,7 @@ function countFor(id,d){
   case"viajes":{const v=vipOf(d).n,n=d.unassigned.n+v;return n>0?{n,tone:"hot",title:v>0?(d.unassigned.n>0?"Viajes sin conductor y VIP por aprobar":"VIP por aprobar"):"Viajes sin conductor"}:null}
   case"soporte":return d.support.n>0?{n:d.support.n,tone:"hot",title:"Esperan respuesta"}:null;
   case"reservas":return d.reservations_open>0?{n:d.reservations_open,tone:"gold",title:"Reservas sin conductor en 24 h"}:null;
+  case"riders":{const r=repOf(d).n;return r>0?{n:r,tone:"hot",title:r===1?"Reporte de un conductor sin revisar":"Reportes de conductores sin revisar"}:null}
   case"drivers":return d.drivers.online>0?{n:d.drivers.online,label:`${d.drivers.online} en línea`,tone:"grey",title:"Conductores en línea"}:null;
   case"pagos":return d.payouts_failed.n>0?{n:d.payouts_failed.n,tone:"hot",title:"Pagos que fallaron"}:null;
   default:return null;
@@ -186,6 +212,7 @@ const IC={
  wifi:"M2 8.8a15 15 0 0 1 20 0M5 12.6a10 10 0 0 1 14 0M8.5 16.4a5 5 0 0 1 7 0M12 20h.01",
  card:"M3 6h18v13H3zM3 10h18M16 15h2",
  x:"M18 6 6 18M6 6l12 12",
+ flag:"M5 21V4M5 4h13l-2.5 4 2.5 4H5",
 };
 const svg=(d,size)=>el("svg",{width:size||17,height:size||17,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":"true"},el("path",{d}));
 function attention(d){
@@ -195,6 +222,8 @@ function attention(d){
  const vip=vipOf(d);
  if(vip.n>0){const f=vip.first;out.push({k:"vip",tone:"hot",icon:IC.clock,title:vip.n===1&&f?`VIP #${f.trip_id} espera tu aprobación`:`${vip.n} VIP esperan tu aprobación`,sub:"Ningún conductor lo ve hasta que apruebes su %",to:vip.n===1&&f?`/viajes/viaje/sql_${f.trip_id}`:"/viajes"})}
  if(d.unassigned.n>0){const f=d.unassigned.first;out.push({k:"una",tone:"hot",icon:IC.clock,title:d.unassigned.n===1&&f?`${f.reservation?"Reserva":"Viaje"} #${f.trip_id} sin conductor`:`${d.unassigned.n} viajes sin conductor`,sub:`El que más lleva: ${clock(ago(d.unassigned.oldest))}`,to:d.unassigned.n===1&&f?`/viajes/viaje/sql_${f.trip_id}`:"/viajes",state:{cruiseTab:"busca"}})}
+ const rep=repOf(d);
+ if(rep.n>0){const f=rep.first;out.push({k:"rep",tone:"hot",icon:IC.flag,title:rep.n===1?"1 reporte de un conductor":`${rep.n} reportes de conductores`,sub:!f?"Sin revisar":rep.n===1?`${f.driver&&f.driver.name||"Un conductor"} reportó a ${f.passenger&&f.passenger.name||"un pasajero"} · viaje #${f.trip_id}${repStars(f)}`:`El más antiguo: viaje #${f.trip_id}${repStars(f)}`,to:repWhere(f),state:f?{profileTab:"resumen",cruiseReport:f.trip_id}:null,then:f?()=>window.dispatchEvent(new CustomEvent("cruise:open-report",{detail:{trip_id:f.trip_id,user_id:f.on&&f.on.user_id}})):null})}
  if(d.reservations_open>0)out.push({k:"res",tone:"gold",icon:IC.cal,title:`${d.reservations_open} ${d.reservations_open===1?"reserva":"reservas"} sin conductor`,sub:"En las próximas 24 h",to:"/viajes",state:{cruiseTab:"reservas"}});
  if(d.drivers.quiet>0)out.push({k:"sig",tone:"blue",icon:IC.wifi,title:`${d.drivers.quiet} ${d.drivers.quiet===1?"conductor":"conductores"} sin señal`,sub:`De ${d.drivers.online} en línea`,to:"/mapa"});
  if(d.payouts_failed.n>0)out.push({k:"pay",tone:"gold",icon:IC.card,title:`${d.payouts_failed.n} ${d.payouts_failed.n===1?"pago falló":"pagos fallaron"}`,sub:`${money(d.payouts_failed.amount)} sin enviar`,to:"/pagos"});
@@ -215,9 +244,29 @@ function PulseHeader({rail}){
   open&&pos?el("div",{className:"cp-feed",role:"dialog","aria-label":"Necesita atención",style:{top:pos.top,left:pos.left}},
    el("h4",null,"Necesita atención"),
    items.length===0?el("div",{style:{padding:"10px 8px 12px",fontSize:13,color:"rgba(244,244,245,.55)"}},"Todo en orden."):
-   items.map(it=>el("button",{type:"button",key:it.k,className:"cp-fi",onClick:()=>{setOpen(false);navigate(it.to,it.state?{state:it.state}:undefined)}},el("span",{className:`cp-w ${it.tone}`},svg(it.icon,15)),el("span",null,el("b",null,it.title),el("small",null,it.sub)))),
+   items.map(it=>el("button",{type:"button",key:it.k,className:"cp-fi",onClick:()=>{setOpen(false);navigate(it.to,it.state?{state:it.state}:undefined);if(it.then)it.then()}},el("span",{className:`cp-w ${it.tone}`},svg(it.icon,15)),el("span",null,el("b",null,it.title),el("small",null,it.sub)))),
    rail?el("button",{type:"button",className:"cp-fi",onClick:flip},el("span",{className:"cp-w grey"},svg(sound?IC.on:IC.off,15)),el("span",null,el("b",null,sound?"Sonido activado":"Sonido apagado"),el("small",null,"Toca para cambiarlo"))):null,
    el("div",{className:"cp-sep"}),el(PushControl)):null);
+}
+
+// ── Pasajeros: the reports nobody reviewed, above the list ───────────────
+// Where the red count on "Pasajeros" leads. No timer of its own: it asks
+// GET /admin/driver-reports when the pulse's count (or its first) changes.
+function ReportsStrip(){
+ const d=usePulse();const navigate=useNavigate();
+ const rep=repOf(d),sig=`${rep.n}:${rep.first?rep.first.trip_id:0}`;
+ const[rows,setRows]=React.useState(null);
+ React.useEffect(()=>{if(rep.n<=0){setRows(null);return}let off=false;apiGet("/admin/driver-reports?status=open",{retry:{maxAttempts:1}}).then(r=>{if(!off)setRows(Array.isArray(r&&r.reports)?r.reports:null)}).catch(()=>{});return()=>{off=true}},[sig]);// eslint-disable-line
+ if(rep.n<=0)return null;
+ const list=rows&&rows.length?rows:rep.first?[rep.first]:[];
+ if(!list.length)return null;
+ const more=Math.max(rep.n,list.length)-Math.min(list.length,5);
+ return el("section",{className:"cp-reps","aria-label":"Reportes de conductores sin revisar"},
+  el("h4",null,el("i",null,rep.n>99?"99+":String(rep.n)),rep.n===1?"reporte de un conductor sin revisar":"reportes de conductores sin revisar"),
+  list.slice(0,5).map(f=>el("button",{type:"button",key:f.trip_id,className:"cp-rep",onClick:()=>navigate(repWhere(f),{state:{profileTab:"resumen",cruiseReport:f.trip_id}})},
+   el("span",{className:"l"},el("b",null,`${f.passenger&&f.passenger.name||"Pasajero"} · viaje #${f.trip_id}${repStars(f)}`),el("small",null,`Lo reportó ${f.driver&&f.driver.name||"un conductor"}${f.at?` · ${since(f.at)}`:""}`)),
+   el("span",{className:"go"},"Ver reporte"))),
+  more>0?el("div",{className:"more"},`y ${more} más`):null);
 }
 
 // ── The two notices ───────────────────────────────────────────────────────
@@ -300,4 +349,4 @@ function PulseToasts({path}){
  return list.length?el("div",{className:"cp-toasts","aria-live":"polite"},list):null;
 }
 
-export{PulseBadge,PulseDot,PulseHeader,PulseToasts};
+export{PulseBadge,PulseDot,PulseHeader,PulseToasts,ReportsStrip};

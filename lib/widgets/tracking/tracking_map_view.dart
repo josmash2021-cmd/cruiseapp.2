@@ -4,6 +4,25 @@ part of '../../screens/rider_tracking_screen.dart';
 //  TRACKING MAP — map widget, annotations, camera, route
 // ════════════════════════════════════════════════════════════
 
+/// The keep-alive of the rider's shared position. A rider standing still
+/// at the door sends no new fix (the stream only reports movement), and the
+/// driver's map treats 15 s of silence as "lost": so the last fix is sent
+/// again every 5 s while the driver is on the way or waiting (owner
+/// 2026-12-25: "revisa cuando el driver llegó cómo ve al rider en tiempo
+/// real"). Same capture time as the fix it repeats, so the driver's glide
+/// reads it as "still there", not as a new movement.
+class _RiderShareBeat {
+  Timer? timer;
+  double? lat;
+  double? lng;
+  double heading = 0;
+  int? capturedAtMs;
+}
+
+// The state's own fields live in rider_tracking_screen.dart; an extension
+// cannot add one, so the beat hangs off the state here.
+final Expando<_RiderShareBeat> _riderShareBeats = Expando<_RiderShareBeat>();
+
 extension _RiderTrackingMapView on _RiderTrackingScreenState {
 
   /// Project a lat/lng onto the nearest point on the route polyline,
@@ -3373,6 +3392,29 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
     } catch (_) {}
     if (!mounted) return;
     final s = S.of(context);
+    final beat = _riderShareBeats[this] ??= _RiderShareBeat();
+    beat.timer?.cancel();
+    beat.timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted ||
+          (_phase != _TrackPhase.arriving && _phase != _TrackPhase.arrived)) {
+        _stopRiderLocationSharing();
+        return;
+      }
+      final at = _lastRiderShareAt;
+      final lat = beat.lat;
+      final lng = beat.lng;
+      if (at == null || lat == null || lng == null) return;
+      // A real fix went out moments ago: nothing to repeat.
+      if (DateTime.now().difference(at).inMilliseconds < 4500) return;
+      SocketService.sendRiderLocation(
+        tripId: tripId,
+        lat: lat,
+        lng: lng,
+        heading: beat.heading,
+        speed: 0,
+        capturedAtMs: beat.capturedAtMs,
+      );
+    });
     _riderShareStream = ResilientPositionStream(
       label: 'RiderLocShare',
       settings: driverLocationSettings(
@@ -3404,6 +3446,11 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
         }
         _lastRiderShareAt = now;
         _lastRiderSharePos = LatLng(pos.latitude, pos.longitude);
+        beat
+          ..lat = pos.latitude
+          ..lng = pos.longitude
+          ..heading = pos.heading
+          ..capturedAtMs = pos.timestamp.millisecondsSinceEpoch;
         SocketService.sendRiderLocation(
           tripId: tripId,
           lat: pos.latitude,
@@ -3417,6 +3464,9 @@ extension _RiderTrackingMapView on _RiderTrackingScreenState {
   }
 
   void _stopRiderLocationSharing() {
+    final beat = _riderShareBeats[this];
+    beat?.timer?.cancel();
+    beat?.timer = null;
     final stream = _riderShareStream;
     _riderShareStream = null;
     if (stream != null) unawaited(stream.stop());

@@ -4117,6 +4117,8 @@ class DriverNavViewState extends State<DriverNavView>
       final lng = (data['lng'] as num?)?.toDouble();
       if (!isValidLatLng(lat, lng)) return;
       _riderFixAt = DateTime.now();
+      // The pin's ticker sleeps when it has nothing to move: wake it.
+      _wakeRiderTicker();
       _riderMotion.setTarget(
         lat!,
         lng!,
@@ -4132,9 +4134,37 @@ class DriverNavViewState extends State<DriverNavView>
         ? 0.0
         : (elapsed - _riderLastTick).inMicroseconds / 1e6;
     _riderLastTick = elapsed;
-    if (!_riderMotion.tick(dtSec)) return;
+    // A running ticker makes Flutter draw every frame. Once the rider is
+    // aboard, or her pin has been still for 2 s, it stops; her next fix
+    // starts it again ([_wakeRiderTicker]). It used to run the whole trip.
+    if (!widget.toPickup) {
+      _sleepRiderTicker();
+      return;
+    }
+    if (!_riderMotion.tick(dtSec)) {
+      _riderIdleSec += dtSec;
+      if (_riderIdleSec > 2) _sleepRiderTicker();
+      return;
+    }
+    _riderIdleSec = 0;
     _updateRiderAnnotation();
     _syncRiderArc();
+  }
+
+  double _riderIdleSec = 0;
+
+  void _wakeRiderTicker() {
+    final t = _riderTicker;
+    if (t == null || t.isActive || !widget.toPickup) return;
+    _riderLastTick = Duration.zero;
+    _riderIdleSec = 0;
+    t.start();
+  }
+
+  void _sleepRiderTicker() {
+    final t = _riderTicker;
+    if (t != null && t.isActive) t.stop();
+    _riderIdleSec = 0;
   }
 
   /// Redraws the rider arc from where the arrow is drawn to where the

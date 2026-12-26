@@ -233,7 +233,8 @@ void main() {
       // reservation's pickup reached early, from its own time (2026-11-03).
       expect(mount.contains('waitStartedAt: _stopLegActive'), isTrue);
       expect(mount.contains('? _stopArrivedAt'), isTrue);
-      expect(mount.contains(': (_earlyWaitStart ?? _waitStartedAt),'), isTrue);
+      // …and since 2026-12-25 from the server's clock (_pickupWaitStart).
+      expect(mount.contains(': _pickupWaitStart,'), isTrue);
       expect(mount.contains('onArrivedStop: _confirmStopArrival'), isTrue);
       expect(mount.contains('onSlideFromStop: _departStop'), isTrue);
       expect(mount.contains('onExit: _exitNavMode'), isTrue);
@@ -360,13 +361,18 @@ void main() {
           reason: 'the per-frame chase must be gated on the camera state');
     });
 
-    test('dynamic chase zoom 17.3 / 16.8 / 17.8, lerped never stepped '
-        '(owner drawing 2026-12-14: a little closer, more tilted)',
+    test('the chase zoom and tilt follow NavCameraPose, eased never stepped '
+        '(owner drawing 2026-12-25: six poses, one rule)',
         () {
-      expect(nav.contains('_chaseZoomDefault = 17.3'), isTrue,
-          reason: 'owner drawing UGbzFQrRvTbcPANofmB7e7');
-      expect(nav.contains('_chaseZoomFast = 16.8'), isTrue);
-      expect(nav.contains('_chaseZoomManeuver = 17.8'), isTrue);
+      // City pace is still 17.3 / 52 (owner drawing UGbzFQrRvTbcPANofmB7e7);
+      // the fixed 16.8 / 17.8 pair became the pose rule (see
+      // nav_camera_pose_test.dart for the six poses).
+      expect(nav.contains('double _zoomTarget() => _poseTarget().zoom;'),
+          isTrue);
+      expect(nav.contains('_chaseZoom = NavCameraPose.cityZoom'), isTrue);
+      expect(nav.contains('_chasePitch = NavCameraPose.cityPitch'), isTrue);
+      expect(nav.contains('_chaseZoomFast'), isFalse);
+      expect(nav.contains('_chaseZoomManeuver'), isFalse);
       expect(nav.contains('_zoomLerpPerSec = 0.5'), isTrue);
       final frame = bodyOf(nav, 'void _chaseFrame(double dt) {', maxLen: 2400);
       expect(frame.contains('+ 240'), isTrue,
@@ -943,7 +949,7 @@ void main() {
     test('the very first native frame is already tilted down-route', () {
       final body =
           bodyOf(nav, 'cameraOptions: mapbox.CameraOptions(', maxLen: 700);
-      expect(body.contains('zoom: _chaseZoomDefault'), isTrue);
+      expect(body.contains('zoom: NavCameraPose.cityZoom'), isTrue);
       expect(body.contains('pitch: _chasePitch'), isTrue);
       expect(body.contains('_routeHeadingFor(widget.initialDriverPos)'), isTrue);
     });
@@ -962,7 +968,7 @@ void main() {
       () {
     test('the chase tilt is 52° (owner drawing 2026-12-14), never back at '
         '45, 55 or 25', () {
-      expect(nav.contains('_chasePitch = 52.0'), isTrue,
+      expect(nav.contains('_chasePitch = NavCameraPose.cityPitch'), isTrue,
           reason: 'owner drawing UGbzFQrRvTbcPANofmB7e7: more of the street '
               'ahead, less of the sides');
       expect(nav, isNot(contains('_chasePitch = 45.0')));

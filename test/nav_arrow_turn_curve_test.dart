@@ -59,8 +59,8 @@ void main() {
     return (math.atan2(dx, dy) * 180 / math.pi + 360) % 360;
   }
 
-  test('the driver turns 12 m before to 12 m after; the rider keeps 8 m', () {
-    expect(FilletedRoute.navReachM, 12);
+  test('the driver turns a crisp corner (4 m each side); the rider keeps 8 m', () {
+    expect(FilletedRoute.navReachM, 4);
     expect(RouteFollower().cornerReachM, 8, reason: 'regla #63 unchanged');
     final drawn = FilletedRoute.of(route);
     // The corner of Gulfstream Way: the line leaves the raw vertex by at
@@ -70,7 +70,7 @@ void main() {
     for (final p in drawn.points) {
       nearest = math.min(nearest, RouteSplice.haversineM(p, vertex));
     }
-    expect(nearest, greaterThan(1.5), reason: 'the corner is rounded');
+    expect(nearest, greaterThan(0.5), reason: 'the tip is rounded');
     expect(nearest, lessThan(5.0), reason: 'and stays in the lane');
     for (final p in drawn.points) {
       expect(RouteSplice.distanceToPolylineM(route, p), lessThan(4.5));

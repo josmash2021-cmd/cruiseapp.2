@@ -21,6 +21,7 @@ import '../../map/dest_building_3d.dart';
 import '../../map/driver_road_lock.dart';
 import '../../map/gradient_route_line.dart';
 import '../../l10n/nav_strings.dart';
+import '../../map/nav_camera_pose.dart';
 import '../../map/nav_dest_markers.dart';
 import '../../map/nav_evitar.dart';
 import '../../map/nav_incident_badge.dart';
@@ -504,22 +505,29 @@ class DriverNavViewState extends State<DriverNavView>
   // The cover card's lift glides on this curve.
   static const Curve _camGlideCurve = Curves.easeInOutSine;
 
-  // Dynamic chase zoom: 17.3 at city pace, 16.8 past 20 m/s, 17.8 with a
-  // maneuver under 150 m — lerped at ≤0.5 zoom/sec, never a step. Owner
-  // 2026-12-14 (drawing https://claude.ai/artifact/UGbzFQrRvTbcPANofmB7e7):
-  // a little closer and more tilted, more of the street ahead and less of
-  // the sides — replaces the 16.8 / 45 pose of 2026-11-02 ("como esta foto
-  // 2"), the fast and maneuver zooms moved with it.
-  double _chaseZoom = 17.3;
-  static const _chaseZoomDefault = 17.3;
-  static const _chaseZoomFast = 16.8;
-  static const _chaseZoomManeuver = 17.8;
+  // Dynamic chase zoom and tilt: one rule for the whole drive
+  // ([NavCameraPose], owner 2026-12-25, drawing
+  // https://claude.ai/artifact/SP67Zmu6Kvx4Q6XE6Ni9bT): 17.3 / 52° at city
+  // pace, farther out on a long straight and on the highway (60° there),
+  // closer when stopped, close and almost from above coming up to a turn
+  // and at the drop-off. The zoom glides at ≤0.5 zoom/sec, never a step.
+  // Replaces the three fixed zooms of 2026-12-14 (17.3 / 16.8 / 17.8).
+  double _chaseZoom = NavCameraPose.cityZoom;
   static const _zoomLerpPerSec = 0.5;
   // The zoom glide's spring (rad/s) and its velocity (zoom/s).
   static const _kZoomOmega = 3.0;
   double _chaseZoomVel = 0;
-  // Chase tilt: 52° (same owner drawing as the zoom above).
-  static const _chasePitch = 52.0;
+  // Chase tilt at city pace: 52°. The live tilt follows [NavCameraPose].
+  static const _chasePitch = NavCameraPose.cityPitch;
+  // The driving tilt's spring (rad/s), its cap (°/s) and its state.
+  static const _kPitchOmega = 2.6;
+  static const _kPitchMaxDegPerSec = 28.0;
+  double _drivePitch = _chasePitch;
+  double _drivePitchVel = 0;
+  bool _drivePitchMoving = false;
+  DateTime? _drivePitchAt;
+  // The stage's own glide (52 ↔ 0, top-down at the pickup or the stop).
+  double _stagePitch = _chasePitch;
 
   // Top-down at the point (owner design 2026-11-02, drawings 7 and 10):
   // ~200 m from the pickup or the stop, and while waiting there, the camera
@@ -532,7 +540,7 @@ class DriverNavViewState extends State<DriverNavView>
   double _pitchTo = _chasePitch;
   DateTime? _pitchSince;
 
-  bool get _pitchGliding => _pitchSince != null;
+  bool get _pitchGliding => _pitchSince != null || _drivePitchMoving;
 
   /// The live pitch, for the arrow overlay: it lies on the tilted street in
   /// perspective (design D in 3D), so it redraws as the pitch glides.
@@ -554,20 +562,97 @@ class DriverNavViewState extends State<DriverNavView>
   void _stepPitch() {
     final target = _pitchTarget;
     if (target != _pitchTo) {
-      _pitchFrom = _pitch;
+      _pitchFrom = _stagePitch;
       _pitchTo = target;
       _pitchSince = DateTime.now();
     }
     final since = _pitchSince;
-    if (since == null) return;
-    final t = (DateTime.now().difference(since).inMilliseconds / _pitchGlideMs)
-        .clamp(0.0, 1.0);
-    _pitch = _pitchFrom + (_pitchTo - _pitchFrom) * Curves.easeInOutCubic.transform(t);
-    if (t >= 1.0) {
-      _pitch = _pitchTo;
-      _pitchSince = null;
+    if (since != null) {
+      final t =
+          (DateTime.now().difference(since).inMilliseconds / _pitchGlideMs)
+              .clamp(0.0, 1.0);
+      _stagePitch = _pitchFrom +
+          (_pitchTo - _pitchFrom) * Curves.easeInOutCubic.transform(t);
+      if (t >= 1.0) {
+        _stagePitch = _pitchTo;
+        _pitchSince = null;
+      }
     }
+    _stepDrivePitch();
+    // The stage glide scales the driving tilt: at the pickup or the stop
+    // it takes it all the way down to 0 as before; driving it is 1.
+    _pitch = _drivePitch * (_stagePitch / _chasePitch);
     _arrowPitch.value = _pitch;
+  }
+
+  /// The driving tilt eases toward [NavCameraPose] on a critically damped
+  /// spring: the target moves with the speed and the distance to the turn,
+  /// so a timed ease would restart every frame and never arrive.
+  void _stepDrivePitch() {
+    final now = DateTime.now();
+    final last = _drivePitchAt;
+    _drivePitchAt = now;
+    final dt = last == null
+        ? 0.0
+        : (now.difference(last).inMicroseconds / 1e6).clamp(0.0, 0.05);
+    final target = _poseTarget().pitch;
+    final acc = _kPitchOmega * _kPitchOmega * (target - _drivePitch) -
+        2 * _kPitchOmega * _drivePitchVel;
+    _drivePitchVel = (_drivePitchVel + acc * dt)
+        .clamp(-_kPitchMaxDegPerSec, _kPitchMaxDegPerSec)
+        .toDouble();
+    _drivePitch += _drivePitchVel * dt;
+    if ((_drivePitch - target).abs() < 0.05 && _drivePitchVel.abs() < 0.1) {
+      _drivePitch = target;
+      _drivePitchVel = 0;
+      _drivePitchMoving = false;
+    } else {
+      _drivePitchMoving = true;
+    }
+  }
+
+  // Metres left to the drop-off for the camera, read at most twice a
+  // second (it walks the route). Null on a leg that does not end the ride.
+  double? _poseDestM;
+  DateTime _poseDestAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  double? _destMetersForPose() {
+    if (widget.toPickup || _stopLeg || _zone) return null;
+    final now = DateTime.now();
+    if (now.difference(_poseDestAt).inMilliseconds > 500) {
+      _poseDestAt = now;
+      final lat = _dot.lat;
+      final lng = _dot.lng;
+      _poseDestM = (lat == null ||
+              lng == null ||
+              _routePts.length < 2 ||
+              _routeLenM <= 0)
+          ? null
+          : _remainingRouteMeters(LatLng(lat, lng));
+    }
+    return _poseDestM;
+  }
+
+  /// Where the camera wants to be right now (zoom and tilt).
+  NavCameraPose _poseTarget() {
+    final nav = _navProgress;
+    final lat = _dot.lat;
+    final lng = _dot.lng;
+    double? toManeuver;
+    var isTurn = false;
+    if (nav != null && nav.hasSteps && lat != null && lng != null) {
+      final d = nav.distanceToCurrentMeters(LatLng(lat, lng));
+      if (d > 0) {
+        toManeuver = d;
+        isTurn = NavCameraPose.isTurn(nav.current?.maneuverType ?? '');
+      }
+    }
+    return NavCameraPose.of(
+      speedMps: _speedMps,
+      toManeuverM: toManeuver,
+      maneuverIsTurn: isTurn,
+      toDestM: _destMetersForPose(),
+    );
   }
 
   /// A stage or phase change may move the pitch target: wake the settle
@@ -3524,19 +3609,8 @@ class DriverNavViewState extends State<DriverNavView>
     _updateDriverAnnotation();
   }
 
-  /// Where the chase zoom wants to be: tighter (18.0) with a maneuver under
-  /// 150 m ahead, looser (17.0) past 20 m/s, 17.5 the rest of the time.
-  double _zoomTarget() {
-    final nav = _navProgress;
-    final lat = _dot.lat;
-    final lng = _dot.lng;
-    if (nav != null && nav.hasSteps && lat != null && lng != null) {
-      final dManeuver = nav.distanceToCurrentMeters(LatLng(lat, lng));
-      if (dManeuver > 0 && dManeuver < 150) return _chaseZoomManeuver;
-    }
-    if (_speedMps > 20) return _chaseZoomFast;
-    return _chaseZoomDefault;
-  }
+  /// Where the chase zoom wants to be: [NavCameraPose].
+  double _zoomTarget() => _poseTarget().zoom;
 
   /// GoldLocationDot onFrame — unthrottled, repaint-rate. While following,
   /// the marker never moves on screen — the map slides under it — so the
@@ -5158,7 +5232,7 @@ class DriverNavViewState extends State<DriverNavView>
                             coordinates: mapbox.Position(
                                 _openCameraPos.longitude,
                                 _openCameraPos.latitude)),
-                        zoom: _chaseZoomDefault,
+                        zoom: NavCameraPose.cityZoom,
                         pitch: _chasePitch,
                         bearing:
                             _routeHeadingFor(widget.initialDriverPos) ?? 0.0,

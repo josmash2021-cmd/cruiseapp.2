@@ -25,10 +25,14 @@ class FilletedRoute {
   FilletedRoute._(this.refLat, this.refLng, this.kx, this.xs, this.ys,
       this.s, this.rawS);
 
-  /// How far before and after a corner the driver's navigation turns
-  /// (owner 2026-12-14: "desde 12 m antes hasta 12 m después, como dobla un
-  /// carro de verdad"). The rider's car keeps its own 8 m (regla #63).
-  static const double navReachM = 12;
+  /// How far before and after a corner the driver's navigation turns.
+  /// 4 m: a crisp corner with only its tip rounded (owner 2026-12-25, on
+  /// the drawing https://claude.ai/artifact/SP67Zmu6Kvx4Q6XE6Ni9bT: "no me
+  /// gusta la curva… se ve muy curveada" — the 12 m of 2026-12-14 drew a
+  /// wide curve that left the street at a tight corner). The arrow still
+  /// rides this same line, so it never leaves it. The rider's car keeps its
+  /// own 8 m (regla #63).
+  static const double navReachM = 4;
 
   /// A turn under this many degrees keeps its vertex (a slight bend).
   static const double minTurnDegDefault = 8;

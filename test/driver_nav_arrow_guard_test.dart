@@ -233,10 +233,14 @@ void main() {
   });
 
   group('D6: chase pose', () {
-    test('zoom 17.3 / pitch 52 (owner drawing 2026-12-14)', () {
-      expect(nav.contains('_chaseZoomDefault = 17.3'), isTrue);
-      expect(nav.contains('_chasePitch = 52.0'), isTrue);
-      expect(nav.contains('double _chaseZoom = 17.3;'), isTrue);
+    test('zoom 17.3 / pitch 52 at city pace (owner drawing 2026-12-14), '
+        'from NavCameraPose since 2026-12-25', () {
+      expect(nav.contains('_chasePitch = NavCameraPose.cityPitch'), isTrue);
+      expect(nav.contains('double _chaseZoom = NavCameraPose.cityZoom;'),
+          isTrue);
+      final pose = File('lib/map/nav_camera_pose.dart').readAsStringSync();
+      expect(pose.contains('cityZoom = 17.3'), isTrue);
+      expect(pose.contains('cityPitch = 52'), isTrue);
     });
 
     test('the nav opens with the arrow ON the line (owner report '

@@ -203,7 +203,8 @@ void main() {
   // Stopped 15 s at a light 8 m before the corner, then the turn.
   double Function(double, double) light() {
     double? t0;
-    const stopAt = corner - 8;
+    // Inside the corner's rounding (4 m each side since 2026-12-25).
+    const stopAt = corner - 2;
     return (s, t) {
       if (t0 == null) {
         if (s < stopAt - 32) return 8;
@@ -255,10 +256,14 @@ void main() {
     final after = drive(light(), now: true);
     expect(before.parkedMax - before.parkedMin, greaterThan(10),
         reason: 'it used to swing to the raw segment while parked');
-    expect(after.parkedMax - after.parkedMin, lessThan(1.0),
+    // Under 3°: with the crisp corner the last centimetres of the crawl
+    // turn more degrees than they did on the 12 m curve (it was < 1°).
+    expect(after.parkedMax - after.parkedMin, lessThan(3.0),
         reason: 'held: ${(after.parkedMax - after.parkedMin).toStringAsFixed(2)}°');
     expect(before.maxTurnRate, greaterThan(100));
-    expect(after.maxTurnRate, lessThan(30));
+    // Under 60°/s: the crisp corner (4 m each side, 2026-12-25) turns in
+    // less road than the 12 m curve did (it was < 30), still half the cap.
+    expect(after.maxTurnRate, lessThan(60));
   });
 
   final nav = File('lib/screens/driver/driver_nav_view.dart')

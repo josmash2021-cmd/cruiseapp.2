@@ -1143,6 +1143,10 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
       ScreenAwake.hold(_awakeKey);
       _cameraActionGate.begin();
       _syncDriverSonar();
+      // Online and searching: the gold light starts; the GO button's own
+      // clocks stop with the button.
+      _syncSearchPulse();
+      _syncGoClocks();
       // Mode flip rewrites the zone look NOW (the GPS-fix sync can be
       // minutes away for a parked driver): online, every heated sector paints
       // its gold UNDER the roads (2026-10-14 spec) and the transition
@@ -1404,6 +1408,9 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
     // floor (2026-10-13 spec); the swipe down collapses it to the circle.
     _animatePanelTo(_kSheetRestFrac);
     _syncDriverSonar();
+    // Offline: no "searching" light; the GO button is back, with its clocks.
+    _syncSearchPulse();
+    _syncGoClocks();
   }
 
   /// The server-side half of the 12 h cap landing while the app is OPEN
@@ -2534,20 +2541,33 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
     if (!_driverSonarActive) {
       if (_driverSonarCtrl?.isAnimating ?? false) {
         _driverSonarCtrl!.stop();
+      }
+      // _sonarOn, not isAnimating: parked, the rings are moved by the
+      // clock (_stepSlowLoops) and the controller itself is not animating.
+      if (_sonarOn) {
+        _sonarOn = false;
+        _syncSlowLoop();
         if (mounted) _setState(() {});
       }
       return;
     }
+    final firstOn = !_sonarOn;
+    _sonarOn = true;
     if (_driverSonarCtrl == null) {
       _driverSonarCtrl = AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 2600),
       );
-      _driverSonarCtrl!.repeat();
+      if (!_loopsSlow) _driverSonarCtrl!.repeat();
       if (mounted) _setState(() {});
+    } else if (_loopsSlow) {
+      // Parked: same rings, drawn ~30 times a second by _stepSlowLoops
+      // instead of on every vsync.
+      if (_driverSonarCtrl!.isAnimating) _driverSonarCtrl!.stop();
     } else if (!_driverSonarCtrl!.isAnimating) {
       _driverSonarCtrl!.repeat();
     }
+    if (firstOn) _syncSlowLoop();
   }
 
   /// Continuous 60fps ticker — Google-Maps-style constant-velocity advance
@@ -2620,8 +2640,25 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
         _lastUiRebuildMs = nowMs0;
         _setState(() {});
       }
+      // HEAT FIX (2026-12-25): the early return above saved the camera and
+      // marker work of a parked driver, but the ticker itself kept asking
+      // for a frame on every vsync — so the whole screen was still drawn
+      // over the map 60–120 times a second for every minute spent waiting.
+      // Parked for [_kParkedSlowAfterMs]: the tick sleeps and looks again
+      // every [_kParkedWakeMs] (a fix wakes it at once, see _smoothMoveTo),
+      // and the searching light and the sonar drop to ~30 frames a second.
+      // Moving, turning, easing the zoom or settling the camera all count
+      // as needsFrames and never reach this line.
+      if (_stillSinceMs == 0) _stillSinceMs = nowMs0;
+      if (nowMs0 - _stillSinceMs >= _kParkedSlowAfterMs) {
+        _setLoopsSlow(true);
+        _parkSmoothTicker();
+      }
       return;
     }
+    // Something to animate: full rate, and the parked clock starts over.
+    _stillSinceMs = 0;
+    if (_loopsSlow) _setLoopsSlow(false);
 
     // Unified camera following (single source of truth for all phases)
     // Skip camera control when offer animation is running or route is previewing

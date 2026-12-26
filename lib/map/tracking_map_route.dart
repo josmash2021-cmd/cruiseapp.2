@@ -8,6 +8,29 @@ import '../utils/mapbox_safe.dart';
 import 'route_label_shield.dart';
 import 'tracking_route_glow.dart';
 
+/// The line behind the car is only trimmed again once the car has advanced
+/// this far along the route (metres) since the last trim that landed.
+///
+/// The trim is asked for 15 times a second for the whole trip, and each one
+/// rebuilds and re-sends everything that is left of the route. A car stopped
+/// at a light, in traffic or at the pickup has nothing new to trim: those
+/// writes were the same polyline again. One metre is well under a pixel of
+/// the rider's map and sits under the car icon, so a moving car still eats
+/// the line continuously.
+const double kRouteEraseMinAdvanceM = 1.0;
+
+/// Whether a trim is worth sending: [projectedM] is where the car is along
+/// the route now, [lastErasedM] where the last trim that landed cut it
+/// (null = no trim of THIS line has landed yet — always trim).
+bool routeEraseNeeded({
+  required double projectedM,
+  required double? lastErasedM,
+  double minAdvanceM = kRouteEraseMinAdvanceM,
+}) {
+  if (lastErasedM == null) return true;
+  return (projectedM - lastErasedM).abs() >= minAdvanceM;
+}
+
 /// ═══════════════════════════════════════════════════════════════════
 ///  TrackingMapRoute — Gestión de líneas de ruta en el mapa
 /// ═══════════════════════════════════════════════════════════════════
@@ -55,6 +78,26 @@ class TrackingMapRoute {
   /// the whole point: the rider should see the road being consumed under
   /// the car, not swallowed in chunks half a second later.
   static const int _eraseIntervalMs = 66;
+
+  // ── What the last trim that LANDED left on screen ──
+  //
+  // A trim is skipped only when the gold line on screen is provably the
+  // one that trim wrote: same annotation, same route, and `_drawnCoords`
+  // still the very list it stored (every other writer of the gold line —
+  // the progressive draw, a redraw, a re-route cross-fade, a clear —
+  // replaces or nulls that list). Anything else trims as before.
+  List<mapbox.Position>? _erasedCoords;
+  mapbox.PolylineAnnotation? _erasedAnnot;
+  List<LatLng>? _erasedRoute;
+  LatLng? _erasedAt;
+  double _erasedM = 0;
+
+  bool get _eraseStillOnScreen =>
+      _lineSettled &&
+      _erasedCoords != null &&
+      identical(_erasedCoords, _drawnCoords) &&
+      identical(_erasedAnnot, _remainingRouteAnnot) &&
+      identical(_erasedRoute, _routePts);
 
   // ── Glow travelling along the gold line (owner design 2026-11-03) ──
   //
@@ -378,8 +421,28 @@ class TrackingMapRoute {
     if (mgr == null || _segDist.isEmpty || _routePts.length < 2) return;
     if (_remainingRouteAnnot == null) return;
 
+    // Parked: the car is exactly where the last trim left it — not even
+    // the projection (a walk of the whole route) is worth running.
+    final onScreen = _eraseStillOnScreen;
+    final at = _erasedAt;
+    if (onScreen &&
+        at != null &&
+        at.latitude == driverPos.latitude &&
+        at.longitude == driverPos.longitude) {
+      return;
+    }
+
     final projectedM = _projectOntoRoute(driverPos);
     if (projectedM <= 0) return;
+
+    // Crawling or jittering in place: nothing to trim until the car has
+    // advanced [kRouteEraseMinAdvanceM] along the route.
+    if (!routeEraseNeeded(
+      projectedM: projectedM,
+      lastErasedM: onScreen ? _erasedM : null,
+    )) {
+      return;
+    }
 
     // Binary search for the segment
     int lo = 0, hi = _segDist.length - 1;
@@ -416,13 +479,30 @@ class TrackingMapRoute {
     if (validRemaining.length < 2) return;
 
     final geom = mapbox.LineString(coordinates: validRemaining);
+    final annot = _remainingRouteAnnot!;
+    final route = _routePts;
+    final shown = _drawnCoords;
     _eraseBusy = true;
     try {
-      _remainingRouteAnnot!.geometry = geom;
-      await mgr.update(_remainingRouteAnnot!);
+      annot.geometry = geom;
+      await mgr.update(annot);
       // The trimmed line is what the glow travels along (from the car on).
-      _drawnCoords = validRemaining;
+      // Only when nobody replaced the line, its geometry or the route while
+      // this write was travelling — a redraw that landed after it is what
+      // the screen shows, and must not be remembered as "already trimmed".
+      if (identical(annot, _remainingRouteAnnot) &&
+          identical(route, _routePts) &&
+          identical(shown, _drawnCoords)) {
+        _drawnCoords = validRemaining;
+        _erasedCoords = validRemaining;
+        _erasedAnnot = annot;
+        _erasedRoute = route;
+        _erasedAt = driverPos;
+        _erasedM = projectedM;
+      }
     } catch (_) {
+      // Not known to have landed: the next call trims again.
+      _erasedCoords = null;
     } finally {
       _eraseBusy = false;
     }

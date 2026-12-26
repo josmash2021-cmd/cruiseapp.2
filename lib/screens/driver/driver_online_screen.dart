@@ -351,6 +351,39 @@ const double _kArrowRoadTurnDps = 180.0;
 /// Below this zoom the tiles drop the small streets: no street read there.
 const double _kRoadNetMinZoom = 14.0;
 
+// ── Heat (2026-12-25, "se calientan los teléfonos") ──
+//
+// The driver's map is on screen, with the screen held on, for a whole
+// shift — most of it parked, waiting. Anything that asks for a frame on
+// every vsync there (a Ticker, a controller on repeat) makes Flutter draw
+// the whole screen over the live map 60–120 times a second for hours.
+// Top-level, not class statics: rule 16 (part files + const expressions).
+
+/// Nothing for the smooth tick to animate for this long (car stopped, arrow
+/// not turning, camera settled) = parked. From then on the tick only wakes
+/// [_kParkedWakeMs] apart and the "searching" light and the sonar are drawn
+/// at a reduced frame rate — the moment the car moves, everything is back
+/// at full rate.
+const int _kParkedSlowAfterMs = 10000;
+
+/// How often a parked smooth tick still looks (ms): a recenter, a zoom
+/// ease or a phase change is picked up within this; a GPS fix wakes it at
+/// once, as always.
+const int _kParkedWakeMs = 200;
+
+/// Gap between two frames of the slowed "searching" loops (ms). The next
+/// frame is asked for this long after the last one, so it lands on every
+/// second vsync of a 60 Hz screen, every third of 90 Hz, every fourth of
+/// 120 Hz: 30 frames a second on all of them, evenly spaced.
+const int _kSlowLoopGapMs = 28;
+
+/// Next value of a 0..1 loop of [periodMs] after [elapsedMs] — what a
+/// controller on `repeat()` would have reached, computed by the clock.
+double driverSlowLoopValue(double value, int elapsedMs, int periodMs) {
+  if (periodMs <= 0 || elapsedMs <= 0) return value;
+  return (value + elapsedMs / periodMs) % 1.0;
+}
+
 class _DriverOnlineScreenState extends State<DriverOnlineScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver, RouteAware {
   void _setState(VoidCallback fn) {
@@ -360,18 +393,209 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
   static final _usSuffixRe = RegExp(r',\s*United States$');
   static final _prSuffixRe = RegExp(r',\s*Puerto Rico$');
 
+  /// The gold light and the counting dots are on screen: online, searching,
+  /// and the app in front.
+  bool get _searchPulseWanted =>
+      _phase == _Phase.searching && _driverOnline && _appInForeground;
+
   /// Sync the search-pulse animation to the current phase.
   /// Call this immediately after any setState block that changes _phase.
+  ///
+  /// Also after `_driverOnline` flips and on app pause / resume — and once
+  /// after every build, as the net for a path that forgets (it used to
+  /// start in initState and run through a whole OFFLINE session, drawing
+  /// nothing, until some phase change happened to stop it).
   void _syncSearchPulse() {
     // La luz dorada que recorre el borde del sheet ES la señal de
     // "buscando viajes" (mapa único, user report 2026-09-27: "cuando esta
     // apagado no debe de salir") — en modo offline no hay búsqueda y el
     // pulso solo quema batería dibujando una luz que no significa nada.
-    if (_phase == _Phase.searching && _driverOnline) {
+    if (_searchPulseWanted && !_loopsSlow) {
       if (!_searchPulse.isAnimating) _searchPulse.repeat();
     } else {
+      // Not wanted — or parked, where [_stepSlowLoops] moves it instead.
       if (_searchPulse.isAnimating) _searchPulse.stop();
     }
+    _syncSlowLoop();
+  }
+
+  // ── Parked: the "searching" loops at a reduced frame rate ──
+  //
+  // Same light, same sonar, same three-second lap and the dots still count:
+  // only the number of frames changes. A controller on repeat() asks for a
+  // frame on every vsync; here the two controllers are stopped and their
+  // value is set by the clock about thirty times a second instead
+  // ([driverSlowLoopValue]). repeat() resumes from wherever the value is,
+  // so going back to full rate is seamless.
+
+  /// True from [_kParkedSlowAfterMs] of standing still until the smooth
+  /// tick animates again. Set by [_onSmoothTick] only.
+  bool _loopsSlow = false;
+  bool _slowLoopRunning = false;
+  Timer? _slowLoopTimer;
+  Ticker? _slowLoopTicker;
+  final Stopwatch _slowLoopClock = Stopwatch();
+  int _slowLoopLastMs = 0;
+
+  /// The sonar is drawn (searching, map up, app in front) — in either mode.
+  /// See [_syncDriverSonar].
+  bool _sonarOn = false;
+
+  void _setLoopsSlow(bool slow) {
+    if (_loopsSlow == slow) return;
+    _loopsSlow = slow;
+    _syncSearchPulse();
+    _syncDriverSonar();
+  }
+
+  void _syncSlowLoop() {
+    final want = _loopsSlow && (_searchPulseWanted || _sonarOn);
+    if (want == _slowLoopRunning) return;
+    _slowLoopRunning = want;
+    _slowLoopTimer?.cancel();
+    _slowLoopTimer = null;
+    if (want) {
+      _slowLoopClock
+        ..reset()
+        ..start();
+      _slowLoopLastMs = 0;
+      _armSlowLoop();
+    } else {
+      _slowLoopClock.stop();
+      if (_slowLoopTicker?.isActive ?? false) _slowLoopTicker!.stop();
+    }
+  }
+
+  /// One frame from now + [_kSlowLoopGapMs]. The frame itself comes from a
+  /// Ticker started for a single tick, not from the timer: a Ticker is
+  /// silent while this route is covered or the app is in the background,
+  /// so the loops cost nothing there without anyone having to remember.
+  void _armSlowLoop() {
+    _slowLoopTimer?.cancel();
+    _slowLoopTimer =
+        Timer(const Duration(milliseconds: _kSlowLoopGapMs), () {
+      _slowLoopTimer = null;
+      if (!mounted || !_slowLoopRunning) return;
+      final t = _slowLoopTicker ??= createTicker(_onSlowLoopFrame);
+      if (!t.isActive) t.start();
+    });
+  }
+
+  void _onSlowLoopFrame(Duration _) {
+    _slowLoopTicker?.stop();
+    if (!mounted || !_slowLoopRunning) return;
+    _stepSlowLoops();
+    _armSlowLoop();
+  }
+
+  void _stepSlowLoops() {
+    final now = _slowLoopClock.elapsedMilliseconds;
+    // Capped: a long gap (covered route, background) must not be replayed
+    // as one jump of the light.
+    final dt = (now - _slowLoopLastMs).clamp(0, 100);
+    _slowLoopLastMs = now;
+    if (_searchPulseWanted) {
+      _searchPulse.value = driverSlowLoopValue(_searchPulse.value, dt,
+          _searchPulse.duration?.inMilliseconds ?? 3000);
+    }
+    final sonar = _driverSonarCtrl;
+    if (_sonarOn && sonar != null) {
+      sonar.value = driverSlowLoopValue(
+          sonar.value, dt, sonar.duration?.inMilliseconds ?? 2600);
+    }
+  }
+
+  // ── Parked: the smooth tick sleeps between looks ──
+
+  /// When the smooth tick last found nothing to animate after having had
+  /// something (ms since epoch); 0 while it is animating.
+  int _stillSinceMs = 0;
+  Timer? _parkedWakeTimer;
+
+  /// Stop the smooth tick and look again in [_kParkedWakeMs]. Everything
+  /// that already wakes it (a GPS fix, a heading reading) still does, at
+  /// once; the timer is for what does not (a recenter, a zoom ease, a
+  /// phase change). The 2 s dot watchdog redraws the marker meanwhile
+  /// (rule 24).
+  void _parkSmoothTicker() {
+    _smoothTicker?.stop();
+    // Called from inside a tick: the deferred first start is behind us,
+    // whichever path made it (a fix or a heading reading).
+    _smoothTickerStarted = true;
+    // A zoom ease left half-way is timed on the ticker's own clock, which
+    // restarts at zero with the ticker: begin it again rather than wait
+    // for the new clock to catch up with the old start.
+    if (!_zoomEaseDone) _zoomEaseStartMs = null;
+    _parkedWakeTimer?.cancel();
+    _parkedWakeTimer =
+        Timer(const Duration(milliseconds: _kParkedWakeMs), () {
+      _parkedWakeTimer = null;
+      _wakeSmoothTicker();
+    });
+  }
+
+  /// Start the smooth tick again if parking stopped it. Only once it has
+  /// had its (deferred) first start, and only while there is a map to draw
+  /// on — the same two conditions [_smoothMoveTo] restarts it under.
+  void _wakeSmoothTicker() {
+    if (!mounted || !_mapMounted || !_smoothTickerStarted) return;
+    final t = _smoothTicker;
+    if (t != null && !t.isActive) t.start();
+  }
+
+  // ── GO button clocks: only while something they draw is on screen ──
+
+  /// The go-offline sheet (its red disc carries the radar) is up.
+  bool _goOfflineSheetOpen = false;
+
+  /// The GO button is drawn: offline, searching, nothing over it. Mirrors
+  /// the mount condition and the `hidden:` of [_buildMorphingGoButton].
+  bool get _goButtonShown =>
+      !_driverOnline &&
+      _phase == _Phase.searching &&
+      _pendingOffers.isEmpty &&
+      _previewingOffer == null &&
+      _acceptedOverlay == null &&
+      !_resvCardShown &&
+      !_heatCardShown;
+
+  /// The red go-offline disc is drawn: online, with the panel pulled open
+  /// (it sits in the open panel only) or its own sheet up.
+  bool get _goOfflineDiscShown =>
+      _driverOnline && (_panelFrac > 0.05 || _goOfflineSheetOpen);
+
+  /// The gloss sweeps the GO pill and its ticks are what repaint the radar
+  /// on the closed GO disc; the radar also runs the red go-offline disc.
+  /// Both were started on repeat() at boot and never stopped — through the
+  /// whole online shift the gloss rebuilt a GO button that was invisible.
+  void _syncGoClocks() {
+    final go = _appInForeground && _goButtonShown;
+    final radar = go || (_appInForeground && _goOfflineDiscShown);
+    void run(AnimationController? c, bool on) {
+      if (c == null) return;
+      if (on) {
+        if (!c.isAnimating) c.repeat();
+      } else if (c.isAnimating) {
+        c.stop();
+      }
+    }
+
+    run(_goGlossCtrl, go);
+    run(_goRadarCtrl, radar);
+  }
+
+  /// After every build: the clocks follow what the build just drew. One
+  /// callback per frame at most; both syncs are no-ops when nothing changed.
+  bool _clockSyncQueued = false;
+  void _queueClockSync() {
+    if (_clockSyncQueued) return;
+    _clockSyncQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _clockSyncQueued = false;
+      if (!mounted) return;
+      _syncSearchPulse();
+      _syncGoClocks();
+    });
   }
 
   // ── Map ──
@@ -1368,10 +1592,11 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
       vsync: this,
       duration: const Duration(milliseconds: 3000),
     );
-    // Start search pulse immediately — the gold border animation on the
-    // "Finding trips" bar. This is cheap (just a CustomPaint) and gives
-    // instant visual feedback that the driver is online and searching.
-    _searchPulse.repeat();
+    // The gold border animation on the "Finding trips" sheet: runs only
+    // while the driver is online and searching (see _syncSearchPulse) —
+    // started here unconditionally it ran through a whole offline session
+    // with nothing to draw.
+    _syncSearchPulse();
     // Swap the searching label every five seconds. A single line that never
     // changes stops being read after the first glance; two that trade places
     // keep saying "this is live" without the driver having to look for a
@@ -1499,10 +1724,12 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
       );
       _goPulseAnim = Tween<double>(begin: 0.3, end: 1.0).animate(
           CurvedAnimation(parent: _goPulseCtrl!, curve: Curves.easeInOut));
+      // Started and stopped by _syncGoClocks — only while the GO button
+      // is on screen.
       _goGlossCtrl = AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 2400),
-      )..repeat();
+      );
       // El radar lleva su propio reloj, más lento que todo lo demás del
       // botón — un radar apurado lee como spinner, no como baliza.
       // (2026-10-10: 4.2 s → 5.2 s, spec "un poco más fluido/smooth".)
@@ -1511,7 +1738,8 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
       _goRadarCtrl = AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 5200),
-      )..repeat();
+      );
+      _syncGoClocks();
       // El palpitar del GO murió 2026-10-15 (user spec: "que no tenga esa
       // animación de latido o respiración") — el reloj queda parado.
       _goThrobCtrl = AnimationController(
@@ -1945,6 +2173,14 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
       // screen, and the magnetometer is not free. _boot's _startHeadingSource
       // runs again on resume.
       _headingSource.stop();
+      // Nothing is drawn behind a locked screen: the looping clocks stop
+      // (they all read _appInForeground) and the parked look-again timer
+      // goes with them — the resume branch brings each one back.
+      _parkedWakeTimer?.cancel();
+      _parkedWakeTimer = null;
+      _syncSearchPulse();
+      _syncGoClocks();
+      _syncDriverSonar();
       // Heartbeat + foreground service solo en modo online (mapa único,
       // 2026-09-26): offline no hay turno que mantener vivo.
       if (_driverOnline) {
@@ -1968,6 +2204,15 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
       unawaited(DriverBackgroundService().stop().catchError((_) {}));
     } else if (state == AppLifecycleState.resumed) {
       _appInForeground = true;
+      // Back at full rate, as on a fresh look at the screen: the parked
+      // slow-down is earned again from zero. (_syncDriverSonar runs at the
+      // end of this branch, as before.)
+      _stillSinceMs = 0;
+      _setLoopsSlow(false);
+      _syncSearchPulse();
+      _syncGoClocks();
+      // A tick parked before the app left has lost its look-again timer.
+      _wakeSmoothTicker();
       // Back after a while (owner report 2026-10-30, "se sale de las
       // autopistas"): the road-matching trace still holds fixes from before
       // the app left, and projecting the arrow onto that stale line drags it
@@ -2127,6 +2372,9 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
       NetworkService().onlineNotifier.removeListener(_networkListener!);
       _networkListener = null;
     }
+    _parkedWakeTimer?.cancel();
+    _slowLoopTimer?.cancel();
+    _slowLoopTicker?.dispose();
     _smoothTicker?.stop();
     _smoothTicker?.dispose();
     _driverSonarCtrl?.dispose();
@@ -2519,6 +2767,9 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
   // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
   @override
   Widget build(BuildContext context) {
+    // The looping clocks follow what this build draws (heat — see
+    // _queueClockSync).
+    _queueClockSync();
     final top = MediaQuery.of(context).padding.top;
     final bot = MediaQuery.of(context).padding.bottom;
     final isDark = Theme.of(context).brightness == Brightness.dark;

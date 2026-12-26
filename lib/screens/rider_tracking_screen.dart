@@ -192,6 +192,28 @@ const int _maxPollFailsBeforeBanner = 15;
 /// on repeat while the others keep the screen fully up to date.
 const int _kNoDataBannerMs = 20000;
 
+/// With the app in the background (phone locked, another app in front) the
+/// trip-status poll keeps running — a trip can start, end or be reassigned
+/// while nobody is looking, and the poll is the one channel that reads the
+/// database itself — but no faster than this. In the foreground it runs at
+/// its normal rate.
+const int _kBackgroundPollMs = 10000;
+
+/// Same, for the periodic save of the ride state: nothing on the map moves
+/// while the app is in the background, so there is little new to save.
+const int _kBackgroundSaveMs = 30000;
+
+/// The drawn car has not changed for this long (ms) and the camera is at
+/// rest → the frame ticker sleeps (see `_parkTickerIfStill`). A driver
+/// waiting at the pickup, or at a long light, used to cost a frame of the
+/// whole screen on every vsync for nothing.
+const int _kParkedAfterMs = 10000;
+
+/// How often a sleeping ticker still looks (ms): a new route to frame, a
+/// sheet that changed height, a phase change. A driver position wakes it
+/// at once, as it always has.
+const int _kParkedWakeMs = 250;
+
 String? _normalizeRemotePhotoUrl(String? rawUrl) {
   var raw = (rawUrl ?? '').trim();
   if (raw.isEmpty) return null;
@@ -207,8 +229,19 @@ String? _normalizeRemotePhotoUrl(String? rawUrl) {
 }
 
 class _RiderTrackingScreenState extends State<RiderTrackingScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   void _setState(VoidCallback fn) { if (mounted) setState(fn); }
+
+  /// The app is not on screen (paused / hidden). The frame ticker is
+  /// stopped and the timers that hit the network or the disk run slow —
+  /// see [_onAppLifecycle] in the controller.
+  bool _appInBackground = false;
+  DateTime _lastBackgroundPollAt = DateTime(2000);
+  DateTime _lastBackgroundSaveAt = DateTime(2000);
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      _onAppLifecycle(state);
 
   // See CLAUDE.md rule 26: outside build(), `.of(context)` is a crash waiting
   // for a route transition — the element loses its parent the instant it is
@@ -502,6 +535,13 @@ class _RiderTrackingScreenState extends State<RiderTrackingScreen>
   /// Restarted automatically when new GPS data arrives.
   bool _interpIdle = false;
 
+  /// The car as it was last drawn, and since when it has not changed —
+  /// what [_parkTickerIfStill] decides on.
+  LatLng? _stillPos;
+  double _stillBearing = 0;
+  int _stillSinceMs = 0;
+  Timer? _parkedWakeTimer;
+
   /// Target traveled distance (set by sim timer, approached smoothly by interp ticker)
   double _tgtTraveledM = 0;
   final double _tgtBrg = 0;
@@ -574,11 +614,10 @@ class _RiderTrackingScreenState extends State<RiderTrackingScreen>
   StreamSubscription<List<ChatMessage>>? _chatMsgsSub;
   int _lastSeenChatTs = 0;
 
-  late AnimationController _etaPulse;
-
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // A driver has the ride: the rider is no longer planning one.
     RiderHeatReporter.instance.reset();
     unawaited(_acquireMapSurface());
@@ -592,10 +631,6 @@ class _RiderTrackingScreenState extends State<RiderTrackingScreen>
         widget.driverId!.isNotEmpty) {
       Future.microtask(() => _fetchDriverPhotoFromUserDoc(widget.driverId!));
     }
-    _etaPulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    )..repeat(reverse: true);
     _arrivedDotPulse = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 800),
@@ -719,6 +754,7 @@ class _RiderTrackingScreenState extends State<RiderTrackingScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     MapSurfaceCoordinator.instance.release(_mapSurfaceOwner);
     _chatUnreadSub?.cancel();
     _chatUnread.dispose();
@@ -735,6 +771,7 @@ class _RiderTrackingScreenState extends State<RiderTrackingScreen>
     // ValueNotifier — which throws, out of dispose(), and takes the app
     // down every time the rider leaves this screen.
     _interpTicker?.dispose();
+    _parkedWakeTimer?.cancel();
     _carFrame.dispose();
     _camTimer?.cancel();
     _carHeartbeatTimer?.cancel();
@@ -758,7 +795,6 @@ class _RiderTrackingScreenState extends State<RiderTrackingScreen>
     _riderLocSub?.cancel();
     unawaited(_riderShareStream?.stop());
     _riderShareStream = null;
-    _etaPulse.dispose();
     _arrivedDotPulse.dispose();
     _pickupOverlayCtrl.dispose();
     _routeFadeJob?.cancel();

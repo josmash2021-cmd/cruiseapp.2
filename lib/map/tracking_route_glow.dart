@@ -24,8 +24,8 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 /// the gold line's layer (so below the pins and the car, which live in the
 /// point managers on top of the style). Its `line-gradient` is an
 /// `interpolate` over `line-progress` with a moving peak, advanced from a
-/// vsync Ticker throttled to ~30 fps — one style write per frame, the
-/// expression list being the only allocation.
+/// vsync Ticker throttled to [kRouteGlowFrameMs] — one style write per step,
+/// the expression list being the only allocation.
 ///
 /// Lifecycle (who owns what):
 ///   * [TrackingMapRoute] owns this and reports the line it has SETTLED on
@@ -33,8 +33,11 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 ///   * The rider screen gates it per frame by phase ([update]).
 ///   * It stops itself — no work — while the phase says no, while there is
 ///     no line (or a line too short to read as motion), while the app is in
-///     the background, and for good when [isLive] turns false (map surface
-///     revoked / screen gone): the map handle is dropped then.
+///     the background, while the car has been stopped for
+///     [kRouteGlowParkedRestMs] (it finishes the pass it is on and starts
+///     again from the car the moment the car moves), and for good when
+///     [isLive] turns false (map surface revoked / screen gone): the map
+///     handle is dropped then.
 ///   * [reset] after a style reload (source and layer died with the style;
 ///     recreated on the next pass), [dispose] when the route component is
 ///     replaced or the screen goes away.
@@ -46,8 +49,25 @@ const int kRouteGlowPassMs = 2400;
 /// the whole band (fully transparent edge to edge) is 18 % of the line.
 const double kRouteGlowHalfWidth = 0.09;
 
-/// Gradient writes are throttled to this — ~30 fps, never per vsync.
-const int kRouteGlowFrameMs = 33;
+/// Gradient writes are throttled to this — ~10 a second, never per vsync.
+///
+/// Was 33 ms: a style write thirty times a second for the whole trip, on
+/// top of the car and the camera, is a good part of why the phone ran hot.
+/// The band is a wide, blurred cos² bump with no edge, so a step of 4 % of
+/// the line still reads as light travelling, not as a dash jumping.
+const int kRouteGlowFrameMs = 100;
+
+/// The car has not moved for this long → the glow rests. It finishes the
+/// pass it is on (the band has left the line by then, so nothing is cut
+/// off) and starts a fresh pass from the car as soon as the car moves.
+/// A light travelling again and again along a road nobody is driving is
+/// the single most repeated write of a trip spent at red lights.
+const int kRouteGlowParkedRestMs = 6000;
+
+/// Whether the glow should rest: [stillForMs] since the head of the line
+/// (the car) last moved.
+bool routeGlowShouldRest(int stillForMs) =>
+    stillForMs >= kRouteGlowParkedRestMs;
 
 /// The glow geometry follows the trimmed gold line at most this often.
 /// The gold line itself is trimmed at 15 fps; mirroring every trim would
@@ -216,8 +236,19 @@ class TrackingRouteGlow with WidgetsBindingObserver {
   bool _writeBusy = false;
   bool _pushBusy = false;
 
+  /// Resting because the car is stopped — see [kRouteGlowParkedRestMs].
+  /// Cleared when the head of the line moves, the line is replaced, the
+  /// style reloads or the app comes back to the foreground.
+  bool _resting = false;
+
+  /// Head of the line (the car's end) last seen, and when it last changed
+  /// on [_clock].
+  double _headLng = double.nan;
+  double _headLat = double.nan;
+  int _headMovedMs = 0;
+
   /// What the source holds: identity of the list plus a cheap fingerprint
-  /// (the erase rebuilds the list every 66 ms even with the car parked).
+  /// (a trim can rebuild the same list with the car parked).
   List<mapbox.Position>? _pushedLine;
   int _pushedLen = -1;
   double _pushedLng = double.nan;
@@ -250,6 +281,7 @@ class TrackingRouteGlow with WidgetsBindingObserver {
     if (!allowed) {
       if (_wanted) {
         _wanted = false;
+        _resting = false;
         _halt();
       }
       return;
@@ -261,6 +293,11 @@ class TrackingRouteGlow with WidgetsBindingObserver {
     _nextStartTryMs = now + 500;
     final line = _line();
     if (line == null || !_atLeastMeters(line, kRouteGlowMinLineM)) return;
+    if (_resting) {
+      // Parked: nothing runs until the car's end of the line moves.
+      if (!_headMoved(line, now)) return;
+      _resting = false;
+    }
     _start();
   }
 
@@ -269,6 +306,9 @@ class TrackingRouteGlow with WidgetsBindingObserver {
   void lineReplaced() {
     _lastPushMs = -1000000;
     _pushedLen = -1;
+    // A new road to show: light it even if the car is standing still.
+    _resting = false;
+    _headMovedMs = _clock.elapsedMilliseconds;
   }
 
   /// Style reloaded: the source and the layer died with the old style.
@@ -286,6 +326,7 @@ class TrackingRouteGlow with WidgetsBindingObserver {
     _passStartMs = -1;
     _nextCreateTryMs = 0;
     _nextStartTryMs = 0;
+    _resting = false;
   }
 
   /// Stops and disposes the ticker, unregisters the lifecycle observer and
@@ -316,9 +357,12 @@ class TrackingRouteGlow with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_disposed) return;
     if (state == AppLifecycleState.resumed) {
-      // update() restarts it on the next frame.
+      // update() restarts it on the next frame — from the start of a pass,
+      // and even with the car parked (the rider just came back to look).
       _suspended = false;
       _nextStartTryMs = 0;
+      _resting = false;
+      _headMovedMs = _clock.elapsedMilliseconds;
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
@@ -335,7 +379,24 @@ class TrackingRouteGlow with WidgetsBindingObserver {
     // A fresh Ticker run restarts `elapsed` at zero.
     _passStartMs = -1;
     _lastWriteMs = -1000000;
+    // A fresh run always gets its full [kRouteGlowParkedRestMs] of light.
+    _headMovedMs = _clock.elapsedMilliseconds;
     if (!t.isActive) t.start();
+  }
+
+  /// Whether the car's end of [line] moved since it was last looked at;
+  /// remembers the new head and when it changed. The trim only rewrites the
+  /// line once the car has advanced about a metre, so GPS jitter around a
+  /// parked car does not count as moving.
+  bool _headMoved(List<mapbox.Position> line, int nowMs) {
+    if (line.isEmpty) return false;
+    final lng = line.first.lng.toDouble();
+    final lat = line.first.lat.toDouble();
+    if (lng == _headLng && lat == _headLat) return false;
+    _headLng = lng;
+    _headLat = lat;
+    _headMovedMs = nowMs;
+    return true;
   }
 
   /// Stop the ticker and hide the band. Used for every "not now".
@@ -366,10 +427,22 @@ class TrackingRouteGlow with WidgetsBindingObserver {
     final ms = elapsed.inMilliseconds;
     if (_writeBusy || ms - _lastWriteMs < kRouteGlowFrameMs) return;
 
+    final clockMs = _clock.elapsedMilliseconds;
+    _headMoved(line, clockMs);
+
     if (_passStartMs < 0 || ms - _passStartMs >= kRouteGlowPassMs) {
       // New pass — the line has been trimmed behind the car since the
       // last one; rest when what is left is too short to travel along.
       if (!_atLeastMeters(line, kRouteGlowMinLineM)) {
+        _halt();
+        return;
+      }
+      // Between passes the band is off the line: the one moment the glow
+      // can stop without being seen to stop. Car stopped → rest until it
+      // moves (update() starts the next pass then).
+      if (_passStartMs >= 0 &&
+          routeGlowShouldRest(clockMs - _headMovedMs)) {
+        _resting = true;
         _halt();
         return;
       }

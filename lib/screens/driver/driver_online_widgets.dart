@@ -1750,6 +1750,10 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
         ? Colors.white.withValues(alpha: 0.15)
         : Colors.black.withValues(alpha: 0.12);
 
+    // The sheet's red disc carries the GO radar: its clock runs while the
+    // sheet is up (see _syncGoClocks).
+    _goOfflineSheetOpen = true;
+    _syncGoClocks();
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -1914,7 +1918,10 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
           ),
         );
       },
-    );
+    ).whenComplete(() {
+      _goOfflineSheetOpen = false;
+      if (mounted) _syncGoClocks();
+    });
   }
 
   /// Safely extract a finite double from dynamic backend data.

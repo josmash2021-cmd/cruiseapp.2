@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
@@ -121,7 +121,7 @@ class RiderConfirmPickupScreen extends StatefulWidget {
 }
 
 class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   static const _gold = Color(0xFFE8C547);
   static const _green = Color(0xFF22C55E);
   static const _red = Color(0xFFEF4444);
@@ -129,8 +129,63 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   // the style read simply do not show (see neu_style.dart).
   static const _bg = neuBase;
 
-  // One slow clock for the Find-My particle ring + the animated clock hand.
-  late final AnimationController _particleCtrl;
+  // The little clock hand next to the wait label: one turn every 2 s.
+  //
+  // It used to ride a 12 s AnimationController on repeat — a frame of the
+  // whole page (over a live map) on EVERY vsync, for as long as the rider
+  // waits, to move an 11 px hand. The hand's tip travels ~12 px a second,
+  // so a step every [_kClockStepMs] (the first vsync after it: ~20 a
+  // second) moves it well under a pixel: the same sweep at a third (or a
+  // sixth, on 120 Hz) of the frames.
+  //
+  // Each step is one tick of a Ticker, started by a timer: a Ticker is
+  // silent while this page is covered (the chat) or the app is in the
+  // background, so the hand costs nothing there.
+  static const int _kClockStepMs = 45;
+  static const int _kClockCycleMs = 12000;
+  final ValueNotifier<double> _clockPhase = ValueNotifier<double>(0);
+  final Stopwatch _clockWatch = Stopwatch();
+  Timer? _clockTimer;
+  Ticker? _clockTicker;
+  bool _clockOn = false;
+
+  void _startClock() {
+    _clockOn = true;
+    _clockWatch.start();
+    _armClock();
+  }
+
+  void _armClock() {
+    _clockTimer?.cancel();
+    _clockTimer = Timer(const Duration(milliseconds: _kClockStepMs), () {
+      _clockTimer = null;
+      if (!mounted || !_clockOn) return;
+      final t = _clockTicker ??= createTicker(_onClockFrame);
+      if (!t.isActive) t.start();
+    });
+  }
+
+  void _onClockFrame(Duration _) {
+    _clockTicker?.stop();
+    if (!mounted || !_clockOn) return;
+    _clockPhase.value =
+        (_clockWatch.elapsedMilliseconds % _kClockCycleMs) / _kClockCycleMs;
+    _armClock();
+  }
+
+  void _stopClock() {
+    _clockOn = false;
+    _clockTimer?.cancel();
+    _clockTimer = null;
+    if (_clockTicker?.isActive ?? false) _clockTicker!.stop();
+    _clockWatch.stop();
+  }
+
+  /// Timers that were running when the app left the screen — the ones to
+  /// bring back when it returns (never one the trip itself had stopped).
+  bool _pausedWaitTimer = false;
+  bool _pausedSampleTimer = false;
+  bool _appPaused = false;
 
   late final AnimationController _fadeInCtrl;
   late final Animation<double> _fadeInAnim;
@@ -163,7 +218,12 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
 
   /// Device compass heading (degrees). 0 when the device has no
   /// magnetometer — the arrow then points north-referenced.
-  double _heading = 0;
+  ///
+  /// A notifier, not setState: the compass speaks many times a second and
+  /// a phone in a hand never holds still — every 1.5° used to rebuild the
+  /// whole page (the map, the card, the code) to turn one 26 px arrow.
+  /// Only the needle listens.
+  final ValueNotifier<double> _heading = ValueNotifier<double>(0);
 
   bool _driverDetected = false; // FOUND state — reversible (unlatches when the rider walks away)
   int _closeFixes = 0;
@@ -363,6 +423,7 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     RiderConfirmPickupScreen.externalStartPulse.addListener(_onExternalStart);
 
     // Preloaded positions (user spec 2026-09-17): the strip must be already
@@ -412,16 +473,7 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
       }
     }
     // 1 Hz tick — cheap, drives both phases of the timer.
-    _waitTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted || _driverStarted) return;
-      final holdUntil = _waitStartsAt;
-      if (holdUntil != null && DateTime.now().isBefore(holdUntil)) return;
-      final elapsed =
-          pickupWaitElapsed(_waitStart ?? holdUntil ?? _openedAt);
-      if (elapsed != _waitElapsedSec) {
-        setState(() => _waitElapsedSec = elapsed);
-      }
-    });
+    _startWaitTimer();
     unawaited(_loadReservationTime());
     unawaited(_loadPickupPin());
 
@@ -439,13 +491,8 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     ).animate(CurvedAnimation(parent: _fadeInCtrl, curve: Curves.easeOutCubic));
     _fadeInCtrl.forward();
 
-    // The Find-My particle ring + the little clock hand both breathe off
-    // this one slow clock: 12 s per cycle, repeating — drift, twinkle and
-    // needle sweep all derive from its value, one ticker for everything.
-    _particleCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 12),
-    )..repeat();
+    // The little clock hand — see [_clockPhase].
+    _startClock();
 
     // Fade out when the driver starts the trip
     _fadeOutCtrl = AnimationController(
@@ -468,15 +515,72 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     // stays up for the whole page lifetime on web.
     if (!kIsWeb) {
       _acquireMapSurface();
-      if (widget.driverPosOf != null) {
-        _driverSampleTimer = Timer.periodic(
-            const Duration(seconds: 1), (_) => _sampleDriverPosition());
-      }
+      if (widget.driverPosOf != null) _startDriverSampleTimer();
       // The live relay is the primary driver feed (2026-09-14): the socket
       // pushes every fix at the driver's own 250–400 ms cadence, so the car
       // glides with the same freshness as the tracking map. The 1 Hz pull
       // sample above stays only as a fallback for quiet-relay paths.
       _startDriverRelayWatch();
+    }
+  }
+
+  /// The wait count. It reads the clock every time (never adds one per
+  /// tick), so stopping it in the background and starting it again on
+  /// return cannot lose or reset a second (rule 149).
+  void _startWaitTimer() {
+    _waitTimer?.cancel();
+    _waitTimer = Timer.periodic(const Duration(seconds: 1), (_) => _waitTick());
+  }
+
+  void _waitTick() {
+    if (!mounted || _driverStarted) return;
+    final holdUntil = _waitStartsAt;
+    if (holdUntil != null && DateTime.now().isBefore(holdUntil)) return;
+    final elapsed = pickupWaitElapsed(_waitStart ?? holdUntil ?? _openedAt);
+    if (elapsed != _waitElapsedSec) {
+      setState(() => _waitElapsedSec = elapsed);
+    }
+  }
+
+  void _startDriverSampleTimer() {
+    _driverSampleTimer?.cancel();
+    _driverSampleTimer = Timer.periodic(
+        const Duration(seconds: 1), (_) => _sampleDriverPosition());
+  }
+
+  /// App to the background / back (phone locked, another app in front).
+  ///
+  /// Background: the compass, this page's GPS stream (best-for-navigation,
+  /// no distance filter) and the 1 s / 50 ms timers stop — FOUND is pure
+  /// on-screen state and nobody is looking. What decides the trip keeps
+  /// listening: the trip document (start / cancel), the driver's relay and
+  /// the tracking screen's own poll underneath.
+  ///
+  /// Foreground: everything starts again and the wait count is read at
+  /// once, from the clock.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!_appPaused) return;
+      _appPaused = false;
+      if (!mounted || _driverStarted) return;
+      _startClock();
+      if (_pausedWaitTimer) {
+        _startWaitTimer();
+        _waitTick();
+      }
+      if (_pausedSampleTimer) _startDriverSampleTimer();
+      _startProximityWatch();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      if (_appPaused) return;
+      _appPaused = true;
+      _stopClock();
+      _pausedWaitTimer = _waitTimer?.isActive ?? false;
+      _waitTimer?.cancel();
+      _pausedSampleTimer = _driverSampleTimer?.isActive ?? false;
+      _driverSampleTimer?.cancel();
+      _stopProximityWatch();
     }
   }
 
@@ -524,13 +628,18 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     if (kIsWeb) return; // browser GPS is too coarse to point or detect with
     if (widget.driverPosOf == null) return;
 
+    // Called again when the app comes back to the foreground: never two
+    // listeners on the same sensor.
+    _stopProximityWatch();
+
     // Compass heading (magnetometer). Some devices have none — events just
     // never arrive and the arrow stays north-referenced.
     try {
       _compassSub = FlutterCompass.events?.listen((event) {
         final h = event.heading;
         if (h == null || !mounted) return;
-        if ((h - _heading).abs() > 1.5) setState(() => _heading = h);
+        // Only the needle rebuilds — see [_heading].
+        if ((h - _heading.value).abs() > 1.5) _heading.value = h;
       });
     } catch (_) {}
 
@@ -607,6 +716,15 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     }, onError: (Object e) {
       debugPrint('[ConfirmPickup] rider GPS stream error: $e');
     });
+  }
+
+  /// Stop the compass and this page's GPS stream (app in the background,
+  /// or about to be started again).
+  void _stopProximityWatch() {
+    _compassSub?.cancel();
+    _compassSub = null;
+    _riderGpsSub?.cancel();
+    _riderGpsSub = null;
   }
 
   /// Two consecutive fixes within the radius: FOUND — green ring, check,
@@ -827,15 +945,6 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
   /// minus this phone's heading, turning in 120 ms, the short way — and
   /// how far the car is. FOUND: the disc goes green with a check.
   Widget _buildFindChip(bool isFound) {
-    // Unwrap the needle so 359° → 1° turns 2°, not a whole spin back.
-    var turns = (_bearingToDriver - _heading) / 360.0;
-    while (turns - _needleTurns > 0.5) {
-      turns -= 1;
-    }
-    while (turns - _needleTurns < -0.5) {
-      turns += 1;
-    }
-    _needleTurns = turns;
     return AnimatedContainer(
       key: const ValueKey('find-chip'),
       duration: const Duration(milliseconds: 300),
@@ -878,15 +987,37 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
                         color: _bg,
                         size: 28,
                       )
-                    : AnimatedRotation(
+                    // The needle alone follows the compass: a turn of the
+                    // phone rebuilds this arrow, not the page (the bearing
+                    // to the driver still arrives with the page's own
+                    // rebuild, which rebuilds this too).
+                    : RepaintBoundary(
                         key: const ValueKey('chip-arrow'),
-                        turns: _needleTurns,
-                        duration: const Duration(milliseconds: 120),
-                        curve: Curves.easeOut,
-                        child: const Icon(
-                          Icons.navigation_rounded,
-                          color: _bg,
-                          size: 26,
+                        child: ValueListenableBuilder<double>(
+                          valueListenable: _heading,
+                          child: const Icon(
+                            Icons.navigation_rounded,
+                            color: _bg,
+                            size: 26,
+                          ),
+                          builder: (context, heading, arrow) {
+                            // Unwrap the needle so 359° → 1° turns 2°, not
+                            // a whole spin back.
+                            var turns = (_bearingToDriver - heading) / 360.0;
+                            while (turns - _needleTurns > 0.5) {
+                              turns -= 1;
+                            }
+                            while (turns - _needleTurns < -0.5) {
+                              turns += 1;
+                            }
+                            _needleTurns = turns;
+                            return AnimatedRotation(
+                              turns: _needleTurns,
+                              duration: const Duration(milliseconds: 120),
+                              curve: Curves.easeOut,
+                              child: arrow,
+                            );
+                          },
                         ),
                       ),
               ),
@@ -1085,7 +1216,7 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     Widget clockLabel(String text) => Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _AnimatedClockIcon(listenable: _particleCtrl, size: 11),
+            _AnimatedClockIcon(listenable: _clockPhase, size: 11),
             const SizedBox(width: 5),
             Text(text, style: labelStyle),
           ],
@@ -2238,6 +2369,7 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     MapSurfaceCoordinator.instance.release(_mapSurfaceOwner);
     RiderConfirmPickupScreen.externalStartPulse
         .removeListener(_onExternalStart);
@@ -2252,7 +2384,10 @@ class _RiderConfirmPickupScreenState extends State<RiderConfirmPickupScreen>
     _driverLocSub?.cancel();
     _mapTicker?.stop();
     _mapTicker?.dispose();
-    _particleCtrl.dispose();
+    _stopClock();
+    _clockTicker?.dispose();
+    _clockPhase.dispose();
+    _heading.dispose();
     _fadeInCtrl.dispose();
     _fadeOutCtrl.dispose();
     super.dispose();
@@ -2639,7 +2774,8 @@ class _WaitRingPainter extends CustomPainter {
 class _AnimatedClockIcon extends StatelessWidget {
   const _AnimatedClockIcon({required this.listenable, this.size = 14});
 
-  final Animation<double> listenable;
+  /// 0..1 over a 12 s cycle.
+  final ValueListenable<double> listenable;
   final double size;
   static const Color color = Color(0xFFE8C547);
 

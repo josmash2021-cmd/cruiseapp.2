@@ -581,6 +581,56 @@ class _RideRequestScreenState extends State<RideRequestScreen>
   // ── Searching card: radar rings + cycling text + shimmer ──
   late AnimationController _radarCtrl;
   late AnimationController _shimmerCtrl;
+
+  // ── Heat (2026-12-25): looping clocks run only for what is on screen ──
+  //
+  // Seven controllers used to go on repeat() in initState, over the live
+  // map, from the moment the rider opened this page: a frame on every
+  // vsync while they typed an address or read the prices. Only two of them
+  // draw anything the page can still show — the radar rings and the
+  // shimmer bar of the "searching for a driver" card ([_radarCtrl],
+  // [_shimmerCtrl]) — and only while that card is up. The other five
+  // ([_pulseCtrl], [_priceShimmerCtrl], the two badge clocks and
+  // [_activeCardGlowCtrl]) feed the legacy tier card and its skeletons,
+  // which nothing builds any more: they are created (their readers still
+  // compile) and never started.
+
+  /// App in front (not paused): nothing loops behind a locked screen.
+  bool _appResumed = true;
+
+  /// The searching card is drawn — mirrors its `if` in build().
+  bool get _searchingCardShown {
+    final phase = _ctrl.state.phase;
+    return (phase == RiderPhase.requesting ||
+            phase == RiderPhase.searchingDriver ||
+            phase == RiderPhase.driverAssigned) &&
+        _searchingShowMap;
+  }
+
+  /// Start the searching card's two clocks when it shows, stop them when
+  /// it goes. repeat() continues from the value the clock stopped at.
+  void _syncSearchingClocks() {
+    final on = _appResumed && _searchingCardShown;
+    for (final c in [_radarCtrl, _shimmerCtrl]) {
+      if (on) {
+        if (!c.isAnimating) c.repeat();
+      } else if (c.isAnimating) {
+        c.stop();
+      }
+    }
+  }
+
+  /// After every build: the clocks follow what the build just drew (the
+  /// phase and `_searchingShowMap` both change through setState).
+  bool _clockSyncQueued = false;
+  void _queueSearchingClockSync() {
+    if (_clockSyncQueued) return;
+    _clockSyncQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _clockSyncQueued = false;
+      if (mounted) _syncSearchingClocks();
+    });
+  }
   int _searchStatusIdx = 0;
   Timer? _searchStatusTimer;
   int _searchElapsedSec = 0;
@@ -996,10 +1046,11 @@ class _RideRequestScreenState extends State<RideRequestScreen>
     // backend still applies it at dispatch time regardless).
     _loadCruiseCashBalance();
 
+    // None of these is started here — see _syncSearchingClocks.
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 800),
-    )..repeat(reverse: true);
+    );
     _pulseAnim = Tween<double>(
       begin: 0.6,
       end: 1.0,
@@ -1008,11 +1059,11 @@ class _RideRequestScreenState extends State<RideRequestScreen>
     _radarCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2400),
-    )..repeat();
+    );
     _shimmerCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
-    )..repeat();
+    );
 
     _sheetCtrl = AnimationController(
       vsync: this,
@@ -1039,23 +1090,23 @@ class _RideRequestScreenState extends State<RideRequestScreen>
     _priceShimmerCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
-    )..repeat();
+    );
 
     _badgePremiumCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
-    )..repeat();
+    );
     _badgeComfortCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2000),
-    )..repeat();
+    );
 
     // Pulsing gold glow on the active ride card (matches .vipRide
     // rideGlow CSS keyframes: 2.8s ease-in-out infinite).
     _activeCardGlowCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2800),
-    )..repeat(reverse: true);
+    );
 
     // Max 1 second shimmer timeout — force show options after 1s
     _shimmerTimeoutTimer = Timer(const Duration(seconds: 1), () {
@@ -1282,18 +1333,13 @@ class _RideRequestScreenState extends State<RideRequestScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
-      _pulseCtrl.stop();
-      _radarCtrl.stop();
-      _shimmerCtrl.stop();
-      _priceShimmerCtrl.stop();
-      _badgePremiumCtrl.stop();
+      _appResumed = false;
+      _syncSearchingClocks();
     } else if (state == AppLifecycleState.resumed) {
-      final searching = _ctrl.state.phase == RiderPhase.searchingDriver;
-      if (searching) _pulseCtrl.repeat();
-      if (searching) _radarCtrl.repeat();
-      _shimmerCtrl.repeat();
-      _priceShimmerCtrl.repeat();
-      _badgePremiumCtrl.repeat();
+      _appResumed = true;
+      // Only what is on screen comes back (it used to restart the shimmer,
+      // price and badge clocks on every return, searching or not).
+      _syncSearchingClocks();
       unawaited(_loadCruiseCashBalance());
     }
   }
@@ -1440,6 +1486,8 @@ class _RideRequestScreenState extends State<RideRequestScreen>
 
   @override
   Widget build(BuildContext context) {
+    // The searching card's clocks follow what this build draws (heat).
+    _queueSearchingClockSync();
     final c = AppColors.of(context);
     final isDark = c.isDark;
     final topPad = MediaQuery.of(context).padding.top;

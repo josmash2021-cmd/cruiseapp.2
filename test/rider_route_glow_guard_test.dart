@@ -114,6 +114,10 @@ void main() {
     test('timing constants: ~2.4 s per pass, ≤30 fps writes', () {
       expect(kRouteGlowPassMs, 2400);
       expect(kRouteGlowFrameMs, greaterThanOrEqualTo(33));
+      // Heat: ~10 writes a second — and still at least 20 steps a pass, so
+      // the band reads as light travelling, not as a dash jumping.
+      expect(kRouteGlowFrameMs, inInclusiveRange(66, 120));
+      expect(kRouteGlowPassMs ~/ kRouteGlowFrameMs, greaterThanOrEqualTo(20));
       expect(kRouteGlowHalfWidth * 2, inInclusiveRange(0.15, 0.20));
       expect(kRouteGlowCoreColor, 0xFFFFFBEA);
       expect(kRouteGlowOuterColor, 0xFFFFE680);
@@ -181,7 +185,8 @@ void main() {
       expect(unsettle, isNonNegative);
       expect(settle, greaterThan(unsettle));
       // Trimmed behind the car → the glow geometry follows.
-      expect(bodyOf(route, 'Future<void> eraseRouteBehindCar(', maxLen: 2800),
+      // (The function grew a parked-car skip in front of the trim.)
+      expect(bodyOf(route, 'Future<void> eraseRouteBehindCar(', maxLen: 3300),
           contains('_drawnCoords = validRemaining;'));
       // Re-route splice.
       expect(bodyOf(route, 'Future<void> crossFadeTo(', maxLen: 3500),

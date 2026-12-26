@@ -413,6 +413,26 @@ class TrackingMapCamera {
   /// would fight the animation and land the camera short.
   DateTime? _followSettleUntil;
 
+  /// When the follow framer last had somewhere to go (seeding, landing a
+  /// flyTo, gliding, a write pending). See [followFrameBusy].
+  DateTime? _followBusyAt;
+
+  /// True while [updateFollowFrame] is still moving the camera, or was a
+  /// moment ago. The rider screen keeps its frame ticker awake on this: a
+  /// glide is only as smooth as the frames it is given.
+  bool get followFrameBusy {
+    final at = _followBusyAt;
+    return at != null &&
+        DateTime.now().difference(at).inMilliseconds < 500;
+  }
+
+  /// Last follow frame actually pushed to native — see
+  /// [followFrameChanged]. Null = nothing known to be on the map, write.
+  LatLng? _followWrittenCenter;
+  double? _followWrittenZoom;
+  double _followWrittenPadSum = double.nan;
+  DateTime? _followWrittenAt;
+
   bool get isNavChaseActive => _navChaseActive;
 
   // ── Live chase frame, for anyone drawing on top of the map ──
@@ -453,6 +473,9 @@ class TrackingMapCamera {
     _followTargetCenter = null;
     _lastFollowTargetAt = null;
     _followSettleUntil = null;
+    _followWrittenCenter = null;
+    _followWrittenZoom = null;
+    _followWrittenAt = null;
   }
 
   // ── Chase intro: the camera swings in behind the car ──
@@ -597,6 +620,9 @@ class TrackingMapCamera {
     double maxZoom = 16.5,
   }) {
     if (_map == null || points.isEmpty) return;
+    // Busy until proven settled (the unseeded, seeding and landing returns
+    // below all leave it so) — see [followFrameBusy].
+    _followBusyAt = DateTime.now();
     // The box the route is framed in. Without it the route's centre went to
     // the SCREEN centre — under the tall sheet at the bottom — while the
     // zoom was sized for the box between the top guide and the sheet.
@@ -694,6 +720,10 @@ class TrackingMapCamera {
         _followZoom = _followTargetZoom;
         _followCenter = target;
         _followSettleUntil = now.add(const Duration(milliseconds: 900));
+        // The flyTo owns the camera now: the first frame after it writes.
+        _followWrittenCenter = null;
+        _followWrittenZoom = null;
+        _followWrittenAt = null;
       } catch (e) {
         debugPrint('[TrackingMapCamera] follow flyTo error: $e');
       }
@@ -711,6 +741,39 @@ class TrackingMapCamera {
     );
 
     if (_frameInFlight) return;
+    // A driver who is not moving (a light, traffic, the pickup) leaves the
+    // target where it was, and the glide lands on it: from then on every
+    // frame was the same camera, sent to native sixty times a second. Only
+    // a frame that moves the picture goes out — while the car drives every
+    // frame does, as before — plus one a second so a camera somebody else
+    // moved is still brought back.
+    final padSum = topPadding + bottomPadding * 3 + leftPadding * 7 +
+        rightPadding * 13;
+    final sinceMs = _followWrittenAt == null
+        ? kFollowFrameKeepAliveMs
+        : now.difference(_followWrittenAt!).inMilliseconds;
+    final pictureChanged = padSum != _followWrittenPadSum ||
+        followFrameChanged(
+          center: _followCenter!,
+          zoom: _followZoom!,
+          lastCenter: _followWrittenCenter,
+          lastZoom: _followWrittenZoom,
+        );
+    // Nothing to send and the glide has arrived: the framer is at rest.
+    if (!pictureChanged &&
+        !followFrameChanged(
+          center: _followCenter!,
+          zoom: _followZoom!,
+          lastCenter: target,
+          lastZoom: _followTargetZoom,
+        )) {
+      _followBusyAt = null;
+    }
+    if (sinceMs < kFollowFrameKeepAliveMs && !pictureChanged) return;
+    _followWrittenCenter = _followCenter;
+    _followWrittenZoom = _followZoom;
+    _followWrittenPadSum = padSum;
+    _followWrittenAt = now;
     _frameInFlight = true;
     try {
       _map!
@@ -734,10 +797,13 @@ class TrackingMapCamera {
       }).catchError((e) {
         debugPrint('[TrackingMapCamera] follow setCamera failed: $e');
         _frameInFlight = false;
+        // Not on the map: the next frame sends it again.
+        _followWrittenAt = null;
       });
     } catch (e) {
       debugPrint('[TrackingMapCamera] follow setCamera error: $e');
       _frameInFlight = false;
+      _followWrittenAt = null;
     }
   }
 
@@ -985,6 +1051,42 @@ class TrackingMapCamera {
       _frameInFlight = false;
     }
   }
+}
+
+/// An unchanged follow frame is still re-sent this often (ms), so a camera
+/// moved behind the framer's back is brought home within a second.
+const int kFollowFrameKeepAliveMs = 1000;
+
+/// Smallest move of the picture worth a camera write, in screen pixels.
+const double kFollowFrameMinPx = 0.1;
+
+/// Smallest zoom change worth a camera write (0.0005 of a zoom level moves
+/// the edge of a phone screen by about a tenth of a pixel).
+const double kFollowFrameMinZoom = 0.0005;
+
+/// Whether the follow frame ([center], [zoom]) shows a picture different
+/// from the last one written ([lastCenter], [lastZoom]; null = nothing
+/// written yet). Measured in screen pixels at the frame's own zoom, so it
+/// holds for a driver 30 km away as well as one around the corner.
+bool followFrameChanged({
+  required LatLng center,
+  required double zoom,
+  required LatLng? lastCenter,
+  required double? lastZoom,
+}) {
+  if (lastCenter == null || lastZoom == null) return true;
+  if ((zoom - lastZoom).abs() >= kFollowFrameMinZoom) return true;
+  final cosLat = math.cos(center.latitude * math.pi / 180).abs();
+  // Mapbox counts zoom in 512-px tiles: 78271.5 m per pixel at zoom 0.
+  final metersPerPx = 78271.5 * cosLat / math.pow(2, zoom);
+  if (!(metersPerPx > 0)) return true;
+  final dLatPx =
+      (center.latitude - lastCenter.latitude).abs() * 110540.0 / metersPerPx;
+  final dLngPx = (center.longitude - lastCenter.longitude).abs() *
+      111320.0 *
+      cosLat /
+      metersPerPx;
+  return dLatPx >= kFollowFrameMinPx || dLngPx >= kFollowFrameMinPx;
 }
 
 /// Zoom the chase camera holds at a given driver speed.

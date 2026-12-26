@@ -8,6 +8,88 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 import '../models/lat_lng.dart';
 
 
+/// An UNCHANGED car is still re-sent this often.
+///
+/// A Mapbox annotation write can be lost without an error (project rules
+/// 17 and 25), and the pop-in and the hide/show write the same annotation
+/// outside the position pipeline. While the car was re-sent on every frame
+/// any lost write healed on the next one; a parked car is now only re-sent
+/// at this rate, which heals the same way at a fraction of the cost.
+const int kCarIdleRewriteMs = 2000;
+
+/// Extra sends of a value once the car stops changing, right away — the
+/// LAST step of a move is the one most likely to be lost (rule 25), and it
+/// is the one that has to stay on screen.
+const int kCarSettleWrites = 2;
+
+/// Decides whether a car frame is worth a platform-channel write.
+///
+/// The rider's ticker hands the car a frame on every vsync for the whole
+/// trip. While the car moves, every frame is new and every frame goes out
+/// (nothing changes there). While it is parked — a red light, the pickup,
+/// traffic — the frames are identical, and writing the same annotation
+/// sixty times a second only heats the phone. Those are skipped, except:
+///   * the [kCarSettleWrites] sends owed after the last change (or after
+///     someone else wrote the annotation — [owe]);
+///   * one send every [kCarIdleRewriteMs].
+/// "Unchanged" is measured against the last write that LANDED, never the
+/// previous frame, so a slow creep cannot hide under the tolerance.
+class CarWriteGate {
+  double? _lat;
+  double? _lng;
+  double? _bearing;
+  int _landedAtMs = 0;
+  int _owed = 0;
+
+  /// ~1 cm and a twentieth of a degree: far below one pixel at any zoom
+  /// the rider's map reaches.
+  static const double _kPosEpsDeg = 1e-7;
+  static const double _kBearingEpsDeg = 0.05;
+
+  bool differs(LatLng pos, double bearing) {
+    final lat = _lat, lng = _lng, b = _bearing;
+    if (lat == null || lng == null || b == null) return true;
+    if ((pos.latitude - lat).abs() > _kPosEpsDeg) return true;
+    if ((pos.longitude - lng).abs() > _kPosEpsDeg) return true;
+    final d = ((bearing - b) % 360 + 540) % 360 - 180; // shortest arc
+    return d.abs() > _kBearingEpsDeg;
+  }
+
+  /// Whether the frame ([pos], [bearing]) should be written at [nowMs].
+  bool wants(LatLng pos, double bearing, int nowMs) {
+    if (differs(pos, bearing)) return true;
+    if (_owed > 0) return true;
+    return nowMs - _landedAtMs >= kCarIdleRewriteMs;
+  }
+
+  /// A write carrying ([pos], [bearing]) completed at [nowMs].
+  void landed(LatLng pos, double bearing, int nowMs) {
+    if (differs(pos, bearing)) {
+      _owed = kCarSettleWrites;
+    } else if (_owed > 0) {
+      _owed--;
+    }
+    _lat = pos.latitude;
+    _lng = pos.longitude;
+    _bearing = bearing;
+    _landedAtMs = nowMs;
+  }
+
+  /// Something outside the position pipeline wrote the annotation (size,
+  /// opacity) and may have been lost: re-send the current frame.
+  void owe() {
+    if (_owed < kCarSettleWrites) _owed = kCarSettleWrites;
+  }
+
+  /// The annotation is gone or new: nothing is known to be on the map.
+  void forget() {
+    _lat = null;
+    _lng = null;
+    _bearing = null;
+    _owed = 0;
+  }
+}
+
 /// ═══════════════════════════════════════════════════════════════════
 ///  TrackingMapCar — Gestión del icono del carro del conductor
 /// ═══════════════════════════════════════════════════════════════════
@@ -45,6 +127,10 @@ class TrackingMapCar {
   bool _writeInFlight = false;
   LatLng? _pendingPos;
   double? _pendingBearing;
+
+  /// Skips the frames of a car that is not moving — see [CarWriteGate].
+  final CarWriteGate _gate = CarWriteGate();
+  final Stopwatch _clock = Stopwatch()..start();
 
   LatLng _driverPos = const LatLng(0, 0);
   final LatLng _animPos = const LatLng(0, 0);
@@ -117,6 +203,7 @@ class TrackingMapCar {
     // Reset annotation since manager changed
     _carAnnot = null;
     _carAnnotCreating = false;
+    _gate.forget();
   }
 
   /// Actualiza la posición del carro en el mapa.
@@ -153,6 +240,8 @@ class TrackingMapCar {
         // died — deleteAll here clears any such zombie instead of drawing
         // the new car NEXT TO it (the rider's two-cars screenshot).
         try { await mgr.deleteAll(); } catch (_) {}
+        // A new annotation: nothing the gate remembers is on the map.
+        _gate.forget();
         _carAnnot = await mgr.create(
           mapbox.PointAnnotationOptions(
             geometry: mapbox.Point(
@@ -176,6 +265,13 @@ class TrackingMapCar {
         _carAnnotCreating = false;
       }
     } else {
+      // A parked car: the frame is the one already on the map. Skipped
+      // unless a re-send is owed or due (see CarWriteGate) — while the car
+      // moves every frame differs and every frame goes out, as before.
+      if (!_writeInFlight &&
+          !_gate.wants(pos, bearing, _clock.elapsedMilliseconds)) {
+        return;
+      }
       // Hand the frame to the pipeline; it decides when it can go out.
       _pendingPos = pos;
       _pendingBearing = bearing;
@@ -205,12 +301,23 @@ class TrackingMapCar {
     try {
       mgr.update(annot).then((_) {
         _writeInFlight = false;
+        final nowMs = _clock.elapsedMilliseconds;
+        _gate.landed(pos, bearing ?? annot.iconRotate ?? 0, nowMs);
         // A newer frame landed mid-write — send it now, no waiting for
-        // the next tick.
-        if (_pendingPos != null) _flushCarWrite(mgr);
+        // the next tick. The same frame again (the car stopped while this
+        // write was travelling) is dropped unless a re-send is owed.
+        final next = _pendingPos;
+        if (next == null) return;
+        if (_gate.wants(next, _pendingBearing ?? 0, nowMs)) {
+          _flushCarWrite(mgr);
+        } else {
+          _pendingPos = null;
+          _pendingBearing = null;
+        }
       }).catchError((e) {
         debugPrint('[TrackingMapCar] Failed to update car annotation: $e');
         _writeInFlight = false;
+        _gate.forget();
         // Rule 17: the failed update may have left the marker alive.
         // Delete fire-and-forget before the next position recreates —
         // nulling the handle alone put TWO cars on the rider's map.
@@ -221,6 +328,7 @@ class TrackingMapCar {
     } catch (e) {
       debugPrint('[TrackingMapCar] Failed to update car annotation: $e');
       _writeInFlight = false;
+      _gate.forget();
       final stale = _carAnnot;
       _carAnnot = null;
       if (stale != null) {
@@ -268,6 +376,10 @@ class TrackingMapCar {
       if (t >= 1.0) {
         timer.cancel();
         _popInTimer = null;
+        // Rule 25: the last step — the final size — is the one most likely
+        // to be lost. The position pipeline carries the same annotation, so
+        // have it re-send even if the car is parked.
+        _gate.owe();
       }
     });
   }
@@ -278,6 +390,7 @@ class TrackingMapCar {
     // annotation left to delete, or it keeps ticking after teardown.
     _popInTimer?.cancel();
     _popInTimer = null;
+    _gate.forget();
     final mgr = _carAnnotMgr;
     if (mgr == null || _carAnnot == null) return;
     try {
@@ -294,6 +407,7 @@ class TrackingMapCar {
     _carAnnot = null;
     _carAnnotCreating = false;
     _carPopDone = false;
+    _gate.forget();
     // The hidden flag belonged to the annotation that just died with the
     // map surface. Left set, setHidden(true) would see nothing to do while
     // the freshly created annotation is fully opaque underneath the overlay
@@ -358,6 +472,9 @@ class TrackingMapCar {
     if (annot == null || mgr == null) return;
     if (_hidden == hidden) return;
     _hidden = hidden;
+    // The next position writes carry this opacity too — owed even while
+    // the car is parked, in case this write is lost.
+    _gate.owe();
     try {
       annot.iconOpacity = hidden ? 0.0 : 1.0;
       await mgr.update(annot);

@@ -266,7 +266,18 @@ extension _RiderTrackingController on _RiderTrackingScreenState {
     // Periodically persist ride state so app resumption restores correct position
     _rideSaveTimer?.cancel();
     _rideSaveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (mounted && _phase != _TrackPhase.completed) _saveRideState();
+      if (!mounted || _phase == _TrackPhase.completed) return;
+      if (_appInBackground) {
+        // Nothing on the map moves in the background — see
+        // [_kBackgroundSaveMs].
+        final now = DateTime.now();
+        if (now.difference(_lastBackgroundSaveAt).inMilliseconds <
+            _kBackgroundSaveMs) {
+          return;
+        }
+        _lastBackgroundSaveAt = now;
+      }
+      _saveRideState();
     });
 
     // Fallback: if no GPS arrives within 5s during arriving phase,
@@ -309,10 +320,73 @@ extension _RiderTrackingController on _RiderTrackingScreenState {
       final justDelivered = _lastLiveStatusAt != null &&
           DateTime.now().difference(_lastLiveStatusAt!).inMilliseconds < 1500;
       if (justDelivered) return;
-      _pollBackendTripStatus();
+      _pollTick();
     });
     unawaited(_pollBackendTripStatus()); // first poll fires immediately
     debugPrint('[RiderTracking] 🟢 Adaptive poll started (every 2s, skips when Socket.io+Firestore healthy)');
+  }
+
+  /// One tick of whichever status timer is running (2 s normally, 3 s / 5 s
+  /// around an RTDB outage).
+  ///
+  /// In the background the poll is NOT stopped — the trip can start, end or
+  /// change driver while the phone is locked — but it runs no faster than
+  /// [_kBackgroundPollMs]: a request every two seconds from a pocket, for a
+  /// whole trip, keeps the radio and the CPU awake for nothing. Coming back
+  /// to the app polls once at once ([_onAppLifecycle]).
+  void _pollTick() {
+    if (_appInBackground) {
+      final now = DateTime.now();
+      if (now.difference(_lastBackgroundPollAt).inMilliseconds <
+          _kBackgroundPollMs) {
+        return;
+      }
+      _lastBackgroundPollAt = now;
+    }
+    _pollBackendTripStatus();
+  }
+
+  /// App to the background / back to the foreground.
+  ///
+  /// Background (paused, hidden — not `inactive`, where the app is still
+  /// on screen under a system sheet): the frame ticker stops, so the car,
+  /// the route trim and the camera do no work for a map nobody sees (the
+  /// route glow stops itself the same way), and the status poll and the
+  /// state save drop to their slow rates. The live channels (SSE, socket,
+  /// Firestore, RTDB) are left alone.
+  ///
+  /// Foreground: full rate again, the ticker restarts, and one poll goes
+  /// out at once so a status that changed meanwhile is on screen without
+  /// waiting for the next tick.
+  void _onAppLifecycle(AppLifecycleState state) {
+    if (!mounted) return;
+    if (state == AppLifecycleState.resumed) {
+      if (!_appInBackground) return;
+      _appInBackground = false;
+      if (_phase == _TrackPhase.completed) return;
+      // A fresh look at the screen: the parked sleep is earned again.
+      _stillPos = null;
+      final t = _interpTicker;
+      if (t != null && !t.isActive) {
+        // A fresh Ticker run restarts `elapsed` at zero.
+        _lastInterpElapsed = Duration.zero;
+        _interpIdle = false;
+        t.start();
+      }
+      unawaited(_pollBackendTripStatus());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      if (_appInBackground) return;
+      _appInBackground = true;
+      // Counted from now: the first background poll is a full interval away.
+      _lastBackgroundPollAt = DateTime.now();
+      _lastBackgroundSaveAt = DateTime.now();
+      _interpTicker?.stop();
+      _parkedWakeTimer?.cancel();
+      _parkedWakeTimer = null;
+      // What the rider last saw is what a cold restart should restore.
+      if (_phase != _TrackPhase.completed) unawaited(_saveRideState());
+    }
   }
 
   /// Start SSE trip status stream — PRIMARY channel for instant updates (<100ms).
@@ -1906,7 +1980,7 @@ extension _RiderTrackingController on _RiderTrackingScreenState {
         // restart polling on a dead trip forever).
         if (mounted && _phase != _TrackPhase.completed) {
           _statusPollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-            _pollBackendTripStatus();
+            _pollTick();
           });
         }
       }
@@ -1946,7 +2020,7 @@ extension _RiderTrackingController on _RiderTrackingScreenState {
         // C6 fix: defensive check — same reasoning as the success path above.
         if (mounted && _phase != _TrackPhase.completed) {
           _statusPollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-            _pollBackendTripStatus();
+            _pollTick();
           });
         }
       }
@@ -2411,16 +2485,66 @@ extension _RiderTrackingController on _RiderTrackingScreenState {
     _syncRouteGlow(); // glow along the gold line — phase gate, cheap per frame
     _updateApproachLine(); // dashed approach line driver→pickup
 
-    // ── Idle detection: pause ticker only when trip is completed ──
-    // NEVER stop the ticker during active phases (arriving, arrived, onTrip,
-    // nearDestination). The ticker must be awake to process the next RTDB GPS
-    // update instantly (no 1-frame delay on restart). Stopping during active
-    // phases causes the car to freeze until the next GPS packet wakes it up.
+    // ── Idle detection ──
+    // Completed: the ticker stops for good. During the active phases it is
+    // NEVER stopped just because the car reached its target (that froze the
+    // car between positions until the next GPS packet) — only once what is
+    // drawn has not changed for a good while, see _parkTickerIfStill.
     final isCompleted = _phase == _TrackPhase.completed;
     if (isCompleted && _carMotion.isAtTarget) {
       _interpIdle = true;
       _interpTicker?.stop();
+      return;
     }
+    _parkTickerIfStill();
+  }
+
+  /// Let the frame ticker sleep while there is nothing to animate.
+  ///
+  /// "Nothing" is measured on what is drawn, not on what should be: the
+  /// car's position and bearing have been bit-for-bit the same for
+  /// [_kParkedAfterMs] and the follow camera is at rest. A car that moves
+  /// a centimetre, a camera that is still gliding, or a completed-trip
+  /// animation never reach the stop. (Not the rule the old comment above
+  /// warned about — that one stopped the ticker the moment the car reached
+  /// its target, mid-drive, and froze it between positions.)
+  ///
+  /// What wakes it: every driver position ([_onRealDriverLocation] starts
+  /// a stopped ticker before anything else, as it always did), every
+  /// caller of `_startCameraTicker`, the app coming back, and a look every
+  /// [_kParkedWakeMs] for what none of those cover (a sheet that changed
+  /// height, a new route to frame). Each look runs one whole frame — car,
+  /// trim, glow gate, camera — so the keep-alive writes still go out.
+  void _parkTickerIfStill() {
+    // The browser has no heat to save and its own camera pacing.
+    if (kIsWeb) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final still = _stillPos;
+    final unchanged = still != null &&
+        still.latitude == _animPos.latitude &&
+        still.longitude == _animPos.longitude &&
+        _stillBearing == _animBearing;
+    if (!unchanged || (_mapCamera?.followFrameBusy ?? false)) {
+      _stillPos = _animPos;
+      _stillBearing = _animBearing;
+      _stillSinceMs = nowMs;
+      return;
+    }
+    if (nowMs - _stillSinceMs < _kParkedAfterMs) return;
+    _interpTicker?.stop();
+    _parkedWakeTimer?.cancel();
+    _parkedWakeTimer =
+        Timer(const Duration(milliseconds: _kParkedWakeMs), () {
+      _parkedWakeTimer = null;
+      if (!mounted || _appInBackground) return;
+      if (_phase == _TrackPhase.completed) return;
+      final t = _interpTicker;
+      if (t != null && !t.isActive) {
+        // A fresh Ticker run restarts `elapsed` at zero.
+        _lastInterpElapsed = Duration.zero;
+        t.start();
+      }
+    });
   }
 
 

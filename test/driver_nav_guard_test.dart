@@ -738,7 +738,7 @@ void main() {
               'product rule is route-only signals (user report 2026-09-25), '
               'handled by the parsed furniture set');
       final style =
-          bodyOf(nav, 'onStyleLoadedListener: (_) async {', maxLen: 400);
+          bodyOf(nav, 'onStyleLoadedListener: (_) async {', maxLen: 1000);
       expect(style.contains('_applyNavRoadFurniture(m)'), isTrue,
           reason: 'furniture applies on style-load, after the navy/gold '
               'theme — layer writes before that fail silently');

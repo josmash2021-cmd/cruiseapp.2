@@ -26,6 +26,7 @@ import '../../map/nav_dest_markers.dart';
 import '../../map/nav_evitar.dart';
 import '../../map/nav_incident_badge.dart';
 import '../../map/nav_incidents.dart';
+import '../../map/nav_night_style.dart';
 import '../../map/nav_off_route.dart';
 import '../../map/nav_sign_badges.dart';
 import '../../map/nav_hazard_layer.dart';
@@ -5265,6 +5266,17 @@ class DriverNavViewState extends State<DriverNavView>
                       onStyleLoadedListener: (_) async {
                         final m = _map;
                         if (m != null) await MapTheme.applyNavyGold(m);
+                        // The night map on top of the navy theme: roads
+                        // with lanes, ramps, shields, places (owner
+                        // 2026-12-25). Guarded inside: a refused layer
+                        // leaves the map as it was.
+                        if (m != null && mounted && _map == m) {
+                          final refused = await NavNightStyle.apply(m);
+                          if (refused > 0) {
+                            debugPrint('[DriverNav] night map: $refused '
+                                'step(s) refused');
+                          }
+                        }
                         if (m != null && mounted && _map == m) {
                           await _applyNavRoadFurniture(m);
                           // A reloaded style dropped the raised building:

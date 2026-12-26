@@ -79,7 +79,8 @@ const _kDaysEs = [
 /// over the driver's screen in dark frosted glass, the screen behind showing
 /// through soft — the price and the rider, the date, the plan-ahead note,
 /// the ride's steps (go online by, pickup, stop, drop-off), more info, and
-/// Cancel ride (back to the board, up to 1 hour before pickup).
+/// Cancel ride (back to the board; inside the last hour it is then no
+/// longer offered to him — owner 2026-12-26).
 ///
 /// [onCancelled] runs after a successful cancel (the caller refreshes its
 /// card).
@@ -371,7 +372,11 @@ class _ReservationDetailPageState extends State<ReservationDetailPage>
       debugPrint('[ReservationDetail] cancel failed: $e');
       if (!mounted) return;
       setState(() => _cancelling = false);
-      final tooLate = e is ApiException && e.statusCode == 400;
+      // 400 / 409: it is no longer a reservation he holds (it started, or
+      // it already went to another driver). Inside the last hour the server
+      // now hands it back instead of refusing (owner 2026-12-26).
+      final tooLate = e is ApiException &&
+          (e.statusCode == 400 || e.statusCode == 409);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
         content: Text(tooLate ? s.resDetailCancelTooLate : s.connectionError),
       ));

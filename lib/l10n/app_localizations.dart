@@ -5226,9 +5226,11 @@ class S {
       _es ? 'Cómo completar tu viaje' : 'How to complete your ride';
   String get resDetailCancelPolicy =>
       _es ? 'Política de cancelación' : 'Cancel policy';
+  // Owner 2026-12-26: he can let it go inside the last hour too (it is
+  // then no longer offered to him) — the old "up to 1 hour before" is gone.
   String get resDetailCancelPolicySub => _es
-      ? 'Hasta 1 hora antes de la recogida'
-      : 'Up to 1 hour before pickup';
+      ? 'Si no puedes ir, avisa con tiempo'
+      : "If you can't go, say so early";
   String get resDetailFaq =>
       _es ? 'Preguntas frecuentes de reservas' : 'Scheduled rides FAQ';
   String get resDetailFaqSub =>
@@ -5243,8 +5245,8 @@ class S {
   String get resDetailCancelled =>
       _es ? 'Reserva cancelada' : 'Reservation cancelled';
   String get resDetailCancelTooLate => _es
-      ? 'Falta menos de 1 hora: ya no se puede cancelar. Escribe a Soporte.'
-      : 'Less than 1 hour to go: it can no longer be cancelled. Write to Support.';
+      ? 'Esta reserva ya no se puede cancelar aquí. Escribe a Soporte.'
+      : 'This reservation can no longer be cancelled here. Write to Support.';
 
   // ── Its "More info" pages (owner-approved drawing 2026-11-03) ──
   /// [day] is "hoy"/"mañana"/"viernes 7 de nov" (es) or "today"/... (en).
@@ -5261,17 +5263,20 @@ class S {
   String get resHowStep2Title =>
       _es ? 'Confirma tu viaje' : 'Confirm your ride';
   // "como Lyft" (owner 2026-12-10): the offer comes when it is his time to
-  // leave — his drive to the pickup + 5 min, 15 to 60 min before.
+  // leave — his drive to the pickup + 10 min, 15 to 90 min before (owner
+  // 2026-12-26: always guided to arrive 10 minutes early).
   String get resHowStep2Label => _es ? 'Al salir' : 'Time to go';
   String get resHowStep2Body => _es
       ? 'Cuando te toca salir hacia la recogida te sale como oferta: lo que '
-          'tardas en llegar más 5 minutos, entre 15 y 60 minutos antes. '
-          'Acéptala y el viaje empieza: la app te lleva a la recogida. Si la '
-          'rechazas o no contestas a tiempo, la reserva vuelve al tablero.'
+          'tardas en llegar más 10 minutos, entre 15 y 90 minutos antes, para '
+          'que llegues 10 minutos antes. Acéptala y el viaje empieza: la app '
+          'te lleva a la recogida. Si la rechazas o no contestas a tiempo, la '
+          'reserva vuelve al tablero.'
       : 'When it is time to leave for the pickup it comes to you as an offer: '
-          'your drive there plus 5 minutes, 15 to 60 minutes before. Accept it '
-          'and the ride starts: the app takes you to the pickup. If you reject '
-          'it or do not answer in time, the reservation goes back to the board.';
+          'your drive there plus 10 minutes, 15 to 90 minutes before, so you '
+          'get there 10 minutes early. Accept it and the ride starts: the app '
+          'takes you to the pickup. If you reject it or do not answer in time, '
+          'the reservation goes back to the board.';
   String get resHowStep3Title => _es
       ? 'Recoge al pasajero y termina el viaje'
       : 'Pick up the rider and finish the ride';
@@ -5281,15 +5286,21 @@ class S {
       : 'Like any other ride. If the rider is late, the wait is added to your '
           'pay.';
   String get resPolYouTitle => _es ? 'Si tú cancelas' : 'If you cancel';
+  // Owner 2026-12-26: inside the last hour he can still let it go — it
+  // then goes to another driver and is not offered to him again.
   String resPolYouBody(String cancelBy) => _es
-      ? 'Hasta las $cancelBy (1 hora antes) con "Cancelar viaje". Cuando te '
-          'toque salir te sale la oferta para confirmarla: rechazarla o no '
-          'contestar también la cancela. El viaje vuelve al tablero para otro '
-          'conductor y al pasajero le avisamos que buscamos otro.'
-      : 'Until $cancelBy (1 hour before) with "Cancel ride". When it is time '
-          'to leave the confirm offer comes in: rejecting it or not answering '
-          'cancels it too. The ride goes back to the board for another driver '
-          'and we tell the rider we are finding another one.';
+      ? 'Con "Cancelar viaje", hasta que te toque salir. Hazlo con tiempo: '
+          'después de las $cancelBy (la última hora) la reserva ya no se te '
+          'vuelve a ofrecer. Cuando te toque salir te sale la oferta para '
+          'confirmarla: rechazarla o no contestar también la cancela. El viaje '
+          'vuelve al tablero para otro conductor y al pasajero le avisamos que '
+          'buscamos otro.'
+      : 'With "Cancel ride", until it is time to leave. Do it early: after '
+          '$cancelBy (the last hour) the reservation is not offered to you '
+          'again. When it is time to leave the confirm offer comes in: '
+          'rejecting it or not answering cancels it too. The ride goes back to '
+          'the board for another driver and we tell the rider we are finding '
+          'another one.';
   String get resPolOfflineTitle =>
       _es ? 'Si no te conectas a tiempo' : "If you don't go online in time";
   String resPolOfflineBody(String goOnlineBy) => _es
@@ -5344,12 +5355,12 @@ class S {
       _es ? '¿Cuándo empieza el viaje?' : 'When does the ride start?';
   String get resFaqA3 => _es
       ? 'Cuando te toca salir hacia la recogida (lo que tardas en llegar más '
-          '5 minutos, entre 15 y 60 minutos antes) te sale como oferta. Al '
+          '10 minutos, entre 15 y 90 minutos antes) te sale como oferta. Al '
           'aceptarla empieza y la app te lleva a la recogida. Si la rechazas o '
           'no contestas, vuelve al tablero. Tienes que estar en línea 30 '
           'minutos antes.'
-      : 'When it is time to leave for the pickup (your drive there plus 5 '
-          'minutes, 15 to 60 minutes before) it comes to you as an offer. '
+      : 'When it is time to leave for the pickup (your drive there plus 10 '
+          'minutes, 15 to 90 minutes before) it comes to you as an offer. '
           'Accepting it starts the ride and the app takes you to the pickup. '
           'If you reject it or do not answer, it goes back to the board. You '
           'have to be online 30 minutes before.';
@@ -5376,12 +5387,14 @@ class S {
   String get resFaqQ6 =>
       _es ? '¿Cómo cancelo una reserva?' : 'How do I cancel a reservation?';
   String get resFaqA6 => _es
-      ? 'Con "Cancelar viaje" en la página de la reserva, hasta 1 hora antes de '
-          'la recogida. Cuando te toca salir, rechazar la oferta para '
-          'confirmarla también la cancela.'
-      : 'With "Cancel ride" on the reservation page, up to 1 hour before '
-          'pickup. When it is time to leave, rejecting the confirm offer '
-          'cancels it too.';
+      ? 'Con "Cancelar viaje" en la página de la reserva. Hazlo con tiempo: en '
+          'la última hora antes de la recogida la reserva ya no se te vuelve a '
+          'ofrecer. Cuando te toca salir, rechazar la oferta para confirmarla '
+          'también la cancela.'
+      : 'With "Cancel ride" on the reservation page. Do it early: in the last '
+          'hour before pickup the reservation is not offered to you again. '
+          'When it is time to leave, rejecting the confirm offer cancels it '
+          'too.';
   String get resFaqSupport => _es ? 'Escribir a Soporte' : 'Write to Support';
 
   // ── The driver's reservations page (owner-approved drawing 2026-11-03) ──
@@ -5421,8 +5434,10 @@ class S {
       : 'If you are not online in time or reject that offer, the reservation '
           'goes back to the board and is not offered to you again.';
   String get resvCancelInfo => _es
-      ? 'Puedes cancelarla hasta 1 hora antes desde la página de la reserva.'
-      : 'You can cancel it up to 1 hour before, from the reservation page.';
+      ? 'Si no puedes ir, cancélala con tiempo desde la página de la reserva: '
+          'en la última hora ya no se te vuelve a ofrecer.'
+      : "If you can't go, cancel it early from the reservation page: in the "
+          'last hour it is not offered to you again.';
   String get resvReserve => _es ? 'Reservar' : 'Reserve';
   String get resvViewPolicy => _es ? 'Ver política' : 'View policy';
   String get myResEnd => _es

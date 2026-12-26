@@ -271,7 +271,7 @@ extension _DriverOnlineCallouts on _DriverOnlineScreenState {
               title: s.reservedCalloutTitle,
               subtitle: reservationCalloutWhen(s, at.toLocal()),
               expanded: _calloutsExpandedAt(cam.zoom),
-              selected: _resvCardOpen,
+              selected: _resvCardOpen || _resvLiveShown,
               onTap: _toggleReservationCard,
             ),
           ),
@@ -282,6 +282,9 @@ extension _DriverOnlineCallouts on _DriverOnlineScreenState {
 
   void _toggleReservationCard() {
     if (!mounted || !_reservationCalloutWanted) return;
+    // Its time is near: the callout brings the reservation's live sheet
+    // back ("Conéctate…" / "Te avisamos para salir…"), not the small card.
+    if (_resvLiveReopen()) return;
     if (_heat.open != null) _closeHeatZone(recenter: false);
     HapticService.selectionClick();
     _setState(() => _resvCardOpen = !_resvCardOpen);

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import main
-from models.database import Trip
+from models.database import DispatchOffer, Trip
 from routers import driver_reservation_times as T
 from tests.conftest import _make_auth_headers
 
@@ -57,6 +57,13 @@ def test_far_the_distance_sets_the_time_close_the_deadline_does():
     unknown = T.times_for(at, None)
     assert unknown["go_online_lead_min"] == 30 and unknown["leave_at"] is None
     assert unknown["drive_min"] is None and unknown["far"] is False
+
+    # The window the offer to leave always falls in, for the app's
+    # "Entre las 2:30 y las 3:45, según qué tan lejos estés".
+    for row in (far, near, unknown):
+        assert row["offer_earliest_min"] == main.RESERVATION_OFFER_EARLIEST_MIN == 90
+        assert row["offer_latest_min"] == main.RESERVATION_OFFER_LATEST_MIN == 15
+        assert row["taken_at"] is None, "the endpoint fills it in"
 
 
 async def test_a_far_driver_is_told_to_connect_when_he_has_to_leave(
@@ -137,3 +144,34 @@ async def test_a_routing_failure_keeps_the_old_time(
     r = await client.get("/driver-reservations/times", headers=_h(token))
     assert r.status_code == 200, r.text
     assert r.json()["reservations"][0]["go_online_lead_min"] == 30
+
+
+async def test_when_he_took_it_comes_from_his_claim(
+        client, db, test_rider, test_driver, drive):
+    """ "Reservada · La tomaste hoy a las 4:04 PM" on the reservation card."""
+    rider, _ = test_rider
+    driver, token = test_driver
+    mine = _resv(rider.id, driver.id, 60 * 20)
+    panel = _resv(rider.id, driver.id, 60 * 30)  # given to him: no claim row
+    db.add_all([mine, panel])
+    await db.commit()
+    await db.refresh(mine)
+    await db.refresh(panel)
+    took = datetime(2026, 12, 25, 21, 4, tzinfo=timezone.utc)
+    db.add_all([
+        # an offer he let run out before taking it on the board: not the take
+        DispatchOffer(trip_id=mine.id, driver_id=driver.id, status="expired",
+                      created_at=took - timedelta(hours=2)),
+        DispatchOffer(trip_id=mine.id, driver_id=driver.id, status="accepted",
+                      created_at=took),
+        # another driver's old claim on the same ride is not his
+        DispatchOffer(trip_id=mine.id, driver_id=driver.id + 999, status="accepted",
+                      created_at=took + timedelta(hours=1)),
+    ])
+    await db.commit()
+
+    r = await client.get("/driver-reservations/times", headers=_h(token))
+    assert r.status_code == 200, r.text
+    rows = {x["trip_id"]: x for x in r.json()["reservations"]}
+    assert rows[mine.id]["taken_at"] == "2026-12-25T21:04:00Z"
+    assert rows[panel.id]["taken_at"] is None

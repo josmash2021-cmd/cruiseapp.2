@@ -3359,6 +3359,7 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
             _nextReservation = next;
           });
           _syncReservationGuide();
+          _resvLiveWatch();
         }
       }
     } catch (_) {}
@@ -5006,6 +5007,7 @@ extension _DriverOnlineController on _DriverOnlineScreenState {
     _acceptedRouteLine.forget();
     _offerRouteLine.forget();
     _heat.forgetSurface();
+    _resvLive.forgetSurface();
     _polylineAnnotMgr = null;
     _pointAnnotMgr = null;
     _pinAnnotMgr = null;

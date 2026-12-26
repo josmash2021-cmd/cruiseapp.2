@@ -26,6 +26,8 @@ class OfferCountdownRing extends StatefulWidget {
     this.color = const Color(0xFFE8C547),
     this.child,
     this.active = true,
+    this.stroke = 2.0,
+    this.secondsStyle,
   });
 
   final VoidCallback onExpired;
@@ -41,6 +43,15 @@ class OfferCountdownRing extends StatefulWidget {
   /// What sits inside the ring. The arc is the countdown; a number would
   /// only say the same thing twice, in the one spot the brand mark has.
   final Widget? child;
+
+  /// The ring's thickness. The offer card's is a thin clock beside the
+  /// fare; the reservation's offer to leave draws it as the card's alert
+  /// (owner 2026-12-26, 4 pt).
+  final double stroke;
+
+  /// With a style, the seconds left are written inside the ring (in place
+  /// of [child]) — same clock, same [onExpired].
+  final TextStyle? secondsStyle;
 
   @override
   State<OfferCountdownRing> createState() => _OfferCountdownRingState();
@@ -108,8 +119,16 @@ class _OfferCountdownRingState extends State<OfferCountdownRing>
           painter: _RingPainter(
             progress: 1 - _ctrl.value,
             color: widget.color,
+            stroke: widget.stroke,
           ),
-          child: child,
+          child: widget.secondsStyle == null
+              ? child
+              : Center(
+                  child: Text(
+                    '${(widget.seconds * (1 - _ctrl.value)).ceil()}',
+                    style: widget.secondsStyle,
+                  ),
+                ),
         ),
       ),
     );
@@ -117,17 +136,21 @@ class _OfferCountdownRingState extends State<OfferCountdownRing>
 }
 
 class _RingPainter extends CustomPainter {
-  _RingPainter({required this.progress, required this.color});
+  _RingPainter({
+    required this.progress,
+    required this.color,
+    this.stroke = 2.0,
+  });
 
   /// 1.0 at the start, 0.0 when the time is up.
   final double progress;
   final Color color;
+  final double stroke;
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Thin on purpose — the ring is a clock, not a frame around the
+    // Thin by default — the ring is a clock, not a frame around the
     // number, and a heavy stroke competes with the fare beside it.
-    const stroke = 2.0;
     final rect = Offset.zero & size;
     final centre = rect.center;
     final radius = (math.min(size.width, size.height) - stroke) / 2;
@@ -159,5 +182,5 @@ class _RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RingPainter old) =>
-      old.progress != progress || old.color != color;
+      old.progress != progress || old.color != color || old.stroke != stroke;
 }

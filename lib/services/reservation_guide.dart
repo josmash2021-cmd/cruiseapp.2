@@ -17,6 +17,9 @@ class ReservationGuideTime {
     this.driveMinutes,
     this.leaveLead,
     this.arriveEarlyMinutes = 10,
+    this.offerEarliest = kReservationOfferEarliest,
+    this.offerLatest = kReservationOfferLatest,
+    this.takenAt,
   });
 
   /// He must be online this long before the pickup.
@@ -30,6 +33,15 @@ class ReservationGuideTime {
   final Duration? leaveLead;
   final int arriveEarlyMinutes;
 
+  /// The offer to leave always comes inside this window before the pickup
+  /// (the server's RESERVATION_OFFER_EARLIEST_MIN / _LATEST_MIN).
+  final Duration offerEarliest;
+  final Duration offerLatest;
+
+  /// When he took the reservation (his claim); null when it was given to
+  /// him without one.
+  final DateTime? takenAt;
+
   static ReservationGuideTime? parse(Object? row) {
     if (row is! Map) return null;
     final lead = row['go_online_lead_min'];
@@ -37,6 +49,8 @@ class ReservationGuideTime {
     final leave = row['leave_lead_min'];
     final drive = row['drive_min'];
     final early = row['arrive_early_min'];
+    final first = row['offer_earliest_min'];
+    final last = row['offer_latest_min'];
     return ReservationGuideTime(
       goOnlineLead: Duration(minutes: lead.round()),
       far: row['far'] == true,
@@ -45,6 +59,13 @@ class ReservationGuideTime {
           ? Duration(minutes: leave.round())
           : null,
       arriveEarlyMinutes: early is num ? early.round() : 10,
+      offerEarliest: first is num && first > 0
+          ? Duration(minutes: first.round())
+          : kReservationOfferEarliest,
+      offerLatest: last is num && last > 0
+          ? Duration(minutes: last.round())
+          : kReservationOfferLatest,
+      takenAt: DateTime.tryParse('${row['taken_at'] ?? ''}'),
     );
   }
 
@@ -55,11 +76,14 @@ class ReservationGuideTime {
       other.far == far &&
       other.driveMinutes == driveMinutes &&
       other.leaveLead == leaveLead &&
-      other.arriveEarlyMinutes == arriveEarlyMinutes;
+      other.arriveEarlyMinutes == arriveEarlyMinutes &&
+      other.offerEarliest == offerEarliest &&
+      other.offerLatest == offerLatest &&
+      other.takenAt == takenAt;
 
   @override
-  int get hashCode =>
-      Object.hash(goOnlineLead, far, driveMinutes, leaveLead, arriveEarlyMinutes);
+  int get hashCode => Object.hash(goOnlineLead, far, driveMinutes, leaveLead,
+      arriveEarlyMinutes, offerEarliest, offerLatest, takenAt);
 }
 
 /// Keeps "Conéctate antes de las…" true while the driver moves (owner
@@ -131,6 +155,14 @@ class ReservationGuide with WidgetsBindingObserver {
     final t = of(tripId);
     if (t == null || !t.far || t.leaveLead == null) return null;
     return pickupAt.subtract(t.leaveLead!);
+  }
+
+  /// When the offer to leave reaches him — his drive + the early margin
+  /// before the pickup — whenever the server measured his drive (far or
+  /// not). Null = not measured yet.
+  static DateTime? offerAt(Object? tripId, DateTime pickupAt) {
+    final lead = of(tripId)?.leaveLead;
+    return lead == null ? null : pickupAt.subtract(lead);
   }
 
   static void watch() {

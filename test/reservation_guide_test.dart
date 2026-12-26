@@ -118,10 +118,12 @@ void main() {
     expect(ReservationGuide.dueNow, isTrue);
   });
 
-  test('the three reservation screens print the live time, not a fixed one', () {
+  test('the reservation screens print the live time, not a fixed one', () {
     for (final f in [
       'lib/screens/driver/driver_online_offline.dart',
-      'lib/screens/driver/my_reservations_page.dart',
+      // What the card of "Mis reservas" and the map's live sheets read
+      // (ReservationPlan.of — owner 2026-12-26).
+      'lib/screens/driver/reservation_live_model.dart',
       'lib/screens/driver/reservation_detail_page.dart',
     ]) {
       final src = File(f).readAsStringSync();
@@ -130,6 +132,12 @@ void main() {
           reason: '$f still prints pickup − 30 min whatever his distance');
     }
     final page = File('lib/screens/driver/my_reservations_page.dart').readAsStringSync();
+    expect(page.contains('MyReservationCard('), isTrue,
+        reason: 'the card that reads ReservationPlan.of');
+    final cards =
+        File('lib/screens/driver/reservation_live_cards.dart').readAsStringSync();
+    expect(cards.contains('ReservationGuide.changed.addListener(_redraw)'), isTrue,
+        reason: 'each card redraws itself when the server moves a time');
     expect(page.contains('ReservationGuide.watch()'), isTrue);
     expect(page.contains('ReservationGuide.unwatch()'), isTrue);
     final online = File('lib/screens/driver/driver_online_screen.dart').readAsStringSync();

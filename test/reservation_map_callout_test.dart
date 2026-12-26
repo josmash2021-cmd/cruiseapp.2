@@ -156,7 +156,8 @@ void main() {
 
     // The callout: the reservation's pickup, gold while its card is open.
     expect(callouts, contains('variant: CalloutVariant.reserved,'));
-    expect(callouts, contains('selected: _resvCardOpen,'));
+    // (…or while the reservation's live sheet is up, owner 2026-12-26)
+    expect(callouts, contains('selected: _resvCardOpen || _resvLiveShown,'));
     expect(callouts, contains("calloutNum(r['pickup_lat'])"));
     expect(widgets, contains('_reservationCalloutOverlay()'));
     // More info = the reservation's own page; the X puts the sheet back.
@@ -166,9 +167,9 @@ void main() {
     // The card takes the sheet's place: sheet, GO and side buttons step away.
     // (a heat zone's card steps the sheet away too — owner 2026-11-05)
     expect(_flat(screen),
-        contains('_pendingOffers.isNotEmpty || _resvCardShown || _heatCardShown || _acceptedOverlay != null;'));
+        contains('_pendingOffers.isNotEmpty || _resvCardShown || _resvLiveShown || _heatCardShown || _acceptedOverlay != null;'));
     expect(screen, contains('offset: _sheetStepsAway ? const Offset(0, 1) : Offset.zero,'));
-    expect(screen, contains('hidden: _driverOnline || _resvCardShown'));
+    expect(_flat(screen), contains('hidden: _driverOnline || _resvCardShown'));
     expect(_flat(widgets), contains('_panelFrac > 0.04 || _resvCardShown'));
     // Another reservation (or none) never inherits an open card; a trip
     // callout's offer closes it.

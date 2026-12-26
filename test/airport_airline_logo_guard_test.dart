@@ -226,6 +226,7 @@ void main() {
   group('every driver surface uses the same rule', () {
     final widgets = read('lib/screens/driver/driver_online_widgets.dart');
     final myRes = read('lib/screens/driver/my_reservations_page.dart');
+    final resCards = read('lib/screens/driver/reservation_live_cards.dart');
     final card = read('lib/screens/driver/reservation_offer_card.dart');
     final nav = read('lib/screens/driver/nav_trip_panel.dart');
     final map = read('lib/screens/driver/scheduled_rides_map_screen.dart');
@@ -244,7 +245,11 @@ void main() {
       }
       expect(widgets, contains('final bool isAirportTrip = tripIsAirport(offer);'));
       expect(card, contains('final isAirport = tripIsAirport(trip);'));
-      expect(myRes, contains('final isAirport = tripIsAirport(t);'));
+      // The reservation list's card (MyReservationCard, 2026-12-26) and
+      // the map's reservation sheets share one reader.
+      expect(myRes, contains('child: MyReservationCard('));
+      expect(resCards, contains('if (tripIsAirport(trip)) return Icons.flight_takeoff_rounded;'));
+      expect(resCards, isNot(contains("['is_airport'] == true")));
       expect(map, contains('if (_airportOnly && !tripIsAirport(t)) return false;'));
     });
 
@@ -265,9 +270,14 @@ void main() {
       expect(widgets, contains('dropoffAirline: airlineFromAddress(dropoffAddr),'));
       expect(widgets, contains(': AirlineLogo(dropoffAirline, size: 28),'));
       expect(card, contains('airlineFromAddress(trip[\'dropoff_address\']'));
-      expect(myRes, contains('dropAirline: airlineFromAddress(dropAddr),'));
-      expect(myRes, contains('AirlineLogo(dropAirline, size: 28),'));
-      expect(myRes, contains('_airportBadge(s),'));
+      // The reservation list's card: the airline's mark on the airport's
+      // row of the rail, and ONE pill with the plane — the blue AIRPORT
+      // badge beside the date is gone (rule 59a, card redrawn 2026-12-26).
+      expect(resCards, contains('final airline = airlineFromAddress(address);'));
+      expect(resCards, contains('if (airline != null) return AirlineLogo(airline, size: 22);'));
+      expect(resCards, contains('icon: reservationPillIcon(t),'));
+      expect(myRes, isNot(contains('_airportBadge(')));
+      expect(resCards, isNot(contains('s.badgeAirport')));
       expect(nav, contains('trailing: _airlineMark(widget.dropoffAddress),'));
       expect(nav, contains('trailing: _airlineMark(next.dropoffAddress),'));
     });

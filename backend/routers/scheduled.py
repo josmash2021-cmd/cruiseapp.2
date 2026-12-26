@@ -749,25 +749,49 @@ async def start_scheduled_trip(
 #  POST /scheduled-trips/{trip_id}/cancel — driver drops ride
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-# User spec (2026-09-27): a claimed scheduled ride may only be released with
-# at least 1 hour of notice. Inside the window the app hides the cancel
-# button and points at support; this gate is the server half of that rule —
-# the UI alone can be bypassed. Both driver release endpoints (/cancel and
-# /drop) enforce it. The dispatcher's own offline-release path is internal
-# and never goes through these endpoints.
-def _require_cancel_notice_window(trip: Trip) -> None:
+# A claimed scheduled ride is released by its driver with "Cancelar viaje".
+# With an hour or more of notice it simply goes back to the board (user spec
+# 2026-09-27). Inside the last hour the server used to refuse (400, "contact
+# support") — so a driver who knew he could not make it had no way to say so,
+# and the rider waited for the go-online deadline to pass in silence. Owner
+# 2026-12-26 ("soltar reserva"): inside the last hour he CAN hand it back, and
+# it is exactly the server's own release (main._release_reservation): back on
+# the board, marked "not for him any more" (released_offline — never offered
+# to him again), the drivers near the pickup are told, the rider hears
+# "buscando otro conductor". Both driver release endpoints (/cancel and
+# /drop) follow it.
+CANCEL_NOTICE_MINUTES = 60
+
+
+def _inside_cancel_notice(trip: Trip) -> bool:
+    """True when the pickup is CANCEL_NOTICE_MINUTES away or less."""
     sched_at = trip.scheduled_at
     if sched_at is None:
-        return
+        return False
     if sched_at.tzinfo is None:
         # SQLite drops tzinfo — same awareness fix as the claim window above.
         sched_at = sched_at.replace(tzinfo=timezone.utc)
-    if sched_at - datetime.now(timezone.utc) <= timedelta(minutes=60):
-        raise HTTPException(
-            400,
-            "Scheduled rides can only be cancelled at least 1 hour before "
-            "pickup — contact support",
-        )
+    return sched_at - datetime.now(timezone.utc) <= timedelta(minutes=CANCEL_NOTICE_MINUTES)
+
+
+async def _hand_back_late(db: AsyncSession, trip: Trip, user: User) -> dict:
+    """The holder lets his reservation go inside the last hour: the server's
+    own release, nothing copied (trips row locked first, then its offers).
+    409 when the row under the lock is no longer his held reservation (it
+    started, the rider cancelled, or it was already released)."""
+    import main  # lazy: main imports the routers
+    sched_at = trip.scheduled_at
+    if sched_at.tzinfo is None:
+        sched_at = sched_at.replace(tzinfo=timezone.utc)
+    now = utc_now()
+    minutes_until = (sched_at - now).total_seconds() / 60
+    trip_id = trip.id
+    released = await main._release_reservation(
+        db, trip, now, minutes_until, f"driver {user.id} handed it back")
+    if not released:
+        raise HTTPException(409, "This reservation is no longer yours")
+    return {"ok": True, "trip_id": trip_id, "status": "scheduled",
+            "handed_back": True}
 
 
 @router.post("/scheduled-trips/{trip_id}/cancel", dependencies=[Depends(_verify_api_key)])
@@ -785,7 +809,8 @@ async def cancel_claimed_scheduled_trip(
         raise HTTPException(403, "This trip is not assigned to you")
     if trip.status not in ("scheduled_accepted", "scheduled_active"):
         raise HTTPException(400, f"Cannot cancel trip with status '{trip.status}'")
-    _require_cancel_notice_window(trip)
+    if _inside_cancel_notice(trip):
+        return await _hand_back_late(db, trip, user)
 
     trip.driver_id = None
     trip.rider_approach_notified_at = None
@@ -911,7 +936,9 @@ async def drop_scheduled_trip(
             400,
             f"Cannot drop scheduled ride in status '{trip.status}' — contact support",
         )
-    _require_cancel_notice_window(trip)
+    if (trip.status in ("scheduled_accepted", "scheduled_active")
+            and _inside_cancel_notice(trip)):
+        return await _hand_back_late(db, trip, user)
 
     previous_driver_id = trip.driver_id
     previous_status = trip.status

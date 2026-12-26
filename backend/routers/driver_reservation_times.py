@@ -27,10 +27,10 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import Trip, User, get_db
+from models.database import DispatchOffer, Trip, User, get_db
 from utils.security import _get_current_user, _verify_api_key
 
 router = APIRouter()
@@ -67,8 +67,31 @@ def times_for(sched_at, eta_min) -> dict:
         "leave_at": None if leave is None else _iso(sched_at - timedelta(minutes=leave)),
         # Far = his distance, not the 30-minute rule, sets the time.
         "far": leave is not None and leave > go_online,
+        # The offer to leave always comes inside this window before the
+        # pickup ("Entre las 9:30 y las 10:45, según qué tan lejos estés").
+        "offer_earliest_min": main.RESERVATION_OFFER_EARLIEST_MIN,
+        "offer_latest_min": main.RESERVATION_OFFER_LATEST_MIN,
+        # When he took it (the endpoint fills it in from his claim).
+        "taken_at": None,
     }
     return out
+
+
+async def _taken_at(db, driver_id: int, trip_ids) -> dict:
+    """When this driver took each reservation: his claim's accepted offer
+    row (the newest one). A reservation given to him without one (assigned
+    in the panel) has no entry — the app then prints no time."""
+    ids = [i for i in trip_ids if i is not None]
+    if not ids:
+        return {}
+    rows = (await db.execute(
+        select(DispatchOffer.trip_id, func.max(DispatchOffer.created_at))
+        .where(DispatchOffer.trip_id.in_(ids),
+               DispatchOffer.driver_id == driver_id,
+               DispatchOffer.status == "accepted")
+        .group_by(DispatchOffer.trip_id)
+    )).all()
+    return {tid: _aware(at) for tid, at in rows if at is not None}
 
 
 @router.get("/driver-reservations/times", dependencies=[Depends(_verify_api_key)])
@@ -95,6 +118,7 @@ async def my_reservation_times(
         here = SimpleNamespace(id=user.id, lat=lat, lng=lng)
 
     import main  # lazy: main imports the routers
+    taken = await _taken_at(db, user.id, [t.id for t in trips])
     out = []
     for trip in trips:
         sched = _aware(trip.scheduled_at)
@@ -109,5 +133,7 @@ async def my_reservation_times(
                                 trip.id, type(e).__name__)
         row = times_for(sched, eta_min)
         row["trip_id"] = trip.id
+        if trip.id in taken:
+            row["taken_at"] = _iso(taken[trip.id])
         out.append(row)
     return {"reservations": out, "now": _iso(now)}

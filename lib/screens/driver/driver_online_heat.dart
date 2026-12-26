@@ -200,7 +200,8 @@ extension _DriverOnlineHeat on _DriverOnlineScreenState {
         !_heatWanted ||
         !_cameraFollowing ||
         _heat.open != null ||
-        _resvCardShown) {
+        _resvCardShown ||
+        _resvLiveShown) {
       return;
     }
     var farthestM = 0.0;

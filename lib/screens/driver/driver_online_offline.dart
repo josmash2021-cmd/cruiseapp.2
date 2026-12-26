@@ -2554,7 +2554,11 @@ extension _DriverOnlineOfflineChrome on _DriverOnlineScreenState {
     final fare = (r['fare'] as num?)?.toDouble() ?? 0;
     return GestureDetector(
       key: ValueKey('my-res-${r['id']}'),
-      onTap: () => _openReservationDetail(r),
+      // Its time is near and he put the live sheet away: the card brings
+      // it back; otherwise the reservation's own page.
+      onTap: () {
+        if (!_resvLiveReopen()) _openReservationDetail(r);
+      },
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

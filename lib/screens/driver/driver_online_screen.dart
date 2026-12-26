@@ -146,6 +146,14 @@ import '../../utils/server_time.dart';
 import 'package:intl/intl.dart';
 import 'reservation_detail_page.dart';
 import 'reservation_map_card.dart';
+import 'reservation_live_cards.dart';
+import 'reservation_live_model.dart';
+import '../../l10n/reservation_strings.dart';
+import '../../map/line_metres_slice.dart';
+import '../../map/nav_hazards.dart';
+import '../../map/nav_traffic.dart';
+import '../../map/nav_traffic_line.dart';
+import '../../services/directions_service.dart' show DirectionsService;
 import '../../services/support_bubble_controller.dart';
 
 part 'driver_online_controller.dart';
@@ -154,6 +162,7 @@ part 'driver_online_widgets.dart';
 part 'driver_online_offline.dart';
 part 'driver_online_callouts.dart';
 part 'driver_online_heat.dart';
+part 'driver_online_reservation_live.dart';
 
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 //  CRUISE DRIVER — ONLINE SCREEN
@@ -558,6 +567,7 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
       _previewingOffer == null &&
       _acceptedOverlay == null &&
       !_resvCardShown &&
+      !_resvLiveShown &&
       !_heatCardShown;
 
   /// The red go-offline disc is drawn: online, with the panel pulled open
@@ -855,7 +865,16 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
     }
   }
 
-  void _onReservationGuide() => _setState(() {});
+  /// His distance moved a time: the live sheet may change face with it.
+  void _onReservationGuide() {
+    _resvLiveSync();
+    _setState(() {});
+  }
+
+  /// The reservation's live sheet — "Conéctate para conservar tu reserva"
+  /// offline, "Te avisamos para salir a las…" online — when its time is
+  /// near (owner 2026-12-26, driver_online_reservation_live.dart).
+  final _ResvLiveState _resvLive = _ResvLiveState();
 
   /// Its callout on the map was tapped: the callout turns gold and the
   /// "Scheduled Ride" card takes the sheet's place (owner 2026-11-05). Reset
@@ -867,6 +886,7 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
   bool get _sheetStepsAway =>
       _pendingOffers.isNotEmpty ||
       _resvCardShown ||
+      _resvLiveShown ||
       _heatCardShown ||
       _acceptedOverlay != null;
 
@@ -2383,6 +2403,7 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
       _guideWatching = false;
       ReservationGuide.unwatch();
     }
+    _resvLive.dispose();
     _heatDetach();
     DriverOnlineScreen.shiftEndedNotifier.removeListener(_onShiftEndedPush);
     DriverOnlineScreen.assignedTripNotifier
@@ -3299,7 +3320,10 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
                 _previewingOffer == null &&
                 _acceptedOverlay == null)
               _buildMorphingGoButton(MediaQuery.of(context).padding,
-                  hidden: _driverOnline || _resvCardShown || _heatCardShown),
+                  hidden: _driverOnline ||
+                      _resvCardShown ||
+                      _resvLiveShown ||
+                      _heatCardShown),
 
             // Recentre FAB while OFFLINE (user spec 2026-10-10) — shared
             // _RecenterFab (dark disc + white arrow) with blur-in/pop-out.
@@ -3312,7 +3336,8 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
             if (!_driverOnline &&
                 !isNav &&
                 _acceptedOverlay == null &&
-                !_resvCardShown)
+                !_resvCardShown &&
+                !_resvLiveShown)
               Positioned(
                 // Above the sheet's CURRENT top — it now rests half-open
                 // (2026-10-13 spec), not always collapsed.
@@ -3337,6 +3362,10 @@ class _DriverOnlineScreenState extends State<DriverOnlineScreen>
             // A heat zone's card, in the sheet's place while its flame is
             // tapped (owner 2026-11-05).
             _heatCardLayer(),
+
+            // The reservation's own sheet when its time is near, in the
+            // sheet's place (owner 2026-12-26).
+            _reservationLiveLayer(),
 
             // ── "Viaje cancelado" notice ──
             // Centred on a semi-dark wash, ~5 s, fluid fade both ways. It

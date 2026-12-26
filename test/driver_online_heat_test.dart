@@ -155,7 +155,13 @@ void main() {
         expect(shown, contains(needle));
       }
       // The same conditions the button is mounted and hidden under.
-      expect(screen, contains('hidden: _driverOnline || _resvCardShown || _heatCardShown'));
+      // (the reservation's live sheet takes the sheet's place too — owner
+      // 2026-12-26)
+      expect(shown, contains('!_resvLiveShown'));
+      expect(
+          screen.replaceAll(RegExp(r'\s+'), ' '),
+          contains('hidden: _driverOnline || _resvCardShown || _resvLiveShown || '
+              '_heatCardShown'));
       final disc = bodyOf(screen, 'bool get _goOfflineDiscShown =>', maxLen: 160);
       expect(disc, contains('_driverOnline'));
       expect(disc, contains('_panelFrac > 0.05'));

@@ -371,6 +371,7 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
           // _syncZoneLayers) — every idle beat is their cue to (re)try.
           _syncZoneLayers();
           _heatSync();
+          _resvLiveSync();
         },
         styleUri: MapboxConfig.styleDark,
         cameraOptions: mapbox.CameraOptions(
@@ -602,6 +603,7 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
     _acceptedRouteLine.forget();
     _offerRouteLine.forget();
     _heat.forgetSurface();
+    _resvLive.forgetSurface();
     _goldDotAnnot = null;
     _goldDotAnnotGen = 0;
     _pickupAnnot = null;
@@ -1439,6 +1441,13 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
     final cTextMuted = Colors.white.withValues(alpha: 0.5);
     final cBorderC = Colors.white.withValues(alpha: 0.06);
     final acceptBg = _gold;
+
+    // The driver's own reservation, when it is time to leave (owner
+    // 2026-12-26): its confirm offer is not a ride among others but HIS
+    // ride — "Es hora de salir", in the sheet's place. Same accept, same
+    // reject, same countdown (driver_online_reservation_live.dart).
+    final confirm = _soleReservationConfirm;
+    if (confirm != null) return _reservationConfirmCard(confirm);
 
     return Padding(
       // A minimal gap from the screen edge — down from half the home
@@ -5081,6 +5090,7 @@ extension _DriverOnlineWidgets on _DriverOnlineScreenState {
     // they step away too.
     final hidden = _panelFrac > 0.04 ||
         _resvCardShown ||
+        _resvLiveShown ||
         _heatCardShown ||
         _acceptedOverlay != null;
     return IgnorePointer(

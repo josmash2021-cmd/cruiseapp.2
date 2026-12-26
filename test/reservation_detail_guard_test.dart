@@ -13,7 +13,9 @@ void main() {
   final offline = read('lib/screens/driver/driver_online_offline.dart');
 
   test('the card opens the detail page, not the rides list', () {
-    expect(offline, contains('onTap: () => _openReservationDetail(r),'));
+    // …unless its time is near and he put the live sheet away: then the
+    // card brings that sheet back (owner 2026-12-26).
+    expect(offline, contains('if (!_resvLiveReopen()) _openReservationDetail(r);'));
     expect(offline, contains('unawaited(showReservationDetail('));
   });
 
@@ -62,7 +64,9 @@ void main() {
     expect(page, contains('await ApiService.cancelScheduledTrip(id);'));
     expect(page, contains('s.resDetailCancelConfirm'));
     expect(page, contains('s.resDetailCancelTooLate'),
-        reason: 'inside 1 hour the server answers 400');
+        reason: 'a ride that started or went to another driver: 400 / 409 '
+            '(inside the last hour the server now hands it back, 2026-12-26)');
+    expect(page, contains('(e.statusCode == 400 || e.statusCode == 409);'));
   });
 
   test('Spanish dates without DateFormat locales (it throws here)', () {
